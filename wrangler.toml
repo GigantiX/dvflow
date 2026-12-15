@@ -15,7 +15,7 @@
 # backend hanya memakai API web standar (fetch + Web Crypto), sehingga runtime
 # tetap sekecil mungkin.
 
-name = "dvflow"
+name = "divination"
 compatibility_date = "2026-09-01"
 pages_build_output_dir = "apps/web/dist"
 

@@ -8,7 +8,7 @@
 # Deploy:
 #   npx wrangler secret put WA_CRON_SECRET -c apps/wa-cron/wrangler.toml
 #   npx wrangler deploy -c apps/wa-cron/wrangler.toml
-name = "dvflow-wa-cron"
+name = "divination-wa-cron"
 main = "src/index.ts"
 compatibility_date = "2026-09-01"
 
@@ -18,4 +18,4 @@ compatibility_date = "2026-09-01"
 crons = ["* * * * *"]
 
 [vars]
-APP_BASE_URL = "https://dvflow.pages.dev"
+APP_BASE_URL = "https://divination.my.id"
