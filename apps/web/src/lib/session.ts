@@ -1,4 +1,4 @@
-import { ApiError, apiRequest, type Profile, type SessionPayload } from './api'
+import { ApiError, apiRequest, apiUpload, type Profile, type SessionPayload } from './api'
 import { invalidateConfigCaches } from './config-cache'
 
 /**
@@ -161,6 +161,28 @@ export async function authorizedRequest<T>(
 
   if (accessToken === null) throw new ApiError('SESSION_INVALID', 'Sesi berakhir. Silakan login kembali.', 401)
   return apiRequest<T>(path, { ...options, accessToken })
+}
+
+/** Upload multipart/form-data terautentikasi dengan satu percobaan refresh access token. */
+export async function authorizedUpload<T>(path: string, formData: FormData): Promise<T> {
+  if (accessToken === null) throw new ApiError('SESSION_INVALID', 'Belum login.', 401)
+
+  try {
+    return await apiUpload<T>(path, formData, { accessToken })
+  } catch (error) {
+    if (error instanceof ApiError && (error.code === 'FORBIDDEN' || error.code === 'FORBIDDEN_PRODUCT_ACCESS')) await refreshProfile()
+    if (!(error instanceof ApiError) || error.code !== 'SESSION_INVALID') throw error
+  }
+
+  try {
+    applySessionPayload(await apiRequest<SessionPayload>('/api/auth/refresh', { method: 'POST' }))
+  } catch {
+    setSession({ status: 'anonymous', profile: null }, null)
+    throw new ApiError('SESSION_INVALID', 'Sesi berakhir. Silakan login kembali.', 401)
+  }
+
+  if (accessToken === null) throw new ApiError('SESSION_INVALID', 'Sesi berakhir. Silakan login kembali.', 401)
+  return apiUpload<T>(path, formData, { accessToken })
 }
 
 /**

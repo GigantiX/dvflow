@@ -40,6 +40,12 @@ export type ApiErrorCode =
   | 'AD_SPEND_ENTRY_OVERLAP'
   | 'AD_SPEND_NO_REPORTS'
   | 'WA_LOG_NOT_FOUND'
+  | 'LP_SLUG_TAKEN'
+  | 'LP_MEDIA_IN_USE'
+  | 'LP_MEDIA_TOO_LARGE'
+  | 'LP_UNSUPPORTED_MEDIA'
+  | 'LP_STORAGE_NOT_CONFIGURED'
+  | 'LP_PUBLISH_FAILED'
   | 'ROLE_IN_USE'
   | 'SYSTEM_ROLE_CANNOT_BE_DELETED'
   | 'USER_HAS_DATA'
@@ -111,6 +117,44 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   // `set-cookie` tidak dapat dibaca JavaScript, dan memang tidak perlu: yang
   // dibutuhkan halaman (profil + access token) ada di dalam `data` (03 §4/§5).
+  return envelope.data
+}
+
+/** Upload multipart/form-data ke backend (mis. upload gambar R2). */
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  options: { accessToken?: string | null; signal?: AbortSignal } = {},
+): Promise<T> {
+  const env = readPublicEnv()
+  const headers = new Headers()
+  if (options.accessToken !== undefined && options.accessToken !== null) {
+    headers.set('authorization', `Bearer ${options.accessToken}`)
+  }
+
+  const init: RequestInit = { method: 'POST', headers, body: formData, credentials: 'same-origin' }
+  if (options.signal !== undefined) init.signal = options.signal
+
+  let response: Response
+  try {
+    response = await fetch(`${env.apiBaseUrl}${path}`, init)
+  } catch {
+    throw new ApiError('INTERNAL_ERROR', 'Tidak dapat menghubungi server. Periksa koneksi Anda.', 0)
+  }
+
+  let envelope: Envelope<T> | null = null
+  try {
+    envelope = (await response.json()) as Envelope<T>
+  } catch {
+    envelope = null
+  }
+
+  if (envelope === null) {
+    throw new ApiError('INTERNAL_ERROR', 'Respons server tidak dikenali.', response.status)
+  }
+  if (!envelope.ok) {
+    throw new ApiError(envelope.error.code, envelope.error.message, response.status)
+  }
   return envelope.data
 }
 

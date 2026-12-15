@@ -25,3 +25,13 @@ pages_build_output_dir = "apps/web/dist"
 ALLOW_MASTER_ADMIN_CREATE_MASTER = "true"
 # Localhost TIDAK diizinkan di produksi (05 §F08).
 ALLOW_INSECURE_WEBINAR_DESTINATION = "false"
+# Landing Page (`lp.divination.my.id/<kodepengiklan>/<slug>`) & R2 Media Library.
+LP_GITHUB_REPO = "GigantiX/dvflow"
+LP_GITHUB_BRANCH = "lp-pages"
+LP_PUBLIC_BASE_URL = "https://lp.divination.my.id"
+LP_MEDIA_BASE_URL = "https://media.divination.my.id"
+
+# R2 bucket untuk Galeri Media Landing Page (`media.divination.my.id`).
+[[r2_buckets]]
+binding = "LP_MEDIA_BUCKET"
+bucket_name = "divination-lp-media"

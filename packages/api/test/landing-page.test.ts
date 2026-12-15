@@ -1,0 +1,379 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { R2BucketLike } from '../src/env'
+import {
+  TEST_ORIGIN,
+  createFakeState,
+  createTestApi,
+  fakeUser,
+  loginAndGetToken,
+  makeRequest,
+  readBody,
+  sampleConfig,
+} from './helpers'
+
+const SAMPLE_PNG_1 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6])
+const SAMPLE_PNG_2 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6, 5, 4])
+
+function createMockR2() {
+  const objects = new Map<string, { bytes: Uint8Array; contentType?: string }>()
+  const bucket: R2BucketLike = {
+    async put(key, value, options) {
+      const bytes =
+        value instanceof Uint8Array
+          ? value
+          : value instanceof ArrayBuffer
+            ? new Uint8Array(value)
+            : new TextEncoder().encode(value)
+      objects.set(key, { bytes, contentType: options?.httpMetadata?.contentType })
+    },
+    async delete(keys) {
+      const list = Array.isArray(keys) ? keys : [keys]
+      for (const k of list) objects.delete(k)
+    },
+  }
+  return { bucket, objects }
+}
+
+function createMockGitHubFetch() {
+  const blobs = new Map<string, string>()
+  const files = new Map<string, string>()
+  const commits: Array<{ message: string; tree: Array<{ path: string; sha: string | null }> }> = []
+  let seq = 1
+  let headSha = 'commit-initial'
+
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+
+    if (method === 'GET' && url.includes('/git/ref/heads/lp-pages')) {
+      return new Response(JSON.stringify({ object: { sha: headSha } }), { status: 200 })
+    }
+    if (method === 'GET' && url.includes('/contents/')) {
+      const match = /\/contents\/(.+?)\?/.exec(url)
+      const path = match?.[1] ? decodeURIComponent(match[1]) : ''
+      return new Response(JSON.stringify({ path }), { status: files.has(path) ? 200 : 404 })
+    }
+    if (method === 'GET' && url.includes('/git/commits/')) {
+      return new Response(JSON.stringify({ sha: headSha, tree: { sha: `tree-${headSha}` } }), { status: 200 })
+    }
+    if (method === 'POST' && url.endsWith('/git/blobs')) {
+      const sha = `blob-${seq++}`
+      blobs.set(sha, String(body['content'] ?? ''))
+      return new Response(JSON.stringify({ sha }), { status: 201 })
+    }
+    if (method === 'POST' && url.endsWith('/git/trees')) {
+      const sha = `tree-${seq++}`
+      const entries = (body['tree'] ?? []) as Array<{ path: string; sha: string | null }>
+      for (const entry of entries) {
+        if (entry.sha === null) files.delete(entry.path)
+        else files.set(entry.path, blobs.get(entry.sha) ?? '')
+      }
+      commits.push({ message: '', tree: entries })
+      return new Response(JSON.stringify({ sha }), { status: 201 })
+    }
+    if (method === 'POST' && url.endsWith('/git/commits')) {
+      const sha = `commit-${seq++}`
+      const last = commits[commits.length - 1]
+      if (last) last.message = String(body['message'] ?? '')
+      return new Response(JSON.stringify({ sha }), { status: 201 })
+    }
+    if (method === 'PATCH' && url.includes('/git/refs/heads/lp-pages')) {
+      headSha = String(body['sha'])
+      return new Response(JSON.stringify({ object: { sha: headSha } }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ message: `unhandled ${method} ${url}` }), { status: 404 })
+  })
+
+  return { fetchMock, files, commits }
+}
+
+function makeUploadRequest(accessToken: string, bytes: Uint8Array, filename: string, title?: string): Request {
+  const form = new FormData()
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  form.append('file', new File([copy.buffer], filename, { type: 'image/png' }))
+  if (title) form.append('title', title)
+  return new Request(`${TEST_ORIGIN}/api/lp/media`, {
+    method: 'POST',
+    headers: {
+      origin: TEST_ORIGIN,
+      authorization: `Bearer ${accessToken}`,
+    },
+    body: form,
+  })
+}
+
+async function setup() {
+  const config = sampleConfig()
+  config.advertisers = [
+    { id: 'adv-01', code: '01', name: 'Zul', active: true },
+    { id: 'adv-02', code: '02', name: 'Alfa', active: true },
+  ]
+  const state = createFakeState({
+    users: [
+      fakeUser({ id: 'u-manajer', username: 'manajer1', display_name: 'Budi Manajer', role: 'manajer' }),
+      fakeUser({ id: 'u-adv01', username: 'adv01', display_name: 'Zul Adv', role: 'advertiser', advertiser_id: 'adv-01', has_all_product_access: false }),
+      fakeUser({ id: 'u-adv02', username: 'adv02', display_name: 'Alfa Adv', role: 'advertiser', advertiser_id: 'adv-02', has_all_product_access: false }),
+      fakeUser({ id: 'u-member', username: 'member1', display_name: 'Member Biasa', role: 'member', has_all_product_access: false }),
+    ],
+    config,
+    rolePermissions: [
+      { role_id: 'manajer', permission_key: 'operasional.landing_page' },
+      { role_id: 'advertiser', permission_key: 'operasional.landing_page' },
+      { role_id: 'member', permission_key: 'account.profile' },
+    ],
+  })
+
+  const r2 = createMockR2()
+  const { api } = await createTestApi(state, {
+    env: {
+      LP_MEDIA_BUCKET: r2.bucket,
+      LP_MEDIA_BASE_URL: 'https://media.divination.my.id',
+      LP_PUBLIC_BASE_URL: 'https://lp.divination.my.id',
+      LP_GITHUB_TOKEN: 'ghp_test_token',
+      LP_GITHUB_REPO: 'GigantiX/dvflow',
+      LP_GITHUB_BRANCH: 'lp-pages',
+    },
+  })
+
+  const manajerToken = (await loginAndGetToken(api, 'manajer1')).accessToken
+  const adv01Token = (await loginAndGetToken(api, 'adv01')).accessToken
+  const adv02Token = (await loginAndGetToken(api, 'adv02')).accessToken
+  const memberToken = (await loginAndGetToken(api, 'member1')).accessToken
+
+  const call = (token: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) =>
+    api(
+      makeRequest({
+        method,
+        path,
+        headers: { authorization: `Bearer ${token}` },
+        ...(body === undefined ? {} : { body }),
+      }),
+    )
+
+  return { state, r2, api, call, manajerToken, adv01Token, adv02Token, memberToken }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('Landing Page & R2 Media Library API', () => {
+  it('menolak akses user tanpa izin operasional.landing_page', async () => {
+    const { call, memberToken } = await setup()
+    expect((await call(memberToken, 'GET', '/api/lp/media')).status).toBe(403)
+    expect((await call(memberToken, 'GET', '/api/lp/pages')).status).toBe(403)
+  })
+
+  it('upload ke R2 dengan deduplikasi SHA-256, filter pengupload, dan penolakan non-gambar', async () => {
+    const { api, r2, call, adv01Token, adv02Token } = await setup()
+
+    // Upload pertama oleh adv01
+    const up1 = await api(makeUploadRequest(adv01Token, SAMPLE_PNG_1, 'hero.png', 'Banner Hero'))
+    expect(up1.status).toBe(201)
+    const body1 = await readBody<{ data: { asset: { id: string; url: string; r2_key: string }; deduplicated: boolean } }>(up1)
+    expect(body1.data.deduplicated).toBe(false)
+    expect(body1.data.asset.url).toMatch(/^https:\/\/media\.divination\.my\.id\/media\/[0-9a-f]{64}\.png$/)
+    expect(r2.objects.size).toBe(1)
+
+    // Upload gambar identik oleh adv02 -> deduplikasi otomatis (hemat memori R2)
+    const upDup = await api(makeUploadRequest(adv02Token, SAMPLE_PNG_1, 'copy-hero.png', 'Salinan'))
+    expect(upDup.status).toBe(200)
+    const bodyDup = await readBody<{ data: { asset: { id: string }; deduplicated: boolean } }>(upDup)
+    expect(bodyDup.data.deduplicated).toBe(true)
+    expect(bodyDup.data.asset.id).toBe(body1.data.asset.id)
+    expect(r2.objects.size).toBe(1)
+
+    // Upload gambar kedua berbeda oleh adv02
+    const up2 = await api(makeUploadRequest(adv02Token, SAMPLE_PNG_2, 'testimoni.png', 'Testimoni'))
+    expect(up2.status).toBe(201)
+    expect(r2.objects.size).toBe(2)
+
+    // Upload SVG ditolak 422
+    const svgRes = await api(makeUploadRequest(adv01Token, new TextEncoder().encode('<svg></svg>'), 'evil.svg'))
+    expect(svgRes.status).toBe(422)
+
+    // Filter pengupload: Semua vs Upload Saya
+    const allRes = await readBody<{ data: { items: Array<{ id: string }>; uploaders: Array<{ id: string }> } }>(
+      await call(adv01Token, 'GET', '/api/lp/media?uploaded_by=all'),
+    )
+    expect(allRes.data.items).toHaveLength(2)
+    expect(allRes.data.uploaders).toHaveLength(2)
+
+    const mineRes = await readBody<{ data: { items: Array<{ uploaded_by: string }> } }>(
+      await call(adv01Token, 'GET', '/api/lp/media?uploaded_by=me'),
+    )
+    expect(mineRes.data.items).toHaveLength(1)
+    expect(mineRes.data.items[0]?.uploaded_by).toBe('u-adv01')
+
+    // Opsi 1 kepemilikan: adv02 tidak boleh hapus gambar milik adv01
+    expect((await call(adv02Token, 'DELETE', `/api/lp/media/${body1.data.asset.id}`)).status).toBe(403)
+  })
+
+  it('publish LP Gambar + Pixel ke lp.divination.my.id/<kode>/<slug>, proteksi hapus gambar, ganti slug atomik, dan unpublish', async () => {
+    const gh = createMockGitHubFetch()
+    vi.stubGlobal('fetch', gh.fetchMock)
+    const { api, r2, call, adv01Token, adv02Token, manajerToken } = await setup()
+
+    // Upload 2 gambar (1 oleh adv01, 1 oleh adv02 — uji sharing gambar lintas pengupload)
+    const img1 = (
+      await readBody<{ data: { asset: { id: string; r2_key: string } } }>(
+        await api(makeUploadRequest(adv01Token, SAMPLE_PNG_1, 'hero.png', 'Hero Shopee')),
+      )
+    ).data.asset
+    const img2 = (
+      await readBody<{ data: { asset: { id: string; r2_key: string } } }>(
+        await api(makeUploadRequest(adv02Token, SAMPLE_PNG_2, 'harga.png', 'Harga Shopee')),
+      )
+    ).data.asset
+
+    // Advertiser 01 ditolak jika mencoba membuat LP dengan kode 02
+    const wrongCode = await call(adv01Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '02',
+      slug: 'shopee-jakarta',
+      title: 'Coba Kode Orang',
+      mode: 'html',
+      html_content: '<h1>Test</h1>',
+    })
+    expect(wrongCode.status).toBe(403)
+
+    // Advertiser 01 publish LP Gambar memakai gambar sendiri + gambar milik adv02 + Tracking Pixel + kategori bebas
+    const createdRes = await call(adv01Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '01',
+      slug: 'shopee-jakarta',
+      title: 'Kelas Shopee Jakarta',
+      category: 'shopee',
+      mode: 'image',
+      pixel_code: '<script>fbq("track","PageView")</script>',
+      image_config: {
+        max_width: 640,
+        bg_color: '#ffffff',
+        items: [{ media_id: img1.id }, { media_id: img2.id }],
+      },
+      publish: true,
+    })
+    expect(createdRes.status).toBe(201)
+    const created = (
+      await readBody<{ data: { page: { id: string; public_url: string; status: string; category: string } } }>(
+        createdRes,
+      )
+    ).data.page
+    expect(created.public_url).toBe('https://lp.divination.my.id/01/shopee-jakarta')
+    expect(created.status).toBe('published')
+    expect(created.category).toBe('shopee')
+
+    // Pastikan HTML hasil rakitan di-commit ke public/01/shopee-jakarta/index.html lengkap dengan <img src> R2 & Pixel
+    const committedHtml = gh.files.get('public/01/shopee-jakarta/index.html') ?? ''
+    expect(committedHtml).toContain(`https://media.divination.my.id/${img1.r2_key}`)
+    expect(committedHtml).toContain(`https://media.divination.my.id/${img2.r2_key}`)
+    expect(committedHtml.indexOf(img1.r2_key)).toBeLessThan(committedHtml.indexOf(img2.r2_key))
+    expect(committedHtml).toContain('fbq("track","PageView")')
+
+    // Gambar yang dipakai LP tidak boleh dihapus (bahkan oleh Manajer)
+    const delBlocked = await call(manajerToken, 'DELETE', `/api/lp/media/${img1.id}`)
+    expect(delBlocked.status).toBe(409)
+    expect(r2.objects.has(img1.r2_key)).toBe(true)
+
+    // Advertiser 02 boleh memakai slug sama 'shopee-jakarta' (namespace 02/shopee-jakarta) dengan mode HTML + Pixel
+    const adv2Res = await call(adv02Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '02',
+      slug: 'shopee-jakarta',
+      title: 'Shopee Jakarta Alfa',
+      category: 'shopee',
+      mode: 'html',
+      pixel_code: '<script>ttq.page()</script>',
+      html_content: '<!doctype html><html><head><title>Alfa</title></head><body>Halo</body></html>',
+      publish: true,
+    })
+    expect(adv2Res.status).toBe(201)
+    expect(gh.files.get('public/02/shopee-jakarta/index.html')).toContain('ttq.page()')
+
+    // Duplikat slug untuk kode sama ditolak 409
+    const dupSlug = await call(adv01Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '01',
+      slug: 'shopee-jakarta',
+      title: 'Duplikat',
+      mode: 'html',
+      html_content: '<p>x</p>',
+    })
+    expect(dupSlug.status).toBe(409)
+
+    // Search berdasarkan kategori & slug
+    const searchCat = await readBody<{ data: { pages: Array<{ slug: string }>; categories: string[] } }>(
+      await call(manajerToken, 'GET', '/api/lp/pages?search=shopee'),
+    )
+    expect(searchCat.data.pages).toHaveLength(2)
+    expect(searchCat.data.categories).toEqual(['shopee'])
+
+    // Opsi 1 kepemilikan: adv02 tidak boleh edit LP milik adv01, tetapi Manajer boleh
+    expect(
+      (
+        await call(adv02Token, 'PATCH', `/api/lp/pages/${created.id}`, {
+          advertiser_code: '01',
+          slug: 'shopee-bandung',
+          title: 'Hacked',
+          mode: 'html',
+          html_content: '<p>x</p>',
+        })
+      ).status,
+    ).toBe(403)
+
+    // Ganti slug saat status published: hapus path lama + buat path baru dalam 1 commit atomik
+    const renamed = await call(manajerToken, 'PATCH', `/api/lp/pages/${created.id}`, {
+      advertiser_code: '01',
+      slug: 'shopee-bandung',
+      title: 'Kelas Shopee Bandung',
+      category: 'shopee',
+      mode: 'image',
+      pixel_code: '<script>fbq("track","Lead")</script>',
+      image_config: { items: [{ media_id: img2.id }] },
+    })
+    expect(renamed.status).toBe(200)
+    expect(gh.files.has('public/01/shopee-jakarta/index.html')).toBe(false)
+    expect(gh.files.has('public/01/shopee-bandung/index.html')).toBe(true)
+
+    // Sekarang img1 tidak dipakai LP mana pun -> boleh dihapus dan objek R2 ikut terhapus
+    expect((await call(manajerToken, 'DELETE', `/api/lp/media/${img1.id}`)).status).toBe(200)
+    expect(r2.objects.has(img1.r2_key)).toBe(false)
+
+    // Unpublish menghapus file dari branch lp-pages dan mengembalikan status ke draft
+    const unpub = await call(adv01Token, 'POST', `/api/lp/pages/${created.id}/unpublish`)
+    expect(unpub.status).toBe(200)
+    expect(gh.files.has('public/01/shopee-bandung/index.html')).toBe(false)
+  })
+
+  it('menolak keras publish bila LP_GITHUB_BRANCH diarahkan ke main', async () => {
+    const config = sampleConfig()
+    config.advertisers = [{ id: 'adv-01', code: '01', name: 'Zul', active: true }]
+    const state = createFakeState({
+      users: [fakeUser({ id: 'u-mgr', username: 'mgr', role: 'manajer' })],
+      config,
+      rolePermissions: [{ role_id: 'manajer', permission_key: 'operasional.landing_page' }],
+    })
+    const { api } = await createTestApi(state, {
+      env: {
+        LP_GITHUB_TOKEN: 'ghp_test',
+        LP_GITHUB_REPO: 'GigantiX/dvflow',
+        LP_GITHUB_BRANCH: 'main',
+      },
+    })
+    const { accessToken } = await loginAndGetToken(api, 'mgr')
+    const res = await api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/lp/pages',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: {
+          advertiser_code: '01',
+          slug: 'promo-aman',
+          title: 'Promo',
+          mode: 'html',
+          html_content: '<h1>Test</h1>',
+          publish: true,
+        },
+      }),
+    )
+    expect(res.status).toBe(503)
+  })
+})

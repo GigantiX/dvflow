@@ -163,6 +163,9 @@ export type FakeState = {
   waAiInbox: Array<Record<string, unknown>>
   /** A83: KPI tiket global per bulan. */
   performanceKpiTargets: Array<Record<string, unknown>>
+  /** Landing Page & Galeri Media R2. */
+  lpMediaAssets: Array<Record<string, unknown>>
+  landingPages: Array<Record<string, unknown>>
   /** Semua panggilan RPC, untuk memastikan handler tidak melewati database. */
   rpcCalls: Array<{ name: string; args: Record<string, unknown> }>
 }
@@ -221,6 +224,8 @@ export function createFakeState(
     aiRuns: [],
     waAiInbox: [],
     performanceKpiTargets: [],
+    lpMediaAssets: [],
+    landingPages: [],
     rpcCalls: [],
   }
 }
@@ -1532,7 +1537,14 @@ export function createFakeDb(state: FakeState): Db {
 
       // Tabel konfigurasi atau tabel dinamis lainnya.
       const configRows = rowsOf(state, table)
-      const created = { id: row['id'] ?? generatedUuid(nextId), active: true, ...row }
+      const nowIso = '2026-10-13T08:00:00.000Z'
+      const created = {
+        id: row['id'] ?? generatedUuid(nextId),
+        active: true,
+        created_at: row['created_at'] ?? nowIso,
+        updated_at: row['updated_at'] ?? nowIso,
+        ...row,
+      }
       assertFakeUnique(table, configRows, created)
       configRows.push(created)
       return project(created, columns) as T
@@ -1650,6 +1662,10 @@ function rowsOf(state: FakeState, table: string): Array<Record<string, unknown>>
       return state.waAiInbox
     case 'performance_kpi_targets':
       return state.performanceKpiTargets
+    case 'lp_media_assets':
+      return state.lpMediaAssets
+    case 'landing_pages':
+      return state.landingPages
     default:
       throw new Error(`tabel tidak dikenal di tiruan: ${table}`)
   }

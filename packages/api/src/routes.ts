@@ -40,6 +40,16 @@ import { orderOnlineWebhook } from './webhooks/handlers'
 import { batchRemapOrders, deleteAlias, deleteUnmappedOrders, listAliases, listUnmappedOrders, saveAlias, syncUnmappedOrders } from './aliases/handlers'
 import { getDataSummary, purgeExpiredUnmapped, resetData } from './developer/handlers'
 import { markPresensiPresent, resetPresensi } from './presensi/handlers'
+import { deleteLpMedia, listLpMedia, updateLpMedia, uploadLpMedia } from './landing-page/media-handlers'
+import {
+  createLandingPage,
+  deleteLandingPage,
+  getLandingPage,
+  listLandingPages,
+  publishLandingPage,
+  unpublishLandingPage,
+  updateLandingPage,
+} from './landing-page/page-handlers'
 import {
   deleteWaBotProductGroup,
   deleteWaBotSchedule,
@@ -224,6 +234,19 @@ export const ROUTES: Route[] = [
   // A83: KPI tiket global per bulan untuk halaman Performa.
   { method: 'GET', path: '/api/performance/kpi', handler: getPerformanceKpi, auth: 'access' },
   { method: 'PUT', path: '/api/performance/kpi', handler: savePerformanceKpi, auth: 'access' },
+
+  // Landing Page (`lp.divination.my.id/<kodepengiklan>/<slug>`) & Galeri Media R2.
+  { method: 'GET', path: '/api/lp/media', handler: listLpMedia, auth: 'access' },
+  { method: 'POST', path: '/api/lp/media', handler: uploadLpMedia, auth: 'access' },
+  { method: 'PATCH', path: '/api/lp/media/:id', handler: updateLpMedia, auth: 'access' },
+  { method: 'DELETE', path: '/api/lp/media/:id', handler: deleteLpMedia, auth: 'access' },
+  { method: 'GET', path: '/api/lp/pages', handler: listLandingPages, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages', handler: createLandingPage, auth: 'access' },
+  { method: 'GET', path: '/api/lp/pages/:id', handler: getLandingPage, auth: 'access' },
+  { method: 'PATCH', path: '/api/lp/pages/:id', handler: updateLandingPage, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages/:id/publish', handler: publishLandingPage, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages/:id/unpublish', handler: unpublishLandingPage, auth: 'access' },
+  { method: 'DELETE', path: '/api/lp/pages/:id', handler: deleteLandingPage, auth: 'access' },
 
   // Konfigurasi (tulis saja; baca langsung lewat RLS).
   // Rute statis sebelum :resource (A15).

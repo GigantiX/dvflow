@@ -44,6 +44,12 @@ export type ApiErrorCode =
   | 'AD_SPEND_NO_REPORTS'
   | 'AD_CALENDAR_EXISTS'
   | 'WA_LOG_NOT_FOUND'
+  | 'LP_SLUG_TAKEN'
+  | 'LP_MEDIA_IN_USE'
+  | 'LP_MEDIA_TOO_LARGE'
+  | 'LP_UNSUPPORTED_MEDIA'
+  | 'LP_STORAGE_NOT_CONFIGURED'
+  | 'LP_PUBLISH_FAILED'
   | 'SCHEMA_OUT_OF_DATE'
   | 'INTERNAL_ERROR'
 
@@ -110,6 +116,25 @@ export const ERROR_CATALOG: Record<ApiErrorCode, { status: number; message: stri
   AD_CALENDAR_EXISTS: { status: 409, message: 'Deadline untuk pengiklan, produk, dan batch ini sudah ada.' },
   // Fitur 3.0: WA Admin Bot.
   WA_LOG_NOT_FOUND: { status: 404, message: 'Riwayat pengiriman WhatsApp tidak ditemukan.' },
+  // Landing Page & Galeri Media R2.
+  LP_SLUG_TAKEN: { status: 409, message: 'Slug ini sudah dipakai untuk kode pengiklan tersebut.' },
+  LP_MEDIA_IN_USE: {
+    status: 409,
+    message: 'Gambar masih dipakai oleh Landing Page. Lepaskan dari LP terkait terlebih dahulu sebelum menghapus.',
+  },
+  LP_MEDIA_TOO_LARGE: { status: 413, message: 'Ukuran gambar melebihi batas maksimal 10 MB.' },
+  LP_UNSUPPORTED_MEDIA: {
+    status: 422,
+    message: 'Format file tidak didukung. Gunakan gambar JPG, PNG, WebP, GIF, atau AVIF.',
+  },
+  LP_STORAGE_NOT_CONFIGURED: {
+    status: 503,
+    message: 'Penyimpanan R2 atau publisher Landing Page belum dikonfigurasi. Hubungi developer.',
+  },
+  LP_PUBLISH_FAILED: {
+    status: 502,
+    message: 'Gagal menyebarkan Landing Page ke Cloudflare Pages. Coba lagi sebentar lagi.',
+  },
   // Kode lebih baru dari database (migrasi belum diterapkan): beri tahu dengan jujur, bukan 500 bisu.
   SCHEMA_OUT_OF_DATE: { status: 503, message: 'Database belum diperbarui ke versi aplikasi ini. Hubungi developer.' },
   INTERNAL_ERROR: { status: 500, message: 'Terjadi kesalahan pada server.' },

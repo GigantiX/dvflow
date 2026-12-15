@@ -3,9 +3,9 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 98 (`0001_extensions.sql` .. `20261207100000_ad_spend_kpi_and_permanent_history.sql`)
-- **`public.schema_version()` tertinggi:** **98** (`20261207100000_ad_spend_kpi_and_permanent_history.sql`)
-- **Tabel aktif:** 44 | **Fungsi/RPC aktif:** 119
+- **Total file migrasi:** 99 (`0001_extensions.sql` .. `20261216100000_landing_pages_and_media.sql`)
+- **`public.schema_version()` tertinggi:** **103** (`20261216100000_landing_pages_and_media.sql`)
+- **Tabel aktif:** 46 | **Fungsi/RPC aktif:** 119
 
 ---
 
@@ -33,6 +33,8 @@
 | `event_calendar` | `20261116120000_chat_dan_kalender_event.sql`#L425 | `20261119140000_citta_ai_grup.sql`#L93 (2x) |
 | `event_types` | `0006_event_types.sql`#L9 | `20261113120000_session_active_dev_toggle.sql`#L99 (4x) |
 | `follow_up_templates` | `20261114095000_follow_up_templates.sql`#L24 | `20261114095000_follow_up_templates.sql`#L58 (1x) |
+| `landing_pages` | `20261216100000_landing_pages_and_media.sql`#L74 | `20261216100000_landing_pages_and_media.sql`#L123 (1x) |
+| `lp_media_assets` | `20261216100000_landing_pages_and_media.sql`#L37 | `20261216100000_landing_pages_and_media.sql`#L67 (1x) |
 | `order_follow_up_marks` | `20261114095000_follow_up_templates.sql`#L46 | `20261114095000_follow_up_templates.sql`#L59 (1x) |
 | `order_refunds` | `0063_reschedule_and_refund.sql`#L86 | `0063_reschedule_and_refund.sql`#L110 (1x) |
 | `order_reschedules` | `0063_reschedule_and_refund.sql`#L49 | `0063_reschedule_and_refund.sql`#L67 (1x) |
@@ -163,7 +165,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L18-L19 | 70x | `()` |
+| `schema_version` | `20261216100000_landing_pages_and_media.sql` | L8-L9 | 71x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

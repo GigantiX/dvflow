@@ -4,6 +4,20 @@
  * Semuanya SECRET backend. Tidak satu pun boleh muncul di bundle frontend
  * (`.env.example` hanya memuat `VITE_*`).
  */
+export type R2PutOptions = {
+  httpMetadata?: {
+    contentType?: string
+    cacheControl?: string
+  }
+  customMetadata?: Record<string, string>
+}
+
+export type R2BucketLike = {
+  put(key: string, value: ArrayBuffer | Uint8Array | string, options?: R2PutOptions): Promise<unknown>
+  delete(keys: string | string[]): Promise<void>
+  head?(key: string): Promise<{ size: number } | null>
+}
+
 export type Env = {
   /** Base64-encoded 32-byte AES key for integration credentials. */
   INTEGRATION_ENCRYPTION_KEY?: string
@@ -47,4 +61,18 @@ export type Env = {
   WA_SEND_DELAY_MS?: string
   /** Commit deploy Cloudflare Pages; dipakai sebagai versi cache aset skrip QR. */
   CF_PAGES_COMMIT_SHA?: string
+  /** Binding R2 bucket untuk Galeri Media Landing Page (`divination-lp-media`). */
+  LP_MEDIA_BUCKET?: R2BucketLike
+  /** Base URL publik CDN gambar R2, mis. `https://media.divination.my.id`. */
+  LP_MEDIA_BASE_URL?: string
+  /** Base URL publik Landing Page, mis. `https://lp.divination.my.id`. */
+  LP_PUBLIC_BASE_URL?: string
+  /** GitHub Fine-Grained PAT (Contents: Read & Write) untuk commit ke branch `lp-pages`. */
+  LP_GITHUB_TOKEN?: string
+  /** Repo GitHub target publish LP, default `GigantiX/dvflow`. */
+  LP_GITHUB_REPO?: string
+  /** Branch khusus LP (tidak boleh `main`/`master`), default `lp-pages`. */
+  LP_GITHUB_BRANCH?: string
+  /** Override base URL GitHub API (dipakai unit test). */
+  LP_GITHUB_API_BASE?: string
 }

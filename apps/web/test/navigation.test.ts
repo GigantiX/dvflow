@@ -34,6 +34,7 @@ describe('sidebar MVP (CLAUDE.md §5)', () => {
       'Report Spend Iklan',
       'Performa / Analitik',
       'Report Tax',
+      'Landing Page',
       'Product Name Generator',
       'Status & Penugasan',
       'Konfigurasi Produk',
