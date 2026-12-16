@@ -11,6 +11,7 @@ import { ApiError } from '../../lib/api'
 import { participantAccessUrl } from '../../lib/access-link'
 import { formatDateTime, formatText } from '../../lib/format'
 import {
+  enqueueSingleFollowUp,
   fetchFollowUpContext,
   markFollowUpSlot,
   sendFollowUpViaFonnte,
@@ -48,6 +49,7 @@ export function FollowUpModal({
   const [selected, setSelected] = useState<number | null>(null)
   const [sendingManual, setSendingManual] = useState(false)
   const [sendingFonnte, setSendingFonnte] = useState(false)
+  const [queueing, setQueueing] = useState(false)
 
   useEffect(() => {
     setData(null)
@@ -181,6 +183,24 @@ export function FollowUpModal({
     }
   }
 
+  async function enqueueFonnte(): Promise<void> {
+    if (order === null || selected === null || phone === null || preview.trim() === '') return
+    setQueueing(true)
+    try {
+      const res = await enqueueSingleFollowUp(order.order_id, { slot: selected, message: preview })
+      toast.show(
+        res.already_queued
+          ? `F${selected} untuk order ini sudah berada di antrean produk.`
+          : `F${selected} dimasukkan ke antrean produk (dikirim sesuai prioritas & jeda manusiawi).`,
+        'success',
+      )
+    } catch (failure) {
+      toast.show(failure instanceof ApiError ? failure.message : 'Gagal memasukkan ke antrean.', 'danger')
+    } finally {
+      setQueueing(false)
+    }
+  }
+
   const canSend = selected !== null && phone !== null && preview.trim() !== ''
 
   return (
@@ -197,15 +217,23 @@ export function FollowUpModal({
               <Button
                 variant="secondary"
                 loading={sendingManual}
-                disabled={!canSend || sendingFonnte}
+                disabled={!canSend || sendingFonnte || queueing}
                 onClick={() => void sendManual()}
               >
                 Buka WA Manual
               </Button>
               <Button
+                variant="secondary"
+                loading={queueing}
+                disabled={!canSend || sendingManual || sendingFonnte}
+                onClick={() => void enqueueFonnte()}
+              >
+                Masukkan Antrean
+              </Button>
+              <Button
                 variant="primary"
                 loading={sendingFonnte}
-                disabled={!canSend || sendingManual}
+                disabled={!canSend || sendingManual || queueing}
                 onClick={() => void sendFonnte()}
               >
                 Kirim via Fonnte

@@ -3,9 +3,9 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 102 (`0001_extensions.sql` .. `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`)
-- **`public.schema_version()` tertinggi:** **106** (`20261216160000_fonnte_fu_6_slots_per_advertiser.sql`)
-- **Tabel aktif:** 51 | **Fungsi/RPC aktif:** 120
+- **Total file migrasi:** 103 (`0001_extensions.sql` .. `20261216180000_follow_up_priority_queue.sql`)
+- **`public.schema_version()` tertinggi:** **107** (`20261216180000_follow_up_priority_queue.sql`)
+- **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 122
 
 ---
 
@@ -32,7 +32,10 @@
 | `chat_threads` | `20261116120000_chat_dan_kalender_event.sql`#L73 | `20261116120000_chat_dan_kalender_event.sql`#L99 (1x) |
 | `event_calendar` | `20261116120000_chat_dan_kalender_event.sql`#L425 | `20261119140000_citta_ai_grup.sql`#L93 (2x) |
 | `event_types` | `0006_event_types.sql`#L9 | `20261113120000_session_active_dev_toggle.sql`#L99 (4x) |
+| `follow_up_auto_rules` | `20261216180000_follow_up_priority_queue.sql`#L49 | `20261216180000_follow_up_priority_queue.sql`#L79 (1x) |
 | `follow_up_dispatches` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L359 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L387 (1x) |
+| `follow_up_queue` | `20261216180000_follow_up_priority_queue.sql`#L86 | `20261216180000_follow_up_priority_queue.sql`#L141 (1x) |
+| `follow_up_queue_settings` | `20261216180000_follow_up_priority_queue.sql`#L21 | `20261216180000_follow_up_priority_queue.sql`#L42 (1x) |
 | `follow_up_templates` | `20261114095000_follow_up_templates.sql`#L24 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L18 (2x) |
 | `landing_pages` | `20261216100000_landing_pages_and_media.sql`#L74 | `20261216120000_lp_archive_and_cta_batches.sql`#L102 (2x) |
 | `lp_cta_batches` | `20261216120000_lp_archive_and_cta_batches.sql`#L15 | `20261216140000_cta_templates_and_schedule_fields.sql`#L17 (2x) |
@@ -114,6 +117,7 @@
 | `chat_recipients` | `20261116120000_chat_dan_kalender_event.sql` | L107-L157 | 1x | `(p_actor uuid)` |
 | `chat_threads_page` | `20261116120000_chat_dan_kalender_event.sql` | L163-L237 | 1x | `(p_actor uuid)` |
 | `checkin_seminar` | `0066_presensi_operator_dan_koreksi_manual.sql` | L41-L217 | 6x | `(p_order_id text, p_source text, p_scanner_user_id uuid, p_tickets integer default null)` |
+| `claim_next_follow_up_job` | `20261216180000_follow_up_priority_queue.sql` | L148-L214 | 1x | `(p_product_code text, p_now timestamptz default now())` |
 | `current_advertiser_id` | `0037_advertiser_role.sql` | L35-L37 | 1x | `()` |
 | `dashboard_session_summary` | `0064_dashboard_session_summary.sql` | L23-L151 | 1x | `(p_product_code text, p_batch text, p_event_type text default null, p_search text defau...)` |
 | `dashboard_summary` | `20261206160000_dashboard_perf_and_indexes.sql` | L30-L314 | 9x | `(p_search text default null::text, p_date_from date default null::date, p_date_to date ...)` |
@@ -141,6 +145,7 @@
 | `normalize_payment_identifier` | `0001_extensions.sql` | L40-L50 | 1x | `(p_value text)` |
 | `normalize_product_name` | `20261114090000_dual_product_name_format.sql` | L30-L38 | 1x | `(p_value text)` |
 | `operator_display_name` | `0066_presensi_operator_dan_koreksi_manual.sql` | L22-L35 | 1x | `(p_user_id uuid)` |
+| `orders_enqueue_follow_up` | `20261216180000_follow_up_priority_queue.sql` | L220-L306 | 1x | `()` |
 | `orders_page` | `20261126150000_orders_page_attendance_paged.sql` | L14-L143 | 9x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `ots_duplicate_candidates` | `20261106062419_ots_source_separation.sql` | L68-L91 | 1x | `(p_actor uuid, p_phone text, p_product_code text, p_batch text, p_session text, p_city ...)` |
 | `ots_finance_report` | `20261106090000_advertiser_notes_and_recent_batches.sql` | L499-L626 | 1x | `(p_actor uuid, p_filters jsonb)` |
@@ -171,7 +176,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql` | L12-L13 | 74x | `()` |
+| `schema_version` | `20261216180000_follow_up_priority_queue.sql` | L15-L16 | 75x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

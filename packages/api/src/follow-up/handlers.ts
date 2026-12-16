@@ -12,6 +12,7 @@ import {
   normalizeCode,
   parseProductRaw,
   renderFollowUpTemplate,
+  templateUsesSchedulePlaceholders,
   toWhatsAppNumber,
   validateFollowUpTemplate,
   type EventKind,
@@ -53,6 +54,7 @@ type FollowUpOrderRow = {
   effective_session?: string | null
   effective_city?: string | null
   gross_amount?: number | string | null
+  app_status?: string | null
   quantity: number
 }
 
@@ -106,7 +108,7 @@ type ResolvedSchedule = {
 }
 
 const ORDER_SELECT =
-  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,quantity'
+  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity'
 
 function effectiveBatchOf(order: FollowUpOrderRow): string | null {
   return order.effective_batch ?? order.batch ?? null
@@ -426,6 +428,88 @@ export async function markFollowUp(context: RouteContext): Promise<Response> {
     p_slot: slot,
   })
   return ok(result)
+}
+
+/** Helper bersama untuk merender pesan Follow-Up satu order (dipakai kirim langsung & queue worker). */
+export async function buildRenderedFollowUpForOrder(
+  context: RouteContext,
+  order: FollowUpOrderRow,
+  slot: number,
+  customMessage?: string | null,
+): Promise<
+  | {
+      ok: true
+      message: string
+      phoneWa: string
+      productCode: string | null
+      advertiserCode: string | null
+      orderStatus: string | null
+    }
+  | { ok: false; error: string }
+> {
+  const phoneWa = toWhatsAppNumber(order.phone)
+  if (!phoneWa) {
+    return { ok: false, error: 'Nomor WhatsApp peserta tidak valid.' }
+  }
+  const meta = await resolveOrderMeta(context, order)
+  const custom = (customMessage ?? '').trim()
+  if (custom !== '') {
+    return {
+      ok: true,
+      message: custom.slice(0, 4000),
+      phoneWa,
+      productCode: meta.productCode,
+      advertiserCode: order.advertiser_code,
+      orderStatus: order.app_status ?? null,
+    }
+  }
+  if (!meta.product || !meta.eventTypeId) {
+    return { ok: false, error: 'Produk atau jenis acara order belum terpetakan untuk template Follow-Up.' }
+  }
+  const rawTemplates = await context.db.selectRows<TemplateRow>(
+    'follow_up_templates',
+    { product_id: `eq.${meta.product.id}`, event_type_id: `eq.${meta.eventTypeId}`, order: 'slot.asc' },
+    'slot,label,body,advertiser_id,updated_at,updated_by',
+  )
+  const resolved = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId).find((t) => t.slot === slot)
+  if (!resolved) {
+    return { ok: false, error: `Template F${slot} belum diisi untuk produk ${meta.product.code}.` }
+  }
+  if (templateUsesSchedulePlaceholders(resolved.body) && !meta.schedule.found) {
+    return {
+      ok: false,
+      error: `Jadwal ${meta.product.code} Batch ${meta.effBatch ?? '-'} ${meta.effSessionLabel || ''} belum ada di Kalender Event.`.trim(),
+    }
+  }
+  const appBase = context.url.origin.replace(/\/+$/, '')
+  const values: FollowUpTemplateValues = {
+    nama: order.name ?? '',
+    order_id: order.order_id,
+    produk: meta.product.name ?? order.product_name ?? '',
+    pengiklan: meta.advertiserName ?? '',
+    jenis: meta.eventType?.name ?? order.event_type ?? '',
+    batch: meta.effBatch ?? '',
+    sesi: meta.effSessionLabel,
+    kota: meta.effCity ?? '',
+    tanggal: meta.schedule.date_label,
+    jam: meta.schedule.time_label,
+    lokasi: meta.schedule.location,
+    jadwal: meta.schedule.schedule_summary,
+    nominal: meta.nominal,
+    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
+  }
+  const message = renderFollowUpTemplate(resolved.body, values).trim()
+  if (message === '') {
+    return { ok: false, error: `Hasil render pesan F${slot} kosong.` }
+  }
+  return {
+    ok: true,
+    message: message.slice(0, 4000),
+    phoneWa,
+    productCode: meta.productCode,
+    advertiserCode: order.advertiser_code,
+    orderStatus: order.app_status ?? null,
+  }
 }
 
 /**

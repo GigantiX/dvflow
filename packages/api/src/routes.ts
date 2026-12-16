@@ -33,6 +33,17 @@ import {
   sendFollowUpViaFonnte,
 } from './follow-up/handlers'
 import {
+  bulkEnqueueFollowUp,
+  cancelFollowUpQueueItem,
+  cancelProductFollowUpQueue,
+  enqueueSingleFollowUp,
+  getFollowUpQueueOverview,
+  retryFollowUpQueueItem,
+  runFollowUpQueue,
+  saveFollowUpAutoRules,
+  saveFollowUpQueueSettings,
+} from './follow-up/queue-handlers'
+import {
   activateAdSpendCard,
   createAdSpend,
   createAdSpendCard,
@@ -192,6 +203,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', path: '/api/orders/follow-up-summary', handler: getFollowUpSummaries, auth: 'access' },
   { method: 'GET', path: '/api/orders/:orderId/follow-up', handler: getFollowUpContext, auth: 'access' },
   { method: 'POST', path: '/api/orders/:orderId/follow-up/send', handler: sendFollowUpViaFonnte, auth: 'access' },
+  { method: 'POST', path: '/api/orders/:orderId/follow-up/enqueue', handler: enqueueSingleFollowUp, auth: 'access' },
   { method: 'POST', path: '/api/orders/:orderId/follow-up', handler: markFollowUp, auth: 'access' },
   { method: 'GET', path: '/api/follow-up-templates', handler: getFollowUpTemplates, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up-templates', handler: saveFollowUpTemplates, auth: 'access' },
@@ -201,6 +213,16 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/follow-up/devices/:id/verify', handler: verifyFollowUpDevice, auth: 'access' },
   { method: 'POST', path: '/api/follow-up/devices/:id/test-send', handler: testSendFollowUpDevice, auth: 'access' },
   { method: 'DELETE', path: '/api/follow-up/devices/:id', handler: deleteFollowUpDevice, auth: 'access' },
+  // Priority Queue Follow-Up per Produk, Auto-Rules, & FU Massal (statis sebelum :id — A15).
+  { method: 'GET', path: '/api/follow-up/queue', handler: getFollowUpQueueOverview, auth: 'access' },
+  { method: 'PUT', path: '/api/follow-up/queue/settings', handler: saveFollowUpQueueSettings, auth: 'access' },
+  { method: 'PUT', path: '/api/follow-up/auto-rules', handler: saveFollowUpAutoRules, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/queue/bulk', handler: bulkEnqueueFollowUp, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/queue/cancel-product', handler: cancelProductFollowUpQueue, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/queue/:id/cancel', handler: cancelFollowUpQueueItem, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/queue/:id/retry', handler: retryFollowUpQueueItem, auth: 'access' },
+  // Dipanggil cron Worker khusus antrean Follow-Up (`X-WA-Cron-Secret`, bukan JWT).
+  { method: 'POST', path: '/api/internal/follow-up-queue/run', handler: runFollowUpQueue, auth: 'none' },
   // A29: pendaftaran peserta OTS (bayar di lokasi).
   { method: 'GET', path: '/api/ots/duplicates', handler: otsDuplicates, auth: 'access' },
   { method: 'GET', path: '/api/ots/events', handler: listOtsEvents, auth: 'access' },

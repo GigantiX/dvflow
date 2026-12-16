@@ -1,9 +1,8 @@
-# Cron Worker untuk WA Admin Bot (Fitur 3.0).
+# Cron Worker Divination (`divination-wa-cron`).
 #
-# Cloudflare Pages TIDAK punya cron trigger, jadi pengingat dijalankan Worker
-# terpisah yang hanya memanggil endpoint internal dvflow. Seluruh logika
-# penjadwalan, pengecekan laporan, perakitan pesan, dan pengiriman Fonnte ada di
-# backend — Worker ini sengaja tidak menyimpan token Fonnte.
+# Masa transisi shared-DB:
+#   - WA Admin Bot & Citta AI tetap berjalan di `dvflow` lama (`RUN_WA_ADMIN_BOT = "false"`).
+#   - Antrean Follow-Up per produk (`follow_up_queue`) berjalan di `divination.my.id` (`RUN_FU_QUEUE = "true"`).
 #
 # Deploy:
 #   npx wrangler secret put WA_CRON_SECRET -c apps/wa-cron/wrangler.toml
@@ -13,9 +12,9 @@ main = "src/index.ts"
 compatibility_date = "2026-09-01"
 
 [triggers]
-# Setiap menit. Backend mengecek jadwal WIB dan hanya mengirim yang due; jeda
-# satu menit membuat sisa antrean (batch) cepat habis.
 crons = ["* * * * *"]
 
 [vars]
 APP_BASE_URL = "https://divination.my.id"
+RUN_WA_ADMIN_BOT = "false"
+RUN_FU_QUEUE = "true"

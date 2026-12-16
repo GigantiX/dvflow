@@ -25,6 +25,7 @@ import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
 import { FonnteDevicePanel } from './FonnteDevicePanel'
+import { FollowUpQueuePanel } from './FollowUpQueuePanel'
 
 /**
  * Halaman Template Follow Up (6 slot F1–F6) & Koneksi Fonnte.
@@ -45,7 +46,7 @@ export function FollowUpTemplatePage() {
   const scopedProductCode = productScope !== null && productScope.chosen ? productScope.code : ''
   const isProductLocked = productScope !== null && productScope.chosen && scopedProductCode !== ''
 
-  const [activeTab, setActiveTab] = useState<'templates' | 'fonnte'>('templates')
+  const [activeTab, setActiveTab] = useState<'templates' | 'fonnte' | 'queue'>('templates')
   const [products, setProducts] = useState<ProductRow[] | null>(null)
   const [productCode, setProductCode] = useState(() => scopedProductCode)
   const [advertiserCode, setAdvertiserCode] = useState('')
@@ -268,10 +269,23 @@ export function FollowUpTemplatePage() {
         >
           Koneksi Fonnte (API Device)
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('queue')}
+          className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-colors ${
+            activeTab === 'queue'
+              ? 'bg-primary text-white'
+              : 'border border-line bg-card text-ink-soft hover:text-ink'
+          }`}
+        >
+          Antrean &amp; Auto-FU
+        </button>
       </div>
 
       {activeTab === 'fonnte' ? (
         <FonnteDevicePanel />
+      ) : activeTab === 'queue' ? (
+        <FollowUpQueuePanel defaultProductCode={productCode} />
       ) : (
         <>
           <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">

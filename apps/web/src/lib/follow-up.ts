@@ -222,3 +222,148 @@ export function deleteFollowUpDevice(id: string): Promise<{ deleted: boolean; id
     method: 'DELETE',
   })
 }
+
+export type FollowUpQueueProductSummary = {
+  product_code: string
+  product_name: string
+  min_delay_seconds: number
+  max_delay_seconds: number
+  is_paused: boolean
+  next_allowed_at: string | null
+  queued_count: number
+  processing_count: number
+  sent_today_count: number
+  failed_count: number
+}
+
+export type FollowUpAutoRuleItem = {
+  id: string
+  product_code: string
+  trigger_status: 'Pending' | 'Paid'
+  slot: number
+  delay_minutes: number
+  is_active: boolean
+  cancel_on_paid: boolean
+  updated_at: string
+}
+
+export type FollowUpQueueItem = {
+  id: string
+  product_code: string
+  order_id: string
+  slot: number
+  priority: number
+  trigger_source: 'auto_paid' | 'auto_pending' | 'bulk' | 'manual'
+  expected_order_status: string | null
+  status: 'queued' | 'processing' | 'sent' | 'failed' | 'cancelled'
+  scheduled_at: string
+  attempts: number
+  sent_at: string | null
+  last_error: string | null
+  created_by_name: string | null
+  created_at: string
+  customer_name: string | null
+  customer_phone: string | null
+  order_batch: string | null
+  order_session: string
+  order_city: string | null
+  order_status: string | null
+}
+
+export type FollowUpQueueOverview = {
+  products: Array<{ code: string; name: string }>
+  summary_by_product: FollowUpQueueProductSummary[]
+  auto_rules: FollowUpAutoRuleItem[]
+  items: FollowUpQueueItem[]
+}
+
+export function fetchFollowUpQueue(filters: { product?: string; status?: string } = {}): Promise<FollowUpQueueOverview> {
+  const params = new URLSearchParams()
+  if (filters.product) params.set('product', filters.product)
+  if (filters.status) params.set('status', filters.status)
+  const qs = params.toString()
+  return authorizedRequest<FollowUpQueueOverview>(`/api/follow-up/queue${qs ? `?${qs}` : ''}`)
+}
+
+export function saveFollowUpQueueSettings(payload: {
+  product_code: string
+  min_delay_seconds: number
+  max_delay_seconds: number
+  is_paused: boolean
+}): Promise<{ settings: Record<string, unknown> }> {
+  return authorizedRequest('/api/follow-up/queue/settings', { method: 'PUT', body: payload })
+}
+
+export function saveFollowUpAutoRule(payload: {
+  product_code: string
+  trigger_status: 'Pending' | 'Paid'
+  slot: number
+  delay_minutes: number
+  is_active: boolean
+}): Promise<{ rule: FollowUpAutoRuleItem }> {
+  return authorizedRequest('/api/follow-up/auto-rules', { method: 'PUT', body: payload })
+}
+
+export function enqueueSingleFollowUp(
+  orderId: string,
+  payload: { slot: number; message?: string },
+): Promise<{ queued: boolean; already_queued: boolean }> {
+  return authorizedRequest(`/api/orders/${encodeURIComponent(orderId)}/follow-up/enqueue`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export type BulkFollowUpDryRunResult = {
+  dry_run: true
+  matched_count: number
+  eligible_count: number
+  invalid_phone_count: number
+  skipped_queued_count: number
+  skipped_sent_count: number
+  sample: Array<{
+    order_id: string
+    name: string | null
+    phone: string | null
+    batch: string | null
+    session: string
+    city: string | null
+    app_status: string | null
+  }>
+}
+
+export type BulkFollowUpCommitResult = {
+  dry_run: false
+  enqueued_count: number
+  skipped_queued_count: number
+  skipped_sent_count: number
+  invalid_phone_count: number
+}
+
+export function bulkEnqueueFollowUp(payload: {
+  product_code: string
+  slot: number
+  app_status?: string
+  batch?: string
+  session?: string
+  city?: string
+  skip_already_sent?: boolean
+  dry_run?: boolean
+}): Promise<BulkFollowUpDryRunResult | BulkFollowUpCommitResult> {
+  return authorizedRequest('/api/follow-up/queue/bulk', { method: 'POST', body: payload })
+}
+
+export function cancelFollowUpQueueItem(id: string): Promise<{ cancelled: boolean }> {
+  return authorizedRequest(`/api/follow-up/queue/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+}
+
+export function retryFollowUpQueueItem(id: string): Promise<{ retried: boolean }> {
+  return authorizedRequest(`/api/follow-up/queue/${encodeURIComponent(id)}/retry`, { method: 'POST' })
+}
+
+export function cancelProductFollowUpQueue(productCode: string): Promise<{ cancelled: boolean }> {
+  return authorizedRequest('/api/follow-up/queue/cancel-product', {
+    method: 'POST',
+    body: { product_code: productCode },
+  })
+}

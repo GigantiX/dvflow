@@ -317,6 +317,8 @@ describe('A. Authentication', () => {
       '/access/:kodeToko/:orderId',
       '/access/:orderId',
       '/checkin/:orderId',
+      // Tahap 2 FU Priority Queue: dipanggil cron Worker; otorisasinya secret header (X-WA-Cron-Secret).
+      '/api/internal/follow-up-queue/run',
       // Fitur 3.0: dipanggil cron Worker; otorisasinya secret header (X-WA-Cron-Secret).
       '/api/internal/wa-reminders/run',
       // A82: webhook masuk Fonnte; otorisasinya secret pada path.

@@ -191,6 +191,41 @@ describe('Follow Up Manual (A76)', () => {
       )
     })
   })
+
+  it('menampilkan tombol Masukkan Antrean & enqueue order ke antrean produk', async () => {
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (typeof path === 'string' && path.endsWith('/follow-up/enqueue') && options?.method === 'POST') {
+        return {
+          queued: true,
+          duplicate: false,
+          item: { id: 'q-1', status: 'queued', priority: 30, product_code: 'MTIX', slot: 1 },
+        }
+      }
+      if (typeof path === 'string' && path.endsWith('/follow-up')) {
+        return {
+          ...CONTEXT,
+          fonnte_device: {
+            id: 'dev-1',
+            label: 'WA CS Zul',
+            scope_type: 'advertiser',
+            device_number: '6281111222233',
+            device_status: 'connect',
+          },
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpModal order={ORDER} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'F1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Masukkan Antrean' }))
+    await waitFor(() => {
+      expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith(
+        '/api/orders/MTIX-283818331/follow-up/enqueue',
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
+  })
 })
 
 describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
@@ -342,5 +377,97 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     fireEvent.change(select, { target: { value: 'MTIX' } })
     await waitFor(() => expect((screen.getByLabelText('F1') as HTMLTextAreaElement).value).toBe('Template MTIX'))
+  })
+
+  it('menampilkan tab Antrean & Auto-FU (delay 15-25s, prioritas Paid #1, & dry-run FU massal)', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-so', code: 'SO', name: 'Seminar Offline', kind: 'seminar', active: true }],
+          templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue/bulk') && options?.method === 'POST') {
+        return {
+          dry_run: true,
+          matched_count: 4,
+          eligible_count: 3,
+          skipped_sent_count: 1,
+          skipped_queued_count: 0,
+          invalid_phone_count: 0,
+          sample: [{ order_id: 'MTIX-100', name: 'Andi', phone: '08123', app_status: 'Paid', batch: '60', session: 'Sesi - 1', city: 'Tegal' }],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          products: [{ code: 'MTIX', name: 'Master Tiktok Indonesia' }],
+          summary_by_product: [
+            {
+              product_code: 'MTIX',
+              product_name: 'Master Tiktok Indonesia',
+              min_delay_seconds: 15,
+              max_delay_seconds: 25,
+              is_paused: false,
+              next_allowed_at: null,
+              queued_count: 2,
+              processing_count: 0,
+              sent_today_count: 5,
+              failed_count: 0,
+            },
+          ],
+          auto_rules: [
+            {
+              id: 'rule-1',
+              product_code: 'MTIX',
+              trigger_status: 'Paid',
+              slot: 1,
+              delay_minutes: 0,
+              is_active: true,
+              cancel_on_paid: true,
+              updated_at: '2026-12-16T06:00:00.000Z',
+            },
+          ],
+          items: [
+            {
+              id: 'q-paid',
+              product_code: 'MTIX',
+              order_id: 'MTIX-283818331',
+              slot: 1,
+              priority: 10,
+              trigger_source: 'auto_paid',
+              expected_order_status: 'Paid',
+              status: 'queued',
+              scheduled_at: '2026-12-16T06:00:00.000Z',
+              attempts: 0,
+              sent_at: null,
+              last_error: null,
+              created_by_name: 'Auto-Trigger',
+              created_at: '2026-12-16T06:00:00.000Z',
+              customer_name: 'Budi Santoso',
+              customer_phone: '08123456789',
+              order_status: 'Paid',
+              order_batch: '60',
+              order_session: 'Sesi - 1',
+              order_city: 'Tegal',
+            },
+          ],
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Antrean & Auto-FU' }))
+
+    expect(await screen.findByText('Antrean Spesifik per Produk & Jeda Manusiawi')).toBeDefined()
+    expect((screen.getByLabelText('Min (detik)') as HTMLInputElement).value).toBe('15')
+    expect((screen.getByLabelText('Max (detik)') as HTMLInputElement).value).toBe('25')
+    expect(screen.getByText('Prioritas #1 · Paid')).toBeDefined()
+    expect(screen.getByText('Status Paid (#1)')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Target' }))
+    expect(await screen.findByRole('button', { name: 'Masukkan 3 Peserta ke Antrean' })).toBeDefined()
   })
 })

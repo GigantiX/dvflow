@@ -33,4 +33,21 @@ describe('WA cron worker', () => {
       .rejects.toThrow('APP_BASE_URL')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('mode khusus FU Queue (RUN_WA_ADMIN_BOT=false, RUN_FU_QUEUE=true) tidak menyentuh WA Admin Bot', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"ok":true,"data":{"sent":2}}', { status: 200 }))
+    const result = await runScheduled(
+      {
+        APP_BASE_URL: 'https://divination.my.id',
+        WA_CRON_SECRET: 'cron-secret',
+        RUN_WA_ADMIN_BOT: 'false',
+        RUN_FU_QUEUE: 'true',
+      },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(url).toBe('https://divination.my.id/api/internal/follow-up-queue/run')
+    expect(result.fuStatus).toBe(200)
+  })
 })

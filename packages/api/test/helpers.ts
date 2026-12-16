@@ -171,6 +171,9 @@ export type FakeState = {
   lpCtaSettings: Array<Record<string, unknown>>
   waFuDevices: Array<Record<string, unknown>>
   followUpDispatches: Array<Record<string, unknown>>
+  followUpQueueSettings: Array<Record<string, unknown>>
+  followUpAutoRules: Array<Record<string, unknown>>
+  followUpQueue: Array<Record<string, unknown>>
   /** Semua panggilan RPC, untuk memastikan handler tidak melewati database. */
   rpcCalls: Array<{ name: string; args: Record<string, unknown> }>
 }
@@ -236,6 +239,9 @@ export function createFakeState(
     lpCtaSettings: [{ id: 'default', default_template_key: 'card-clean', default_theme_mode: 'light', updated_by: null, updated_at: '2026-10-13T08:00:00Z' }],
     waFuDevices: [],
     followUpDispatches: [],
+    followUpQueueSettings: [],
+    followUpAutoRules: [],
+    followUpQueue: [],
     rpcCalls: [],
   }
 }
@@ -416,6 +422,36 @@ export function createFakeDb(state: FakeState): Db {
           used_by_name: actor.display_name,
         })
         return { order_id: orderId, slot, used_at: usedAt, used_by_name: actor.display_name } as T
+      }
+      if (name === 'claim_next_follow_up_job') {
+        const prodCode = String(args['p_product_code'] ?? '').trim().toUpperCase()
+        const nowIso = String(args['p_now'] ?? new Date().toISOString())
+        const cfg = state.followUpQueueSettings.find(
+          (row) => String(row['product_code'] ?? '').trim().toUpperCase() === prodCode,
+        )
+        if (cfg?.['is_paused'] === true) return [] as T
+        if (typeof cfg?.['next_allowed_at'] === 'string' && cfg['next_allowed_at'] > nowIso) return [] as T
+        const candidates = state.followUpQueue
+          .filter(
+            (row) =>
+              String(row['product_code'] ?? '').trim().toUpperCase() === prodCode &&
+              row['status'] === 'queued' &&
+              String(row['scheduled_at'] ?? '') <= nowIso,
+          )
+          .sort((a, b) => {
+            const pDiff = Number(a['priority'] ?? 30) - Number(b['priority'] ?? 30)
+            if (pDiff !== 0) return pDiff
+            const sDiff = String(a['scheduled_at'] ?? '').localeCompare(String(b['scheduled_at'] ?? ''))
+            if (sDiff !== 0) return sDiff
+            return String(a['created_at'] ?? '').localeCompare(String(b['created_at'] ?? ''))
+          })
+        const first = candidates[0]
+        if (!first) return [] as T
+        first['status'] = 'processing'
+        first['claimed_at'] = nowIso
+        first['attempts'] = Number(first['attempts'] ?? 0) + 1
+        first['updated_at'] = nowIso
+        return [first] as T
       }
       if (name === 'delete_config_master') {
         const table = String(args['p_resource']).replace('event-types','event_types').replace('sessions','sessions_config').replace('payment-fee-rules','payment_fee_rules')
@@ -1699,6 +1735,12 @@ function rowsOf(state: FakeState, table: string): Array<Record<string, unknown>>
       return state.waFuDevices
     case 'follow_up_dispatches':
       return state.followUpDispatches
+    case 'follow_up_queue_settings':
+      return state.followUpQueueSettings
+    case 'follow_up_auto_rules':
+      return state.followUpAutoRules
+    case 'follow_up_queue':
+      return state.followUpQueue
     default:
       throw new Error(`tabel tidak dikenal di tiruan: ${table}`)
   }

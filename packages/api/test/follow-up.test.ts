@@ -70,6 +70,8 @@ async function setup() {
 
   const env = await createTestEnv({
     INTEGRATION_ENCRYPTION_KEY: btoa('0123456789abcdef0123456789abcdef'),
+    WA_CRON_SECRET: 'test-cron-secret',
+    WA_SEND_DELAY_MS: '0',
   })
   const api = createApiWithEnv(env, state)
   const admin = await loginAndGetToken(api, 'admin1')
@@ -353,5 +355,86 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     expect(params.get('target')).toBe('6281234567890')
     expect(params.get('typing')).toBe('true')
     expect(params.get('message')).toContain('Sesi - 1')
+  })
+
+  it('Priority Queue: pembayaran Paid (priority 10) menyalip antrean Bulk (priority 30) & mencatat next_allowed_at 15-25 detik', async () => {
+    const sentTargets: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const params = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
+        sentTargets.push(params.get('target') ?? '')
+        return new Response(JSON.stringify({ status: true, id: [`fnt-${sentTargets.length}`] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+
+    const ctx = await setup()
+    // Tambah 1 order Bulk (Pending) & pastikan KM-1 adalah Paid
+    ctx.state.orders.push({
+      id: 'order-uuid-bulk',
+      order_id: 'KM-BULK-1',
+      source: 'orderonline',
+      name: 'Siti Massal',
+      phone: '0819-0000-1111',
+      product_code: 'KM',
+      product_name: 'Kuliner Masteri',
+      product_raw: 'KM01WS100 - S1 - Solo',
+      advertiser_code: '01',
+      advertiser_name: 'Zul',
+      event_type: 'Hybrid',
+      batch: '100',
+      session: 'S1',
+      city: 'Solo',
+      app_status: 'Pending',
+      quantity: 1,
+    })
+
+    // Pasang Device Fonnte untuk Advertiser 01
+    expect(
+      (
+        await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+          scope_type: 'advertiser',
+          advertiser_code: '01',
+          label: 'WA CS Zul',
+          fonnte_token: 'secret-token-zul',
+        })
+      ).status,
+    ).toBe(200)
+
+    // 1. Masukkan antrean Bulk (priority 30) untuk Pending lebih dulu
+    const bulkRes = await call(ctx, ctx.admin, 'POST', '/api/follow-up/queue/bulk', {
+      product_code: 'KM',
+      slot: 2,
+      app_status: 'Pending',
+    })
+    expect(bulkRes.status).toBe(200)
+    const bulkBody = await readBody<{ ok: true; data: { enqueued_count: number } }>(bulkRes)
+    expect(bulkBody.data.enqueued_count).toBe(1)
+
+    // 2. Masukkan antrean Paid (priority 10) untuk KM-1 belakangan -> harus menyalip jadi #1!
+    const paidEnqueue = await call(ctx, ctx.admin, 'POST', '/api/orders/KM-1/follow-up/enqueue', { slot: 2 })
+    expect(paidEnqueue.status).toBe(201)
+
+    // 3. Jalankan worker cron 1x -> yang terkirim pertama HARUS KM-1 (6281234567890, Paid priority 10), bukan KM-BULK-1!
+    const cronRes = await ctx.api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/internal/follow-up-queue/run',
+        headers: { 'x-wa-cron-secret': 'test-cron-secret' },
+      }),
+    )
+    expect(cronRes.status).toBe(200)
+    const cronBody = await readBody<{ ok: true; data: { sent: number; processed: number } }>(cronRes)
+    expect(cronBody.data.sent).toBe(1)
+    expect(sentTargets).toEqual(['6281234567890'])
+
+    // Verifikasi next_allowed_at tersimpan dengan default 15-25 detik pada produk KM
+    const cfg = ctx.state.followUpQueueSettings.find((s) => s['product_code'] === 'KM')
+    expect(cfg?.['min_delay_seconds']).toBe(15)
+    expect(cfg?.['max_delay_seconds']).toBe(25)
+    expect(typeof cfg?.['next_allowed_at']).toBe('string')
   })
 })
