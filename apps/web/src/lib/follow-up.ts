@@ -115,6 +115,7 @@ export type WaFuDeviceItem = {
   device_quota: string | null
   device_package: string | null
   device_expired: string | null
+  last_error?: string | null
   last_checked_at: string | null
   is_active: boolean
   updated_at: string
@@ -193,8 +194,11 @@ export function saveFollowUpDevice(payload: {
   label: string
   fonnte_token?: string
   is_active?: boolean
-}): Promise<{ device: WaFuDeviceItem }> {
-  return authorizedRequest<{ device: WaFuDeviceItem }>('/api/follow-up/devices', {
+}): Promise<{
+  device: WaFuDeviceItem
+  check?: { reachable: boolean; error: string | null; detail: string | null } | null
+}> {
+  return authorizedRequest('/api/follow-up/devices', {
     method: 'PUT',
     body: payload,
   })

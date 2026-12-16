@@ -93,6 +93,7 @@ export function App() {
           <Route path="/kalender" element={<RoleGuard path="/kalender"><CalendarPage /></RoleGuard>} />
           <Route path="/konfigurasi-produk" element={<RoleGuard path="/konfigurasi-produk"><KonfigurasiProdukPage /></RoleGuard>} />
           <Route path="/template-follow-up" element={<RoleGuard path="/template-follow-up"><FollowUpTemplatePage /></RoleGuard>} />
+          <Route path="/wa-gateway" element={<Navigate to="/template-follow-up" replace />} />
           <Route path="/konfigurasi-tax" element={<RoleGuard path="/konfigurasi-tax"><KonfigurasiTaxPage /></RoleGuard>} />
           <Route path="/report-tax" element={<RoleGuard path="/report-tax"><ReportTaxPage /></RoleGuard>} />
           <Route path="/report-spend" element={<RoleGuard path="/report-spend"><ReportSpendPage /></RoleGuard>} />
@@ -113,6 +114,7 @@ export function App() {
           <Route path="/konfigurasi-tiket" element={<Navigate to="/akses-peserta?tab=tiket" replace />} />
           <Route path="/integrasi" element={<RoleGuard path="/integrasi"><IntegrationsPage /></RoleGuard>} />
           <Route path="/wa-bot" element={<RoleGuard path="/wa-bot"><WaBotPage /></RoleGuard>} />
+          <Route path="/citta" element={<Navigate to="/wa-bot" replace />} />
           <Route path="/konfigurasi-role" element={<RoleGuard path="/konfigurasi-role"><RoleConfigPage /></RoleGuard>} />
           <Route path="/reset-data" element={<RoleGuard path="/reset-data"><ResetDataPage /></RoleGuard>} />
           <Route path="/profil" element={<ProfilePage />} />

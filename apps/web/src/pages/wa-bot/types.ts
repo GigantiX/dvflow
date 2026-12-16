@@ -53,7 +53,16 @@ export type WaSchedule = {
 }
 
 export type WaOverview = {
-  settings: { has_token: boolean; updated_at: string | null }
+  settings: {
+    has_token: boolean
+    device_label?: string | null
+    device_number?: string | null
+    device_name?: string | null
+    device_status?: string | null
+    last_error?: string | null
+    last_checked_at?: string | null
+    updated_at: string | null
+  }
   products: WaProduct[]
   advertisers: WaAdvertiserWithProducts[]
   templates: WaTemplate[]
@@ -79,6 +88,9 @@ export type WaDeviceCheck = {
   error: string | null
   /** Alasan teknis saat `error: "NETWORK"` (DNS/koneksi/TLS). */
   detail: string | null
+  device_label?: string | null
+  last_known_number?: string | null
+  last_known_name?: string | null
 }
 
 export type WaLog = {

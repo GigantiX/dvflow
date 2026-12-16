@@ -25,7 +25,7 @@ import { assertOrderAccess, assertProductAccess, allowsOrder, productAccess, req
 import type { RouteContext } from '../router'
 import { sendWhatsAppMessage } from '../wa-bot/fonnte'
 import { loadProductConfig, resolveProductAlias } from '../webhooks/handlers'
-import { resolveFollowUpDeviceForOrder } from './device-handlers'
+import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
 
 /**
  * Follow Up WhatsApp (F1-F6 — Manual & Kirim 1-Klik via Fonnte Gateway).
@@ -541,7 +541,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
     throw new ApiFailure(
       'INVALID_ARGUMENT',
       undefined,
-      'Belum ada Device Fonnte aktif. Hubungkan Device Token Fonnte terlebih dahulu di menu Template Follow Up -> Koneksi Fonnte.',
+      'Belum ada nomor WA aktif di WA Gateway. Hubungkan Device Token Fonnte terlebih dahulu di menu WA Gateway -> Nomor WA (Fonnte).',
     )
   }
 
@@ -583,11 +583,23 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Isi pesan Follow-Up tidak boleh kosong (maks 4000 karakter).')
   }
 
-  const token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  let token: string
+  try {
+    token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  } catch {
+    throw new ApiFailure(
+      'INVALID_ARGUMENT',
+      undefined,
+      `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda). Simpan ulang token di menu WA Gateway.`,
+    )
+  }
   const sendRes = await sendWhatsAppMessage(context.env, token, phoneWa, message, {
     typing: true,
     duration: 2,
   })
+  const formattedError = sendRes.sent
+    ? null
+    : `${sendRes.error} [Nomor: ${formatDeviceIdentity(device)}]`
 
   const dispatch = await context.db.insertRow<DispatchRow>(
     'follow_up_dispatches',
@@ -599,7 +611,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
       message,
       status: sendRes.sent ? 'sent' : 'failed',
       fonnte_message_id: sendRes.sent ? sendRes.messageId : null,
-      error: sendRes.sent ? null : sendRes.error,
+      error: formattedError,
       sent_by: actor.id,
       sent_by_name: actor.display_name,
     },
@@ -617,7 +629,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
 
   return ok({
     sent: sendRes.sent,
-    error: sendRes.sent ? null : sendRes.error,
+    error: formattedError,
     dispatch,
     mark,
     device: {

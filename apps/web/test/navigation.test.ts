@@ -27,7 +27,7 @@ describe('sidebar MVP (CLAUDE.md §5)', () => {
       'OTS',
       'Order Refund',
       'Order Unmapped',
-      'Template Follow Up',
+      'WA Gateway',
       'Kalender',
       'Scan QR',
       'Presensi Acara',
@@ -44,7 +44,7 @@ describe('sidebar MVP (CLAUDE.md §5)', () => {
       'Tim',
       'Konfigurasi Role',
       'API & Webhook',
-      'WA Bot & Citta AI',
+      'Citta',
       'Reset Data',
     ])
   })

@@ -241,11 +241,22 @@ export function FollowUpTemplatePage() {
   return (
     <>
       <PageHeader
-        title="Template Follow Up & Fonnte"
-        description="Atur 6 template Follow-Up (F1–F6) per Produk maupun khusus per Pengiklan, dan hubungkan Device Token Fonnte."
+        title="WA Gateway"
+        description="Pengiriman WhatsApp Follow-Up khusus pendaftar & peserta order — kelola nomor WA pengirim (Fonnte), 6 template F1–F6, dan antrean otomatis."
       />
 
-      {/* Tab Utama: Template F1-F6 vs Koneksi Fonnte */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-soft/60 px-3 py-2 text-[12px] text-ink-soft">
+        <span>
+          <strong className="text-ink">Khusus Follow-Up Pendaftar / Peserta Order (WA Gateway).</strong>{' '}
+          Untuk bot grup internal tim (pengingat iklan &amp; AI jadwal), buka menu{' '}
+          <strong className="text-ink">Citta</strong>.
+        </span>
+        <a href="/wa-bot" className="font-semibold text-primary hover:underline">
+          Buka Citta →
+        </a>
+      </div>
+
+      {/* Tab Utama: Template F1-F6, Nomor WA (Fonnte), & Antrean Auto-FU */}
       <div className="mb-4 flex flex-wrap gap-2">
         <button
           type="button"
@@ -267,7 +278,7 @@ export function FollowUpTemplatePage() {
               : 'border border-line bg-card text-ink-soft hover:text-ink'
           }`}
         >
-          Koneksi Fonnte (API Device)
+          Nomor WA (Fonnte)
         </button>
         <button
           type="button"

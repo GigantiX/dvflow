@@ -131,7 +131,7 @@ describe('Follow Up Manual (A76)', () => {
     render(<FollowUpModal order={ORDER} onClose={() => {}} />)
 
     expect(await screen.findByText(/Belum ada template untuk produk ini/)).toBeDefined()
-    expect(screen.getByRole('link', { name: 'Atur di Template Follow Up' })).toBeDefined()
+    expect(screen.getByRole('link', { name: 'Atur di WA Gateway' })).toBeDefined()
   })
 
   it('menampilkan tombol Kirim via Fonnte & format Sesi - 1 saat Device Fonnte aktif tersedia', async () => {
@@ -469,5 +469,64 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Target' }))
     expect(await screen.findByRole('button', { name: 'Masukkan 3 Peserta ke Antrean' })).toBeDefined()
+  })
+
+  it('WA Gateway -> tab Nomor WA menampilkan banner tegas saat ada nomor terputus dan input token bertipe password', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          templates: [],
+          default_templates: [],
+        }
+      }
+      if (path === '/api/follow-up/devices') {
+        return {
+          devices: [
+            {
+              id: 'dev-1',
+              scope_type: 'advertiser',
+              advertiser_id: 'adv-1',
+              advertiser_code: '01',
+              advertiser_name: 'Zul',
+              product_id: null,
+              product_code: null,
+              product_name: null,
+              label: 'WA CS Dina — HP Kantor 1',
+              has_token: true,
+              device_number: '6281234567899',
+              device_name: 'Dina CS',
+              device_status: 'disconnect',
+              device_quota: '900',
+              device_package: 'Reguler',
+              device_expired: '2027-01-01',
+              last_error: null,
+              last_checked_at: '2026-12-16T08:00:00.000Z',
+              is_active: true,
+              updated_at: '2026-12-16T08:00:00.000Z',
+              can_edit: true,
+            },
+          ],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          products: [{ id: 'p-1', code: 'MTIX', name: 'Master Tiktok Indonesia' }],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    expect(await screen.findByText('WA Gateway')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Nomor WA (Fonnte)' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('WA CS Dina — HP Kantor 1')
+    expect(alert.textContent).toContain('6281234567899')
+    expect((screen.getByLabelText('Device Token Fonnte') as HTMLInputElement).type).toBe('password')
+    expect(screen.getByLabelText('Nama Nomor WA (Punya Siapa)')).toBeDefined()
   })
 })

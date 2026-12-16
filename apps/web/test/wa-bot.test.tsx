@@ -23,7 +23,16 @@ vi.mock('../src/lib/useSession', () => ({
 }))
 
 const overview = {
-  settings: { has_token: true, updated_at: '2026-11-11T01:00:00Z' },
+  settings: {
+    has_token: true,
+    device_label: 'WA Citta — HP Galuh',
+    device_number: '6282227097005',
+    device_name: 'Fonnte admin',
+    device_status: 'connect',
+    last_error: null,
+    last_checked_at: '2026-11-11T01:00:00Z',
+    updated_at: '2026-11-11T01:00:00Z',
+  },
   products: [{
     id: 'prod-1',
     code: 'KM',
@@ -68,6 +77,9 @@ const deviceCheck = {
   },
   error: null,
   detail: null,
+  device_label: 'WA Citta — HP Galuh',
+  last_known_number: '6282227097005',
+  last_known_name: 'Fonnte admin',
 }
 
 let overviewResponse: typeof overview = overview
@@ -129,27 +141,27 @@ function renderPage() {
   )
 }
 
-describe('WA Admin Bot page', () => {
+describe('Halaman Citta (Bot Grup Internal)', () => {
   it('menampilkan koneksi, grup per produk, jadwal, dan riwayat lewat tab', async () => {
     renderPage()
-    expect(await screen.findByText('WA Admin Bot')).toBeTruthy()
+    expect(await screen.findByText('Citta')).toBeTruthy()
     expect(await screen.findByText('Terhubung')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Produk & Grup' }))
     expect(await screen.findByText('Grup WhatsApp per Produk')).toBeTruthy()
     expect(screen.getByText('111@g.us')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Jadwal' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Jadwal Pengingat' }))
     expect(await screen.findByText('Setiap hari')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Riwayat' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Riwayat Kirim' }))
     expect(await screen.findByText('Riwayat Pengiriman')).toBeTruthy()
     expect(screen.getByText(/Disimpan 3 hari/)).toBeTruthy()
   })
 
   it('jadwal punya pilihan audiens semua atau hanya yang belum lapor', async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('tab', { name: 'Jadwal' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Jadwal Pengingat' }))
     fireEvent.click(await screen.findByRole('button', { name: '+ Tambah Jadwal' }))
     expect(await screen.findByLabelText('Siapa yang disebut')).toBeTruthy()
     expect(screen.getByRole('option', { name: 'Semua pengiklan yang ditugaskan ke produk' })).toBeTruthy()
@@ -158,7 +170,7 @@ describe('WA Admin Bot page', () => {
 
   it('preview template memakai sapaan dan tanpa @', async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('tab', { name: 'Template' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Template Pengingat' }))
     fireEvent.click(await screen.findByRole('button', { name: '+ Tambah Template' }))
 
     expect((await screen.findAllByText(/Mas Zul, Mas Andre/)).length).toBeGreaterThan(0)
@@ -167,7 +179,7 @@ describe('WA Admin Bot page', () => {
 
   it('menolak placeholder asing sebelum memanggil server', async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('tab', { name: 'Template' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Template Pengingat' }))
     fireEvent.click(await screen.findByRole('button', { name: '+ Tambah Template' }))
     const textarea = screen.getByLabelText('Isi Pesan')
     fireEvent.change(textarea, { target: { value: 'Halo {{lead}}' } })
@@ -179,12 +191,42 @@ describe('WA Admin Bot page', () => {
     })
   })
 
-  it('menampilkan status device Fonnte, bukan hanya penanda token tersimpan', async () => {
+  it('menampilkan status device Fonnte beserta nama nomor, bukan hanya penanda token tersimpan', async () => {
     renderPage()
     expect(await screen.findByText('Terhubung')).toBeTruthy()
     expect(screen.getByText(/Terhubung ke WhatsApp 6282227097005/)).toBeTruthy()
+    expect(screen.getAllByText(/WA Citta — HP Galuh/).length).toBeGreaterThan(0)
     expect(screen.getByText(/Kuota 78/)).toBeTruthy()
     expect(authorizedRequest).toHaveBeenCalledWith('/api/wa-bot/settings/verify', { method: 'POST' })
+  })
+
+  it('mewajibkan nama nomor WA saat menyimpan koneksi Citta dan menampilkan identitas saat terputus', async () => {
+    const original = vi.mocked(authorizedRequest).getMockImplementation()
+    vi.mocked(authorizedRequest).mockImplementation(async (path: string, options?: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT'; body?: unknown }) => {
+      if (path === '/api/wa-bot/settings/verify') {
+        return {
+          ...deviceCheck,
+          connected: false,
+          status: 'disconnect',
+          device: { ...deviceCheck.device, status: 'disconnect' },
+        }
+      }
+      if (original === undefined) throw new Error(`Unexpected request: ${path}`)
+      return original(path, options)
+    })
+
+    try {
+      renderPage()
+      expect(await screen.findByText('Device terputus')).toBeTruthy()
+      expect(screen.getByText(/TERPUTUS \(disconnect\) — WA Citta — HP Galuh/)).toBeTruthy()
+
+      fireEvent.change(screen.getByLabelText('Nama Nomor WA (Punya Siapa)'), { target: { value: '   ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Simpan Nama' }))
+      expect(await screen.findByText(/Nama nomor WA wajib diisi/)).toBeTruthy()
+      expect(authorizedRequest).not.toHaveBeenCalledWith('/api/wa-bot/settings', expect.anything())
+    } finally {
+      if (original !== undefined) vi.mocked(authorizedRequest).mockImplementation(original)
+    }
   })
 
   it('menjelaskan kenapa Kirim Tes belum bisa dipakai saat belum ada grup produk', async () => {
@@ -215,10 +257,10 @@ describe('WA Admin Bot page', () => {
     expect(authorizedRequest).not.toHaveBeenCalledWith('/api/wa-bot/test-send', expect.anything())
   })
 
-  it('tab Citta AI hanya muncul dengan config.ai_citta dan tidak menampilkan key', async () => {
+  it('tab Pengaturan AI hanya muncul dengan config.ai_citta dan tidak menampilkan key', async () => {
     sessionState.permissions = ['config.wa_bot', 'action.wa_bot_send', 'config.ai_citta']
     renderPage()
-    fireEvent.click(await screen.findByRole('tab', { name: 'Citta AI' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Pengaturan AI' }))
 
     expect(await screen.findByLabelText('API Key')).toBeTruthy()
     expect(screen.getByPlaceholderText('Tersimpan - isi untuk mengganti')).toBeTruthy()
@@ -272,7 +314,7 @@ describe('WA Admin Bot page', () => {
 
     try {
       renderPage()
-      fireEvent.click(await screen.findByRole('tab', { name: 'Citta AI' }))
+      fireEvent.click(await screen.findByRole('tab', { name: 'Pengaturan AI' }))
 
       expect(await screen.findByText('AB12')).toBeTruthy()
       expect(screen.getAllByText('//add').length).toBeGreaterThan(0)

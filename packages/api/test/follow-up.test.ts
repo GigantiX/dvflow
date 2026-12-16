@@ -325,8 +325,18 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       fonnte_token: 'secret-token-zul-123',
     })
     expect(saveDev.status).toBe(200)
-    const devBody = await readBody<{ ok: true; data: { device: { id: string; has_token: boolean } } }>(saveDev)
+    const devBody = await readBody<{
+      ok: true
+      data: {
+        device: { id: string; has_token: boolean; device_status: string | null; device_number: string | null }
+        check: { reachable: boolean; error: string | null } | null
+      }
+    }>(saveDev)
     expect(devBody.data.device.has_token).toBe(true)
+    // Simpan token baru otomatis mengecek /device sehingga status & nomor WA langsung terisi.
+    expect(devBody.data.device.device_status).toBe('connect')
+    expect(devBody.data.device.device_number).toBe('6281111222233')
+    expect(devBody.data.check?.reachable).toBe(true)
     // Token mentah tidak pernah disimpan plaintext di DB
     expect(ctx.state.waFuDevices[0]?.['fonnte_token_encrypted']).not.toBe('secret-token-zul-123')
 
@@ -357,11 +367,52 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     expect(params.get('message')).toContain('Sesi - 1')
   })
 
+  it('verifyFollowUpDevice menangani TOKEN_UNREADABLE dengan HTTP 200 dan menyimpan last_error (bukan 500)', async () => {
+    const ctx = await setup()
+    ctx.state.waFuDevices.push({
+      id: '99999999-9999-9999-9999-999999999999',
+      scope_type: 'global',
+      advertiser_id: null,
+      product_id: null,
+      label: 'WA Global Lama',
+      fonnte_token_encrypted: 'invalidiv.invalidciphertext',
+      device_number: '6281999888777',
+      device_name: 'CS Lama',
+      device_status: 'connect',
+      device_quota: null,
+      device_package: null,
+      device_expired: null,
+      last_error: null,
+      last_checked_at: null,
+      is_active: true,
+      updated_by: null,
+      created_at: '2026-12-16T01:00:00.000Z',
+      updated_at: '2026-12-16T01:00:00.000Z',
+    })
+
+    const res = await call(ctx, ctx.admin, 'POST', '/api/follow-up/devices/99999999-9999-9999-9999-999999999999/verify')
+    expect(res.status).toBe(200)
+    const body = await readBody<{
+      ok: true
+      data: { check: { error: string | null }; device: { device_status: string | null; last_error: string | null } }
+    }>(res)
+    expect(body.data.check.error).toBe('TOKEN_UNREADABLE')
+    expect(body.data.device.device_status).toBe('error')
+    expect(body.data.device.last_error).toBe('TOKEN_UNREADABLE')
+  })
+
   it('Priority Queue: pembayaran Paid (priority 10) menyalip antrean Bulk (priority 30) & mencatat next_allowed_at 15-25 detik', async () => {
     const sentTargets: string[] = []
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/device')) {
+          return new Response(
+            JSON.stringify({ status: true, device: '6281111222233', name: 'CS Zul', device_status: 'connect' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
         const params = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
         sentTargets.push(params.get('target') ?? '')
         return new Response(JSON.stringify({ status: true, id: [`fnt-${sentTargets.length}`] }), {

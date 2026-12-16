@@ -41,7 +41,7 @@ const TITLES: Record<string, string> = {
   '/order': 'Order',
   '/cari-peserta': 'Cari Peserta',
   '/profil': 'Akun',
-  '/template-follow-up': 'Template Follow Up',
+  '/template-follow-up': 'WA Gateway',
 }
 
 /** Halaman yang boleh dibuka dari tautan, tetapi bukan tab bawah. */

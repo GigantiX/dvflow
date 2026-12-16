@@ -70,7 +70,17 @@ type ScheduleRow = {
   created_at: string
   updated_at: string
 }
-type SettingsRow = { id: number; fonnte_token_encrypted: string | null; updated_at: string }
+type SettingsRow = {
+  id: number
+  fonnte_token_encrypted: string | null
+  device_label: string | null
+  device_number: string | null
+  device_name: string | null
+  device_status: string | null
+  last_error: string | null
+  last_checked_at: string | null
+  updated_at: string
+}
 type LogRow = {
   id: string
   schedule_id: string | null
@@ -117,6 +127,8 @@ type PreviewResult =
       reminder_date: string
     }
 
+const SETTINGS_COLUMNS =
+  'id,fonnte_token_encrypted,device_label,device_number,device_name,device_status,last_error,last_checked_at,updated_at'
 const PRODUCT_COLUMNS = 'id,code,name,active'
 const ADVERTISER_COLUMNS = 'id,code,name,active'
 const PRODUCT_GROUP_COLUMNS = 'id,product_id,fonnte_group_id,is_active,ai_enabled,created_at,updated_at'
@@ -136,7 +148,7 @@ export async function waBotOverview(context: RouteContext): Promise<Response> {
   const [settings] = await context.db.selectRows<SettingsRow>(
     'wa_bot_settings',
     { id: 'eq.1' },
-    'id,fonnte_token_encrypted,updated_at',
+    SETTINGS_COLUMNS,
   )
   const [products, advertisers, groups, links, templates, schedules] = await Promise.all([
     context.db.selectRows<ProductRow>('products', {}, PRODUCT_COLUMNS),
@@ -172,6 +184,12 @@ export async function waBotOverview(context: RouteContext): Promise<Response> {
   return ok({
     settings: {
       has_token: Boolean(settings?.fonnte_token_encrypted),
+      device_label: settings?.device_label ?? null,
+      device_number: settings?.device_number ?? null,
+      device_name: settings?.device_name ?? null,
+      device_status: settings?.device_status ?? null,
+      last_error: settings?.last_error ?? null,
+      last_checked_at: settings?.last_checked_at ?? null,
       updated_at: settings?.updated_at ?? null,
     },
     products: products
@@ -271,25 +289,63 @@ export async function waBotLogs(context: RouteContext): Promise<Response> {
 // Token Fonnte
 // ---------------------------------------------------------------------------
 
-/** PUT /api/wa-bot/settings — simpan token terenkripsi; nilai tidak pernah dikembalikan. */
+/** PUT /api/wa-bot/settings — simpan nama nomor & token terenkripsi; nilai token tidak pernah dikembalikan. */
 export async function saveWaBotSettings(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'config.wa_bot')
   const body = await readJsonObject(context.request)
+  const hasLabelField = Object.prototype.hasOwnProperty.call(body, 'device_label')
+  const rawLabel = readString(body, 'device_label')
+  const deviceLabel = rawLabel === null ? null : rawLabel.trim()
   const token = (readString(body, 'fonnte_token') ?? '').trim()
 
-  if (token.length < 8 || token.length > WA_TOKEN_MAX_LENGTH) {
+  if (hasLabelField && (deviceLabel === null || deviceLabel === '' || deviceLabel.length > 100)) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama nomor WA wajib diisi (maks. 100 karakter).')
+  }
+
+  const [existing] = await context.db.selectRows<SettingsRow>(
+    'wa_bot_settings',
+    { id: 'eq.1' },
+    SETTINGS_COLUMNS,
+  )
+  const hasExistingToken = Boolean(existing?.fonnte_token_encrypted)
+
+  if (token === '' && !hasExistingToken) {
     throw new ApiFailure('INVALID_ARGUMENT', undefined, `Token Fonnte wajib 8–${WA_TOKEN_MAX_LENGTH} karakter.`)
   }
-
-  const encrypted = await encrypt(token, context.env.INTEGRATION_ENCRYPTION_KEY)
-  const [existing] = await context.db.selectRows<{ id: number }>('wa_bot_settings', { id: 'eq.1' }, 'id')
-  if (existing) {
-    await context.db.updateRows('wa_bot_settings', { id: 'eq.1' }, { fonnte_token_encrypted: encrypted, updated_by: actor.id, updated_at: new Date().toISOString() })
-  } else {
-    await context.db.insertRow('wa_bot_settings', { id: 1, fonnte_token_encrypted: encrypted, updated_by: actor.id }, 'id')
+  if (token !== '' && (token.length < 8 || token.length > WA_TOKEN_MAX_LENGTH)) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Token Fonnte wajib 8–${WA_TOKEN_MAX_LENGTH} karakter.`)
+  }
+  if (token === '' && !hasLabelField) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Isi nama nomor WA atau token Fonnte yang ingin diperbarui.')
   }
 
-  return ok({ has_token: true })
+  const nowIso = new Date().toISOString()
+  const nextLabel = hasLabelField ? deviceLabel : (existing?.device_label ?? null)
+  const patch: Record<string, unknown> = {
+    updated_by: actor.id,
+    updated_at: nowIso,
+  }
+  if (hasLabelField) patch['device_label'] = nextLabel
+
+  if (token !== '') {
+    patch['fonnte_token_encrypted'] = await encrypt(token, context.env.INTEGRATION_ENCRYPTION_KEY)
+    patch['device_number'] = null
+    patch['device_name'] = null
+    patch['device_status'] = null
+    patch['last_error'] = null
+    patch['last_checked_at'] = null
+  }
+
+  if (existing) {
+    await context.db.updateRows('wa_bot_settings', { id: 'eq.1' }, patch)
+  } else {
+    await context.db.insertRow('wa_bot_settings', { id: 1, ...patch }, 'id')
+  }
+
+  return ok({
+    has_token: true,
+    device_label: nextLabel,
+  })
 }
 
 /**
@@ -303,21 +359,76 @@ export async function verifyWaBotSettings(context: RouteContext): Promise<Respon
   const [settings] = await context.db.selectRows<SettingsRow>(
     'wa_bot_settings',
     { id: 'eq.1' },
-    'id,fonnte_token_encrypted,updated_at',
+    SETTINGS_COLUMNS,
   )
   if (!settings?.fonnte_token_encrypted) {
-    return ok({ has_token: false, reachable: false, connected: false, status: null, device: null, error: null, detail: null })
+    return ok({
+      has_token: false,
+      reachable: false,
+      connected: false,
+      status: null,
+      device: null,
+      error: null,
+      detail: null,
+      device_label: settings?.device_label ?? null,
+      last_known_number: settings?.device_number ?? null,
+      last_known_name: settings?.device_name ?? null,
+    })
   }
 
+  const nowIso = new Date().toISOString()
   let token: string
   try {
     token = await decrypt(settings.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
   } catch {
-    return ok({ has_token: true, reachable: true, connected: false, status: null, device: null, error: 'TOKEN_UNREADABLE', detail: null })
+    await context.db.updateRows(
+      'wa_bot_settings',
+      { id: 'eq.1' },
+      { device_status: 'error', last_error: 'TOKEN_UNREADABLE', last_checked_at: nowIso },
+    )
+    return ok({
+      has_token: true,
+      reachable: true,
+      connected: false,
+      status: null,
+      device: null,
+      error: 'TOKEN_UNREADABLE',
+      detail: null,
+      device_label: settings.device_label ?? null,
+      last_known_number: settings.device_number ?? null,
+      last_known_name: settings.device_name ?? null,
+    })
   }
 
   const result = await checkFonnteDevice(context.env, token)
   const deviceStatus = result.device?.status ?? null
+
+  if (result.reachable && result.device !== null) {
+    await context.db.updateRows(
+      'wa_bot_settings',
+      { id: 'eq.1' },
+      {
+        device_number: result.device.number,
+        device_name: result.device.name,
+        device_status: result.device.status,
+        last_error: null,
+        last_checked_at: nowIso,
+      },
+    )
+  } else {
+    const errorNote = result.reachable
+      ? result.error
+      : `NETWORK: ${result.detail}`
+    await context.db.updateRows(
+      'wa_bot_settings',
+      { id: 'eq.1' },
+      {
+        ...(result.reachable ? { device_status: 'error' } : {}),
+        last_error: errorNote,
+        last_checked_at: nowIso,
+      },
+    )
+  }
 
   return ok({
     has_token: true,
@@ -327,6 +438,9 @@ export async function verifyWaBotSettings(context: RouteContext): Promise<Respon
     device: result.device,
     error: result.error,
     detail: result.detail,
+    device_label: settings.device_label ?? null,
+    last_known_number: result.device?.number ?? settings.device_number ?? null,
+    last_known_name: result.device?.name ?? settings.device_name ?? null,
   })
 }
 

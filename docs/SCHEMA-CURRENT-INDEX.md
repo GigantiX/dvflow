@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 107 (`0001_extensions.sql` .. `20261216211000_phone_search_refund_tax_ots.sql`)
-- **`public.schema_version()` tertinggi:** **111** (`20261216211000_phone_search_refund_tax_ots.sql`)
+- **Total file migrasi:** 108 (`0001_extensions.sql` .. `20261216220000_wa_device_identity_and_error_tracking.sql`)
+- **`public.schema_version()` tertinggi:** **112** (`20261216220000_wa_device_identity_and_error_tracking.sql`)
 - **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -59,8 +59,8 @@
 | `user_product_access` | `0024_dynamic_roles_and_product_access.sql`#L39 | `0024_dynamic_roles_and_product_access.sql`#L167 (1x) |
 | `users` | `0002_users.sql`#L5 | `20261119140000_citta_ai_grup.sql`#L40 (4x) |
 | `wa_ai_inbox` | `20261119140000_citta_ai_grup.sql`#L205 | `20261119140000_citta_ai_grup.sql`#L217 (1x) |
-| `wa_bot_settings` | `20261111120000_wa_admin_bot.sql`#L21 | `20261111120000_wa_admin_bot.sql`#L159 (1x) |
-| `wa_fu_devices` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L305 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L352 (1x) |
+| `wa_bot_settings` | `20261111120000_wa_admin_bot.sql`#L21 | `20261216220000_wa_device_identity_and_error_tracking.sql`#L12 (2x) |
+| `wa_fu_devices` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L305 | `20261216220000_wa_device_identity_and_error_tracking.sql`#L37 (2x) |
 | `wa_product_groups` | `20261112090000_wa_bot_product_level.sql`#L46 | `20261119140000_citta_ai_grup.sql`#L87 (2x) |
 | `wa_reminder_groups` | `20261111120000_wa_admin_bot.sql`#L32 | `20261111120000_wa_admin_bot.sql`#L160 (1x) |
 | `wa_reminder_logs` | `20261111120000_wa_admin_bot.sql`#L95 | `20261112180000_wa_group_mentions.sql`#L23 (3x) |
@@ -178,7 +178,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261216211000_phone_search_refund_tax_ots.sql` | L3-L4 | 79x | `()` |
+| `schema_version` | `20261216220000_wa_device_identity_and_error_tracking.sql` | L6-L7 | 80x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

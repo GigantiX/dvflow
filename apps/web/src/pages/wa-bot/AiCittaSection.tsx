@@ -171,7 +171,7 @@ export function AiCittaSection() {
       <Card>
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-[15px] font-semibold text-ink">Citta AI</h2>
+            <h2 className="text-[15px] font-semibold text-ink">Pengaturan AI (LLM)</h2>
             <p className="mt-0.5 text-[12px] text-ink-soft">
               Hanya perintah <code>//add</code> dan <code>//delete</code> di grup yang diaktifkan
               (konfirmasi <code>//ya</code> atau <code>//batal</code>). Pesan lain tidak memanggil AI.

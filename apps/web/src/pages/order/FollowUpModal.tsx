@@ -278,10 +278,11 @@ export function FollowUpModal({
             </p>
             {fonnteDevice ? (
               <p className="mt-1 flex flex-wrap items-center gap-1.5">
-                <span>Pengirim Fonnte:</span>
-                <Badge tone={fonnteDevice.device_status === 'connect' ? 'success' : 'warning'}>
+                <span>Pengirim WA Gateway:</span>
+                <Badge tone={fonnteDevice.device_status === 'connect' ? 'success' : fonnteDevice.device_status ? 'danger' : 'warning'}>
                   {fonnteDevice.label}
                   {fonnteDevice.device_number ? ` (${fonnteDevice.device_number})` : ''}
+                  {fonnteDevice.device_status && fonnteDevice.device_status !== 'connect' ? ' — Terputus' : ''}
                 </Badge>
               </p>
             ) : null}
@@ -297,7 +298,7 @@ export function FollowUpModal({
             <p className="text-[13px] text-ink-soft">
               Belum ada template untuk produk ini pada jenis acara tersebut.{' '}
               <a className="font-semibold text-primary hover:underline" href="/template-follow-up">
-                Atur di Template Follow Up
+                Atur di WA Gateway
               </a>
               .
             </p>

@@ -160,6 +160,48 @@ describe('WA Admin Bot — akses & konfigurasi', () => {
     expect(connectedBody.data.device).toMatchObject({ number: '6282227097005', name: 'Fonnte admin', quota: '78' })
   })
 
+  it('menyimpan nama nomor WA (device_label), izinkan ganti nama tanpa ganti token, dan simpan identitas nomor saat verify', async () => {
+    const { request, state } = await setup()
+
+    const saved = await request('PUT', '/api/wa-bot/settings', {
+      device_label: 'WA Citta — HP Galuh',
+      fonnte_token: 'token-rahasia-panjang',
+    })
+    expect(saved.status).toBe(200)
+    expect(state.waBotSettings[0]?.['device_label']).toBe('WA Citta — HP Galuh')
+
+    // Ganti nama nomor saja tanpa mengganti token terenkripsi.
+    const encryptedBefore = state.waBotSettings[0]?.['fonnte_token_encrypted']
+    const renamed = await request('PUT', '/api/wa-bot/settings', {
+      device_label: 'WA Citta — HP Admin 2',
+    })
+    expect(renamed.status).toBe(200)
+    expect(state.waBotSettings[0]?.['device_label']).toBe('WA Citta — HP Admin 2')
+    expect(state.waBotSettings[0]?.['fonnte_token_encrypted']).toBe(encryptedBefore)
+
+    // Tolak nama kosong.
+    const blankName = await request('PUT', '/api/wa-bot/settings', { device_label: '   ' })
+    expect(blankName.status).toBe(400)
+
+    // Verify menyimpan device_number & status ke wa_bot_settings agar tetap tahu nomor mana saat putus.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      status: true, device: '6285887711009', device_status: 'disconnect', name: 'Galuh', quota: '50',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const verifyRes = await request('POST', '/api/wa-bot/settings/verify')
+    expect(verifyRes.status).toBe(200)
+    const verifyBody = (await verifyRes.json()) as {
+      data: { device_label: string; last_known_number: string; connected: boolean; status: string }
+    }
+    expect(verifyBody.data).toMatchObject({
+      device_label: 'WA Citta — HP Admin 2',
+      last_known_number: '6285887711009',
+      connected: false,
+      status: 'disconnect',
+    })
+    expect(state.waBotSettings[0]?.['device_number']).toBe('6285887711009')
+    expect(state.waBotSettings[0]?.['device_status']).toBe('disconnect')
+  })
+
   it('verify melaporkan Fonnte tidak dapat dihubungi tanpa menggagalkan permintaan', async () => {
     const { request } = await setup()
     await request('PUT', '/api/wa-bot/settings', { fonnte_token: 'token-rahasia-panjang' })

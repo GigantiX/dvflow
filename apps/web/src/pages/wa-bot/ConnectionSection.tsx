@@ -18,6 +18,7 @@ const MENTION_SCOPE_OPTIONS = [
 
 export function ConnectionSection({ overview, reload, canSend }: { overview: WaOverview; reload: () => void; canSend: boolean }) {
   const toast = useToast()
+  const [deviceLabel, setDeviceLabel] = useState(() => overview.settings.device_label ?? '')
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -32,6 +33,10 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
   const [preview, setPreview] = useState<WaPreview | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [sendBusy, setSendBusy] = useState(false)
+
+  useEffect(() => {
+    setDeviceLabel(overview.settings.device_label ?? '')
+  }, [overview.settings.device_label])
 
   const readyProducts = useMemo(
     () => overview.products.filter((product) => product.group !== null && product.group.is_active),
@@ -63,12 +68,21 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
 
   const connection = connectionState(overview.settings.has_token, checking, check, checkFailure)
   const device = check?.device ?? null
+  const savedLabel = check?.device_label ?? overview.settings.device_label ?? null
+  const knownNumber = device?.number ?? check?.last_known_number ?? overview.settings.device_number ?? null
+  const knownFonnteName = device?.name ?? check?.last_known_name ?? overview.settings.device_name ?? null
+  const identitySummary = [
+    savedLabel,
+    knownNumber,
+    knownFonnteName && knownFonnteName !== savedLabel ? `Fonnte: ${knownFonnteName}` : null,
+  ].filter((part): part is string => Boolean(part)).join(' · ')
+
   const statusDetail = (() => {
     if (!overview.settings.has_token) {
-      return <p className="text-ink-soft">Tempel token device Fonnte lalu klik <strong>Simpan Token</strong>. Status device akan diperiksa otomatis setelah token tersimpan.</p>
+      return <p className="text-ink-soft">Isi <strong>Nama Nomor WA</strong> (punya siapa) dan tempel <strong>Device Token Fonnte</strong> lalu klik <strong>Simpan &amp; Cek Koneksi</strong>.</p>
     }
     if (checking && check === null) {
-      return <p className="text-ink-soft">Memeriksa status device ke Fonnte…</p>
+      return <p className="text-ink-soft">Memeriksa status nomor WA Citta ke Fonnte…</p>
     }
     if (checkFailure !== null) {
       return <p className="text-warning">Status tidak dapat diperiksa: {checkFailure}</p>
@@ -80,16 +94,22 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
       return (
         <div>
           <p className="font-semibold text-[#28a95b]">
-            Terhubung ke WhatsApp {device?.number ?? '(nomor tidak dilaporkan)'}
+            Terhubung ke WhatsApp {knownNumber ?? '(nomor tidak dilaporkan)'}
+            {savedLabel ? ` — ${savedLabel}` : ''}
           </p>
           <p className="mt-0.5 text-ink-soft">
             {[
-              device?.name,
+              knownFonnteName,
               device?.package === null || device?.package === undefined ? null : `Paket ${device.package}`,
               device?.quota === null || device?.quota === undefined ? null : `Kuota ${device.quota}`,
               device?.expired === null || device?.expired === undefined ? null : `Aktif s/d ${device.expired}`,
             ].filter((part) => part !== null && part !== undefined && part !== '').join(' · ')}
           </p>
+          {!savedLabel ? (
+            <p className="mt-1 text-[11px] text-warning">
+              Nama pemilik nomor belum diisi — lengkapi di kolom <strong>Nama Nomor WA</strong> di bawah agar mudah dikenali jika terputus.
+            </p>
+          ) : null}
         </div>
       )
     }
@@ -97,28 +117,73 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
       return (
         <p className="text-warning">
           Fonnte tidak dapat dihubungi dari server{check.detail === null ? ' (jaringan/timeout)' : `: ${check.detail}`}.
+          {identitySummary ? ` Nomor terdaftar: ${identitySummary}.` : ''}
           {' '}Token tetap tersimpan; klik <strong>Cek Ulang</strong> beberapa saat lagi.
         </p>
       )
     }
     if (check.error === null) {
-      return <p className="text-warning">Token diterima, tetapi device sedang terputus ({check.status ?? 'disconnect'}). Sambungkan ulang WhatsApp di ponsel Fonnte, lalu klik <strong>Cek Ulang</strong>.</p>
+      return (
+        <div className="text-warning">
+          <p className="font-semibold">
+            TERPUTUS ({check.status ?? 'disconnect'})
+            {identitySummary ? ` — ${identitySummary}` : ''}
+          </p>
+          <p className="mt-0.5">
+            Token diterima, tetapi WhatsApp pada ponsel tersebut sedang logout/terputus. Sambungkan ulang QR di dashboard Fonnte, lalu klik <strong>Cek Ulang</strong>.
+          </p>
+        </div>
+      )
     }
-    return <p className="text-danger">Fonnte menolak token: {describeFonnteError(check.error)}. Ambil token baru di dashboard Fonnte, lalu simpan ulang di sini.</p>
+    if (check.error === 'TOKEN_UNREADABLE') {
+      return (
+        <div className="text-danger">
+          <p className="font-semibold">
+            Kunci enkripsi server berbeda{identitySummary ? ` (${identitySummary})` : ''}
+          </p>
+          <p className="mt-0.5">
+            Token tersimpan di database tidak dapat dibaca karena <code>INTEGRATION_ENCRYPTION_KEY</code> server ini berbeda dengan server asal token.
+            {' '}Jika domain lama masih aktif berbagi database yang sama, samakan secret <code>INTEGRATION_ENCRYPTION_KEY</code> di Cloudflare Pages agar kedua domain berjalan bersama tanpa saling putus.
+          </p>
+        </div>
+      )
+    }
+    return (
+      <p className="text-danger">
+        Fonnte menolak token{identitySummary ? ` (${identitySummary})` : ''}: {describeFonnteError(check.error)}.
+        {' '}Pastikan memakai <strong>Device Token</strong> (bukan Account Token) dari dashboard Fonnte, lalu simpan ulang di sini.
+      </p>
+    )
   })()
 
   async function saveToken() {
     if (busy) return
-    if (token.trim() === '') { setFailure('Token wajib diisi.'); return }
+    const trimmedLabel = deviceLabel.trim()
+    const trimmedToken = token.trim()
+    if (trimmedLabel === '') {
+      setFailure('Nama nomor WA wajib diisi agar jelas nomor ini milik siapa saat terputus.')
+      return
+    }
+    if (!overview.settings.has_token && trimmedToken === '') {
+      setFailure('Device Token Fonnte wajib diisi saat pertama kali menghubungkan nomor.')
+      return
+    }
     setBusy(true)
     setFailure(null)
     try {
-      await authorizedRequest('/api/wa-bot/settings', { method: 'PUT', body: { fonnte_token: token.trim() } })
+      const payload: { device_label: string; fonnte_token?: string } = { device_label: trimmedLabel }
+      if (trimmedToken !== '') payload.fonnte_token = trimmedToken
+      await authorizedRequest('/api/wa-bot/settings', { method: 'PUT', body: payload })
       setToken('')
       reload()
-      toast.show('Token Fonnte disimpan. Memeriksa koneksi device…', 'success')
+      toast.show(
+        trimmedToken !== ''
+          ? `Nomor "${trimmedLabel}" disimpan. Memeriksa koneksi ke Fonnte…`
+          : `Nama nomor diperbarui menjadi "${trimmedLabel}".`,
+        'success',
+      )
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : 'Token gagal disimpan.')
+      setFailure(error instanceof Error ? error.message : 'Pengaturan nomor WA gagal disimpan.')
     } finally {
       setBusy(false)
     }
@@ -199,9 +264,9 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">Koneksi Fonnte</h2>
+          <h2 className="text-[15px] font-semibold text-ink">Nomor WA Citta (Fonnte)</h2>
           <p className="mt-0.5 text-[12px] text-ink-soft">
-            Token device disimpan terenkripsi di database dan tidak pernah dikirim ke browser.
+            Satu nomor WA khusus grup internal Citta. Beri nama pemilik/HP agar langsung ketahuan jika sewaktu-waktu terputus.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -213,28 +278,48 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
         </div>
       </div>
 
-      <div className="mt-3 rounded-sm border border-line bg-soft px-2.5 py-2 text-[12px]">
+      <div className="mt-3 rounded-sm border border-line bg-soft px-3 py-2.5 text-[12px]">
+        {overview.settings.has_token && (savedLabel || knownNumber) ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-2 border-b border-line/70 pb-1.5 text-[12px]">
+            <span className="font-semibold text-ink">{savedLabel ?? 'Nama nomor belum diatur'}</span>
+            {knownNumber ? <span className="font-mono text-ink-soft">{knownNumber}</span> : null}
+            {knownFonnteName && knownFonnteName !== savedLabel ? (
+              <span className="text-[11px] text-ink-soft">({knownFonnteName})</span>
+            ) : null}
+          </div>
+        ) : null}
         {statusDetail}
       </div>
 
-      <div className="mt-3 grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_auto]">
+      <div className="mt-3 grid grid-cols-1 items-end gap-2.5 md:grid-cols-[1fr_1fr_auto]">
+        <TextInput
+          id="wa-fonnte-label"
+          label="Nama Nomor WA (Punya Siapa)"
+          value={deviceLabel}
+          maxLength={100}
+          placeholder="mis. WA Citta — HP Galuh"
+          disabled={busy}
+          onChange={setDeviceLabel}
+        />
         <TextInput
           id="wa-fonnte-token"
-          label={overview.settings.has_token ? 'Ganti token Fonnte' : 'Token Fonnte'}
+          label={overview.settings.has_token ? 'Ganti Device Token Fonnte (opsional)' : 'Device Token Fonnte'}
           type="password"
           value={token}
           autoComplete="new-password"
-          placeholder="Tempel token device dari dashboard Fonnte"
+          placeholder={overview.settings.has_token ? 'Kosongkan jika hanya ubah nama nomor' : 'Tempel Device Token dari fonnte.com'}
           disabled={busy}
           onChange={setToken}
         />
-        <Button variant="primary" loading={busy} onClick={() => void saveToken()}>Simpan Token</Button>
+        <Button variant="primary" loading={busy} onClick={() => void saveToken()}>
+          {overview.settings.has_token && token.trim() === '' ? 'Simpan Nama' : 'Simpan & Cek Koneksi'}
+        </Button>
       </div>
       <p className="mt-2 text-[11px] text-ink-soft">
         {overview.settings.updated_at
           ? `Terakhir diubah ${formatDateTime(overview.settings.updated_at)}.`
           : 'Belum pernah diubah dari dashboard.'}
-        {' '}Jika WhatsApp terputus, ganti token di sini tanpa deploy ulang.
+        {' '}Gunakan <strong>Device Token</strong> per nomor di fonnte.com (bukan Account Token). Token disimpan terenkripsi dan tidak pernah dikirim ke browser.
       </p>
       {failure ? <p role="alert" className="mt-1 text-[12px] text-danger">{failure}</p> : null}
       {!canSend ? (

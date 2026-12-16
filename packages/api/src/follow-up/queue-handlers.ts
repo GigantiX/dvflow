@@ -12,7 +12,7 @@ import { ok, readJsonObject, readString } from '../http/response'
 import { assertOrderAccess, assertProductAccess, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
 import { sendWhatsAppMessage } from '../wa-bot/fonnte'
-import { resolveFollowUpDeviceForOrder } from './device-handlers'
+import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
 import { buildRenderedFollowUpForOrder } from './handlers'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -696,7 +696,7 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
           { id: `eq.${job.id}` },
           {
             status: 'failed',
-            last_error: 'Belum ada Device Fonnte aktif untuk pengiklan/produk ini.',
+            last_error: 'Belum ada nomor WA aktif di WA Gateway untuk pengiklan/produk ini.',
             updated_at: nowIso,
           },
         )
@@ -704,11 +704,28 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
         continue
       }
 
-      const token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+      let token: string
+      try {
+        token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+      } catch {
+        await context.db.updateRows(
+          'follow_up_queue',
+          { id: `eq.${job.id}` },
+          {
+            status: 'failed',
+            device_id: device.id,
+            last_error: `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda).`,
+            updated_at: nowIso,
+          },
+        )
+        runStats.failed += 1
+        continue
+      }
       const sendRes = await sendWhatsAppMessage(context.env, token, rendered.phoneWa, rendered.message, {
         typing: true,
         duration: 2,
       })
+      const sendError = sendRes.sent ? null : `${sendRes.error} [Nomor: ${formatDeviceIdentity(device)}]`
 
       const finishedDate = skipRealSleep ? context.now : new Date()
       const finishedIso = finishedDate.toISOString()
@@ -723,7 +740,7 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
           message: rendered.message,
           status: sendRes.sent ? 'sent' : 'failed',
           fonnte_message_id: sendRes.sent ? sendRes.messageId : null,
-          error: sendRes.sent ? null : sendRes.error,
+          error: sendError,
           sent_by: job.created_by,
           sent_by_name: job.created_by_name ?? 'Antrean FU',
         },
@@ -792,7 +809,7 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
           {
             status: 'queued',
             device_id: device.id,
-            last_error: sendRes.error,
+            last_error: sendError,
             scheduled_at: retryAtIso,
             updated_at: finishedIso,
           },
@@ -805,7 +822,7 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
           {
             status: 'failed',
             device_id: device.id,
-            last_error: sendRes.error,
+            last_error: sendError,
             updated_at: finishedIso,
           },
         )

@@ -23,6 +23,7 @@ export type WaFuDeviceRow = {
   device_quota: string | null
   device_package: string | null
   device_expired: string | null
+  last_error?: string | null
   last_checked_at: string | null
   is_active: boolean
   updated_by: string | null
@@ -34,7 +35,7 @@ type AdvertiserRow = { id: string; code: string; name: string; active: boolean }
 type ProductRow = { id: string; code: string; name: string; active: boolean }
 
 const DEVICE_SELECT =
-  'id,scope_type,advertiser_id,product_id,label,fonnte_token_encrypted,device_number,device_name,device_status,device_quota,device_package,device_expired,last_checked_at,is_active,updated_by,created_at,updated_at'
+  'id,scope_type,advertiser_id,product_id,label,fonnte_token_encrypted,device_number,device_name,device_status,device_quota,device_package,device_expired,last_error,last_checked_at,is_active,updated_by,created_at,updated_at'
 
 function canManageAllDevices(role: string, hasAllProducts: boolean | undefined, advertiserId: string | null | undefined): boolean {
   if (advertiserId) return false
@@ -67,6 +68,7 @@ function formatDevicePublic(
     device_quota: row.device_quota,
     device_package: row.device_package,
     device_expired: row.device_expired,
+    last_error: row.last_error ?? null,
     last_checked_at: row.last_checked_at,
     is_active: row.is_active,
     updated_at: row.updated_at,
@@ -179,7 +181,7 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
 
   const label = (readString(body, 'label') ?? '').trim()
   if (label === '' || label.length > 100) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama/label device wajib diisi (maks 100 karakter).')
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama nomor WA wajib diisi (maks 100 karakter).')
   }
 
   const rawToken = (readString(body, 'fonnte_token') ?? '').trim()
@@ -267,6 +269,7 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
       patch['device_quota'] = null
       patch['device_package'] = null
       patch['device_expired'] = null
+      patch['last_error'] = null
       patch['last_checked_at'] = null
     }
     await context.db.updateRows('wa_fu_devices', { id: `eq.${existing.id}` }, patch)
@@ -276,9 +279,58 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
     }
   }
 
+  let check: Awaited<ReturnType<typeof checkFonnteDevice>> | null = null
+  if (rawToken !== '') {
+    const verified = await verifyAndPersistDevice(context, actor.id, saved, rawToken)
+    saved = verified.device
+    check = verified.check
+  }
+
   const advById = new Map(advertisers.map((a) => [a.id, a]))
   const prodById = new Map(products.map((p) => [p.id, p]))
-  return ok({ device: formatDevicePublic(saved, advById, prodById, true) })
+  return ok({ device: formatDevicePublic(saved, advById, prodById, true), check })
+}
+
+export function formatDeviceIdentity(device: Pick<WaFuDeviceRow, 'label' | 'device_number'>): string {
+  return device.device_number ? `${device.label} (${device.device_number})` : device.label
+}
+
+async function verifyAndPersistDevice(
+  context: RouteContext,
+  actorId: string,
+  device: WaFuDeviceRow,
+  plainToken: string,
+): Promise<{ device: WaFuDeviceRow; check: Awaited<ReturnType<typeof checkFonnteDevice>> }> {
+  const check = await checkFonnteDevice(context.env, plainToken)
+  const nowIso = context.now.toISOString()
+
+  if (check.reachable && check.device !== null) {
+    const patch = {
+      device_number: check.device.number,
+      device_name: check.device.name,
+      device_status: check.device.status,
+      device_quota: check.device.quota,
+      device_package: check.device.package,
+      device_expired: check.device.expired,
+      last_error: null,
+      last_checked_at: nowIso,
+      updated_by: actorId,
+      updated_at: nowIso,
+    }
+    await context.db.updateRows('wa_fu_devices', { id: `eq.${device.id}` }, patch)
+    return { device: { ...device, ...patch }, check }
+  }
+
+  const errorText = check.reachable ? check.error : `NETWORK: ${check.detail}`
+  const patch = {
+    ...(check.reachable ? { device_status: 'error' } : {}),
+    last_error: errorText,
+    last_checked_at: nowIso,
+    updated_by: actorId,
+    updated_at: nowIso,
+  }
+  await context.db.updateRows('wa_fu_devices', { id: `eq.${device.id}` }, patch)
+  return { device: { ...device, ...patch }, check }
 }
 
 async function loadAndAssertDeviceAccess(context: RouteContext): Promise<{
@@ -332,26 +384,27 @@ export async function deleteFollowUpDevice(context: RouteContext): Promise<Respo
 /** POST /api/follow-up/devices/:id/verify — Cek status device Fonnte lewat POST /device */
 export async function verifyFollowUpDevice(context: RouteContext): Promise<Response> {
   const { actor, device, advById, prodById } = await loadAndAssertDeviceAccess(context)
-  const token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
-  const check = await checkFonnteDevice(context.env, token)
-
   const nowIso = context.now.toISOString()
-  let updated = device
-  if (check.reachable && check.device !== null) {
+
+  let token: string
+  try {
+    token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  } catch {
     const patch = {
-      device_number: check.device.number,
-      device_name: check.device.name,
-      device_status: check.device.status,
-      device_quota: check.device.quota,
-      device_package: check.device.package,
-      device_expired: check.device.expired,
+      device_status: 'error',
+      last_error: 'TOKEN_UNREADABLE',
       last_checked_at: nowIso,
       updated_by: actor.id,
       updated_at: nowIso,
     }
     await context.db.updateRows('wa_fu_devices', { id: `eq.${device.id}` }, patch)
-    updated = { ...device, ...patch }
+    return ok({
+      check: { reachable: true, error: 'TOKEN_UNREADABLE', detail: null, device: null },
+      device: formatDevicePublic({ ...device, ...patch }, advById, prodById, true),
+    })
   }
+
+  const { device: updated, check } = await verifyAndPersistDevice(context, actor.id, device, token)
 
   return ok({
     check,
@@ -369,9 +422,19 @@ export async function testSendFollowUpDevice(context: RouteContext): Promise<Res
   }
   const message =
     (readString(body, 'message') ?? '').trim() ||
-    `Tes koneksi Fonnte Follow-Up (${device.label}) dari Divination berhasil.`
+    `Tes koneksi WA Gateway (${device.label}) dari Divination berhasil.`
 
-  const token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  let token: string
+  try {
+    token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  } catch {
+    return ok({
+      sent: false,
+      message_id: null,
+      error: `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda). Simpan ulang token di WA Gateway.`,
+      phone: phoneWa,
+    })
+  }
   const result = await sendWhatsAppMessage(context.env, token, phoneWa, message, {
     typing: true,
     duration: 2,

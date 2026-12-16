@@ -36,7 +36,7 @@ export const NAV_SECTIONS: NavSection[] = [
       // A58: monitoring refund + pembatalan refund.
       { label: 'Order Refund', path: '/order-refund', icon: 'rotate-ccw', keywords: ['refund', 'pembatalan', 'uang kembali'] },
       { label: 'Order Unmapped', path: '/order-unmapped', icon: 'alert-circle', keywords: ['unmapped', 'tidak terpetakan', 'produk'] },
-      { label: 'Template Follow Up', path: '/template-follow-up', icon: 'message-circle', keywords: ['follow up', 'fu', 'whatsapp', 'wa', 'template', 'pesan'] },
+      { label: 'WA Gateway', path: '/template-follow-up', icon: 'message-circle', keywords: ['wa gateway', 'follow up', 'fu', 'whatsapp', 'wa', 'fonnte', 'template', 'pesan', 'antrean', 'nomor'] },
     ],
   },
   {
@@ -76,8 +76,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: 'Tim', path: '/add-team', icon: 'users', keywords: ['add team', 'tim', 'anggota', 'user', 'akun', 'pengiklan', 'advertiser', 'kode pengiklan'] },
       { label: 'Konfigurasi Role', path: '/konfigurasi-role', icon: 'shield', keywords: ['role', 'hak akses', 'permission'] },
       { label: 'API & Webhook', path: '/integrasi', icon: 'plug', keywords: ['api', 'webhook', 'integrasi', 'orderonline'] },
-      // Fitur 3.0 + A102: pengingat laporan iklan lewat grup WhatsApp (Fonnte) & WA Admin Citta AI.
-      { label: 'WA Bot & Citta AI', path: '/wa-bot', icon: 'message-circle', keywords: ['whatsapp', 'wa', 'fonnte', 'pengingat', 'reminder', 'grup', 'citta', 'ai', 'bot'] },
+      // Fitur 3.0 + A102: Citta — bot grup WA internal tim (pengingat laporan iklan & asisten AI jadwal).
+      { label: 'Citta', path: '/wa-bot', icon: 'message-circle', keywords: ['citta', 'whatsapp', 'wa', 'fonnte', 'pengingat', 'reminder', 'grup', 'ai', 'bot'] },
       { label: 'Reset Data', path: '/reset-data', icon: 'trash-2', keywords: ['hapus', 'reset', 'bersihkan'], danger: true },
     ],
   },
