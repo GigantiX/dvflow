@@ -1,20 +1,26 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   LP_DEFAULT_BG_COLOR,
   LP_DEFAULT_MAX_WIDTH,
+  LP_META_PIXEL_EVENTS,
   buildCtaEmbedSnippet,
   buildLpPublicUrl,
   normalizeLpSlug,
+  parseLpMetaPixelConfig,
+  parseMetaPixelIdsInput,
+  serializeLpMetaPixelConfig,
   validateLpSlug,
   type LandingPageDetail,
   type LpImageConfig,
+  type LpMetaPixelEvent,
   type LpMode,
 } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
-import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
+import { FieldLabel, Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { createLp, updateLp, type LpAdvertiserOption, type LpCtaBatchOption } from './api'
 import { HtmlLpEditor } from './HtmlLpEditor'
@@ -49,13 +55,23 @@ export function LpEditorView({
   const defaultAdv =
     initialPage?.advertiser_code ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
 
+  const initialPixelParsed = parseLpMetaPixelConfig(initialPage?.pixel_code)
+  const initialLegacyPixel =
+    initialPage?.pixel_code && !initialPixelParsed ? initialPage.pixel_code : null
+
   const [advertiserCode, setAdvertiserCode] = useState(defaultAdv)
   const [title, setTitle] = useState(initialPage?.title ?? '')
   const [slug, setSlug] = useState(initialPage?.slug ?? '')
   const [slugTouched, setSlugTouched] = useState(isEditing)
   const [category, setCategory] = useState(initialPage?.category ?? '')
   const mode: LpMode = initialPage?.mode ?? initialMode
-  const [pixelCode, setPixelCode] = useState(initialPage?.pixel_code ?? '')
+  const [metaPixelIdsInput, setMetaPixelIdsInput] = useState(
+    initialPixelParsed ? initialPixelParsed.pixel_ids.join(', ') : '',
+  )
+  const [metaPixelEvents, setMetaPixelEvents] = useState<LpMetaPixelEvent[]>(
+    initialPixelParsed ? initialPixelParsed.events : [],
+  )
+  const [useCtaSection, setUseCtaSection] = useState(Boolean(initialPage?.cta_batch_id))
   const [ctaBatchId, setCtaBatchId] = useState(initialPage?.cta_batch_id ?? '')
   const [ctaStickyEnabled, setCtaStickyEnabled] = useState(initialPage?.cta_sticky_enabled ?? false)
   const [htmlContent, setHtmlContent] = useState(initialPage?.html_content ?? '')
@@ -70,8 +86,14 @@ export function LpEditorView({
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
+  const parsedPixelIds = parseMetaPixelIdsInput(metaPixelIdsInput)
+  const serializedPixelCode =
+    parsedPixelIds.ids.length > 0
+      ? serializeLpMetaPixelConfig(parsedPixelIds.ids, metaPixelEvents)
+      : initialLegacyPixel
+
   const validSlug = validateLpSlug(slug)
-  const selectedCta = ctaBatches.find((b) => b.id === ctaBatchId) ?? null
+  const selectedCta = useCtaSection ? (ctaBatches.find((b) => b.id === ctaBatchId) ?? null) : null
   const previewUrl =
     advertiserCode && validSlug
       ? buildLpPublicUrl(publicBaseUrl, advertiserCode, validSlug)
@@ -82,6 +104,10 @@ export function LpEditorView({
     if (!slugTouched) {
       setSlug(normalizeLpSlug(nextTitle))
     }
+  }
+
+  function toggleMetaEvent(ev: LpMetaPixelEvent) {
+    setMetaPixelEvents((prev) => (prev.includes(ev) ? prev.filter((item) => item !== ev) : [...prev, ev]))
   }
 
   async function submit(publish: boolean) {
@@ -98,6 +124,14 @@ export function LpEditorView({
     }
     if (!validSlug) {
       setFormError('Slug harus 2–80 karakter (huruf kecil, angka, dan tanda hubung).')
+      return
+    }
+    if (parsedPixelIds.invalid.length > 0) {
+      setFormError(`Meta Pixel ID harus berupa angka 5–25 digit (tidak valid: ${parsedPixelIds.invalid.join(', ')}).`)
+      return
+    }
+    if (useCtaSection && ctaBatchId === '') {
+      setFormError('Pilih CTA Section terlebih dahulu, atau matikan saklar "Gunakan CTA Section dari Sistem".')
       return
     }
     if (publish && mode === 'html' && htmlContent.trim() === '') {
@@ -117,11 +151,11 @@ export function LpEditorView({
         title: title.trim(),
         category: category.trim() || null,
         mode,
-        pixel_code: pixelCode.trim() || null,
+        pixel_code: serializedPixelCode,
         html_content: mode === 'html' ? htmlContent : null,
         image_config: mode === 'image' ? imageConfig : null,
-        cta_batch_id: ctaBatchId || null,
-        cta_sticky_enabled: ctaBatchId !== '' && ctaStickyEnabled,
+        cta_batch_id: useCtaSection ? ctaBatchId || null : null,
+        cta_sticky_enabled: useCtaSection && ctaBatchId !== '' && ctaStickyEnabled,
         publish,
       }
       const res = isEditing ? await updateLp(initialPage.id, payload) : await createLp(payload)
@@ -278,7 +312,7 @@ export function LpEditorView({
       {mode === 'image' ? (
         <ImageLpBuilder
           title={title}
-          pixelCode={pixelCode}
+          pixelCode={serializedPixelCode ?? ''}
           mediaBaseUrl={mediaBaseUrl}
           value={imageConfig}
           disabled={saving}
@@ -287,72 +321,186 @@ export function LpEditorView({
       ) : (
         <HtmlLpEditor
           htmlContent={htmlContent}
-          pixelCode={pixelCode}
+          pixelCode={serializedPixelCode ?? ''}
           disabled={saving}
           onChange={setHtmlContent}
         />
       )}
 
-      {/* Pilihan CTA Section (dinamis tanpa bongkar LP saat Sold Out / Hide) */}
-      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-soft/40 p-3">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-          <Select
-            id="lp-cta-batch"
-            label="CTA Section (opsional — toggle Sold Out / Hide tanpa bongkar LP)"
-            value={ctaBatchId}
-            placeholder="Tidak pakai CTA Section"
-            options={ctaOptions}
-            disabled={saving}
-            onChange={(val) => {
-              setCtaBatchId(val)
-              if (val === '') setCtaStickyEnabled(false)
-            }}
-          />
-          {ctaBatchId !== '' ? (
-            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-sm border border-line bg-card px-3 text-[12px] font-medium text-ink">
-              <input
-                type="checkbox"
-                checked={ctaStickyEnabled}
-                disabled={saving}
-                onChange={(e) => setCtaStickyEnabled(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
-              Tombol melayang &ldquo;Pilih Jadwal&rdquo; di HP
-            </label>
-          ) : null}
-        </div>
-        {selectedCta ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-card px-2.5 py-2 text-[11px] text-ink-soft">
-            <span>
-              CTA Section <strong className="font-mono text-ink">{selectedCta.batch_key}</strong> otomatis disisipkan saat publish.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(
-                  buildCtaEmbedSnippet(publicBaseUrl, selectedCta.batch_key, { sticky: ctaStickyEnabled }),
-                )
-                toast.show('Embed code CTA disalin (untuk penempatan manual di HTML).', 'success')
-              }}
-              className="font-semibold text-primary hover:underline"
-            >
-              Salin Embed Code
-            </button>
+      {/* Saklar ON / OFF CTA Section dari Sistem */}
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/40 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[13px] font-bold text-ink">Gunakan CTA Section dari Sistem</p>
+            <p className="text-[12px] text-ink-soft">
+              {useCtaSection
+                ? 'Aktif — pilih grup jadwal CTA Section untuk dipasang otomatis di LP ini.'
+                : 'Nonaktif — LP menggunakan tombol/CTA buatan sendiri di HTML (atau tanpa CTA sistem).'}
+            </p>
           </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={useCtaSection}
+            aria-label="Gunakan CTA Section dari Sistem"
+            disabled={saving}
+            onClick={() => {
+              const next = !useCtaSection
+              setUseCtaSection(next)
+              if (!next) {
+                setCtaBatchId('')
+                setCtaStickyEnabled(false)
+              } else if (ctaBatchId === '' && ctaBatches.length > 0) {
+                setCtaBatchId(ctaBatches[0]!.id)
+              }
+            }}
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] font-bold transition-colors ${
+              useCtaSection
+                ? 'bg-primary text-white'
+                : 'border border-line bg-card text-ink-soft hover:text-ink'
+            }`}
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${useCtaSection ? 'bg-white' : 'bg-ink-muted'}`}
+              aria-hidden="true"
+            />
+            {useCtaSection ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        {useCtaSection ? (
+          ctaBatches.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line bg-card px-3 py-2.5 text-[12px] text-ink-soft">
+              <span>Belum ada CTA Section yang aktif. Buat dulu di menu CTA Section.</span>
+              <Link to="/cta-jadwal" className="font-semibold text-primary hover:underline">
+                Buka Menu CTA Section →
+              </Link>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5 border-t border-line pt-3">
+              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+                <Select
+                  id="lp-cta-batch"
+                  label="Pilih CTA Section"
+                  value={ctaBatchId}
+                  placeholder="Pilih grup CTA Section"
+                  options={ctaOptions}
+                  disabled={saving}
+                  onChange={(val) => {
+                    setCtaBatchId(val)
+                    if (val === '') setCtaStickyEnabled(false)
+                  }}
+                />
+                {ctaBatchId !== '' ? (
+                  <label className="flex h-9 cursor-pointer items-center gap-2 rounded-sm border border-line bg-card px-3 text-[12px] font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={ctaStickyEnabled}
+                      disabled={saving}
+                      onChange={(e) => setCtaStickyEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    Tombol melayang &ldquo;Pilih Jadwal&rdquo; di HP
+                  </label>
+                ) : null}
+              </div>
+              {selectedCta ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-card px-2.5 py-2 text-[11px] text-ink-soft">
+                  <span>
+                    CTA Section <strong className="font-mono text-ink">{selectedCta.batch_key}</strong> otomatis disisipkan saat publish.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(
+                        buildCtaEmbedSnippet(publicBaseUrl, selectedCta.batch_key, { sticky: ctaStickyEnabled }),
+                      )
+                      toast.show('Embed code CTA disalin (untuk penempatan manual di HTML).', 'success')
+                    }}
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    Salin Embed Code
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          )
         ) : null}
       </div>
 
-      {/* Tracking Pixel — tersedia untuk SEMUA jenis LP */}
-      <div className="rounded-lg border border-line bg-soft/40 p-3">
-        <Textarea
-          id="lp-pixel-code"
-          label="Tracking Pixel / Head Script (Meta Pixel, TikTok Pixel, GTM — opsional, berlaku untuk semua jenis LP)"
-          value={pixelCode}
-          rows={4}
+      {/* Meta (Facebook) Pixel — Cukup Input Pixel ID + Pilih Event Opsional */}
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/40 p-3.5">
+        <div>
+          <p className="text-[13px] font-bold text-ink">Meta (Facebook) Pixel</p>
+          <p className="text-[12px] text-ink-soft">
+            Cukup masukkan <strong>Pixel ID</strong> (tanpa paste base code). Sistem otomatis merakit script Meta Pixel resmi saat publish.
+          </p>
+        </div>
+
+        <TextInput
+          id="lp-meta-pixel-id"
+          label="Meta Pixel ID (opsional — pisahkan koma jika lebih dari 1 ID)"
+          value={metaPixelIdsInput}
+          placeholder="mis. 123456789012345"
           disabled={saving}
-          placeholder="<!-- Tempel kode Meta Pixel / TikTok Pixel / GTM di sini; otomatis disisipkan sebelum </head> -->"
-          onChange={setPixelCode}
+          error={
+            parsedPixelIds.invalid.length > 0
+              ? `Hanya angka 5–25 digit (tidak valid: ${parsedPixelIds.invalid.join(', ')})`
+              : null
+          }
+          onChange={setMetaPixelIdsInput}
         />
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold text-ink-soft">
+              Event Meta Pixel Otomatis di LP (opsional — boleh dikosongkan semua)
+            </span>
+            {metaPixelEvents.length > 0 ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setMetaPixelEvents([])}
+                className="text-[11px] font-semibold text-ink-soft hover:text-ink hover:underline"
+              >
+                Kosongkan Event
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {LP_META_PIXEL_EVENTS.map((ev) => {
+              const active = metaPixelEvents.includes(ev.key)
+              return (
+                <button
+                  key={ev.key}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={saving}
+                  onClick={() => toggleMetaEvent(ev.key)}
+                  className={`rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                    active
+                      ? 'border-primary bg-primary text-white'
+                      : 'border-line bg-card text-ink-soft hover:border-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {active ? '✓ ' : ''}
+                  {ev.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {parsedPixelIds.ids.length > 0 ? (
+            <p className="text-[11px] text-ink-soft">
+              Siap pasang <strong>{parsedPixelIds.ids.length}</strong> Meta Pixel ID
+              {metaPixelEvents.length > 0
+                ? ` • Event aktif: ${metaPixelEvents.join(', ')}`
+                : ' • Tanpa event otomatis (hanya base code init)'}
+              .
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {/* Tombol Aksi */}

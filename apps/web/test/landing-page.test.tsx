@@ -139,8 +139,21 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     })
     expect(screen.queryByText('Metode Pembuatan LP')).toBeNull()
     expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
-    expect(screen.getByLabelText(/CTA Section \(opsional/i)).toBeTruthy()
-    expect(screen.getByLabelText(/Tracking Pixel/i)).toBeTruthy()
+
+    // Saklar CTA Section default OFF -> dropdown tersembunyi; klik ON -> dropdown muncul
+    const ctaSwitch = screen.getByRole('switch', { name: /Gunakan CTA Section dari Sistem/i })
+    expect(ctaSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(screen.queryByLabelText('Pilih CTA Section')).toBeNull()
+    fireEvent.click(ctaSwitch)
+    expect(screen.getByLabelText('Pilih CTA Section')).toBeTruthy()
+
+    // Meta Pixel cukup input ID + 5 opsi event opsional
+    expect(screen.getByLabelText(/Meta Pixel ID/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'PageView' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add to Cart' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Initiate Checkout' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add Payment Info' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Purchase' })).toBeTruthy()
   })
 
   it('halaman khusus CTA Section menjalankan alur + Section CTA Otomatis (auto cek kalender) & + Section CTA Manual', async () => {

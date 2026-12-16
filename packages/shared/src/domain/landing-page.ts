@@ -27,6 +27,144 @@ export type LpImageContentType = (typeof LP_ALLOWED_IMAGE_TYPES)[number]
 export type LpMode = 'html' | 'image'
 export type LpStatus = 'draft' | 'published' | 'archived'
 
+export const LP_META_PIXEL_EVENTS = [
+  { key: 'PageView', label: 'PageView' },
+  { key: 'AddToCart', label: 'Add to Cart' },
+  { key: 'InitiateCheckout', label: 'Initiate Checkout' },
+  { key: 'AddPaymentInfo', label: 'Add Payment Info' },
+  { key: 'Purchase', label: 'Purchase' },
+] as const
+
+export type LpMetaPixelEvent = (typeof LP_META_PIXEL_EVENTS)[number]['key']
+
+export type LpMetaPixelConfig = {
+  provider: 'meta'
+  pixel_ids: string[]
+  events: LpMetaPixelEvent[]
+}
+
+const META_PIXEL_ID_PATTERN = /^\d{5,25}$/
+const VALID_META_EVENTS = new Set<string>(LP_META_PIXEL_EVENTS.map((e) => e.key))
+
+/**
+ * Parsing input Meta Pixel ID (mendukung 1 ID atau beberapa ID dipisah koma/spasi/baris).
+ * Hanya menerima angka 5–25 digit agar aman dari XSS / salah tempel kode.
+ */
+export function parseMetaPixelIdsInput(raw: string): { ids: string[]; invalid: string[] } {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter((t) => t !== '')
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const invalid: string[] = []
+  for (const token of tokens) {
+    if (!META_PIXEL_ID_PATTERN.test(token)) {
+      invalid.push(token)
+      continue
+    }
+    if (!seen.has(token)) {
+      seen.add(token)
+      ids.push(token)
+    }
+  }
+  return { ids, invalid }
+}
+
+/** Parsing string `pixel_code` tersimpan menjadi konfigurasi Meta Pixel terstruktur (jika cocok). */
+export function parseLpMetaPixelConfig(raw: string | null | undefined): LpMetaPixelConfig | null {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '') return null
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+      if (parsed && parsed['provider'] === 'meta' && Array.isArray(parsed['pixel_ids'])) {
+        const ids = parsed['pixel_ids']
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter((id) => META_PIXEL_ID_PATTERN.test(id))
+        const uniqueIds = Array.from(new Set(ids))
+        if (uniqueIds.length === 0) return null
+        const rawEvents = Array.isArray(parsed['events']) ? parsed['events'] : []
+        const events = Array.from(
+          new Set(
+            rawEvents.filter(
+              (ev): ev is LpMetaPixelEvent => typeof ev === 'string' && VALID_META_EVENTS.has(ev),
+            ),
+          ),
+        )
+        return { provider: 'meta', pixel_ids: uniqueIds, events }
+      }
+    } catch {
+      return null
+    }
+  }
+
+  // Dukungan bila tersimpan langsung sebagai ID angka (mis. "123456789012345")
+  const { ids, invalid } = parseMetaPixelIdsInput(trimmed)
+  if (ids.length > 0 && invalid.length === 0) {
+    return { provider: 'meta', pixel_ids: ids, events: [] }
+  }
+  return null
+}
+
+/** Serialisasi konfigurasi Meta Pixel ke string JSON untuk kolom `landing_pages.pixel_code`. */
+export function serializeLpMetaPixelConfig(
+  pixelIds: string[],
+  events: LpMetaPixelEvent[],
+): string | null {
+  const cleanIds = Array.from(new Set(pixelIds.map((id) => id.trim()).filter((id) => META_PIXEL_ID_PATTERN.test(id))))
+  if (cleanIds.length === 0) return null
+  const cleanEvents = Array.from(new Set(events.filter((ev) => VALID_META_EVENTS.has(ev))))
+  return JSON.stringify({
+    provider: 'meta',
+    pixel_ids: cleanIds,
+    events: cleanEvents,
+  } satisfies LpMetaPixelConfig)
+}
+
+/** Merakit base code resmi Meta (Facebook) Pixel dari daftar Pixel ID & event terpilih. */
+export function buildMetaPixelHeadSnippet(config: LpMetaPixelConfig): string {
+  const ids = Array.from(new Set(config.pixel_ids.filter((id) => META_PIXEL_ID_PATTERN.test(id))))
+  if (ids.length === 0) return ''
+  const events = Array.from(new Set(config.events.filter((ev) => VALID_META_EVENTS.has(ev))))
+
+  const initLines = ids.map((id) => `fbq('init', '${id}');`).join('\n')
+  const trackLines = events.map((ev) => `fbq('track', '${ev}');`).join('\n')
+  const noscriptBlock = events.includes('PageView')
+    ? '\n' +
+      ids
+        .map(
+          (id) =>
+            `<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=${id}&ev=PageView&noscript=1" /></noscript>`,
+        )
+        .join('\n')
+    : ''
+
+  return [
+    '<!-- Meta Pixel Code -->',
+    '<script>',
+    "!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?",
+    "n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;",
+    "n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;",
+    "t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,",
+    "document,'script','https://connect.facebook.net/en_US/fbevents.js');",
+    initLines,
+    ...(trackLines ? [trackLines] : []),
+    '</script>' + noscriptBlock,
+    '<!-- End Meta Pixel Code -->',
+  ].join('\n')
+}
+
+/** Mengubah nilai `pixel_code` (JSON Meta Pixel ID atau script legacy) menjadi HTML head snippet siap sisip. */
+export function resolveLpPixelHeadSnippet(pixelCode: string | null | undefined): string {
+  const trimmed = (pixelCode ?? '').trim()
+  if (trimmed === '') return ''
+  const metaConfig = parseLpMetaPixelConfig(trimmed)
+  if (metaConfig) return buildMetaPixelHeadSnippet(metaConfig)
+  return trimmed
+}
+
 export type LpImageItem = {
   media_id: string
   r2_key: string
@@ -243,7 +381,7 @@ function escapeHtml(value: string): string {
  * Dipakai untuk semua jenis LP (baik mode HTML Code maupun mode LP Gambar).
  */
 export function injectPixelIntoHtml(html: string, pixelCode: string | null | undefined): string {
-  const snippet = (pixelCode ?? '').trim()
+  const snippet = resolveLpPixelHeadSnippet(pixelCode)
   if (snippet === '') return html
 
   const wrapped = `<!-- lp:pixel:start -->\n${snippet}\n<!-- lp:pixel:end -->`

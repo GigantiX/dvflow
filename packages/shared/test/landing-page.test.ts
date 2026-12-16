@@ -4,13 +4,17 @@ import {
   buildLpMediaUrl,
   buildLpPublicUrl,
   buildLpRepoFilePath,
+  buildMetaPixelHeadSnippet,
   detectImageType,
   injectPixelIntoHtml,
   normalizeLpCategory,
   normalizeLpHexColor,
   normalizeLpMaxWidth,
   normalizeLpSlug,
+  parseLpMetaPixelConfig,
+  parseMetaPixelIdsInput,
   renderImageLandingPageHtml,
+  serializeLpMetaPixelConfig,
   validateLpSlug,
 } from '../src/domain/landing-page'
 
@@ -114,5 +118,49 @@ describe('landing-page domain helpers', () => {
     )
     expect(htmlOut).toContain('ttq.page()')
     expect(htmlOut).toContain('<body>OK</body>')
+  })
+
+  it('merakit base code Meta Facebook Pixel otomatis dari ID saja + pilihan event opsional (boleh kosong)', () => {
+    expect(parseMetaPixelIdsInput('123456789012345, 987654321098765, abc')).toEqual({
+      ids: ['123456789012345', '987654321098765'],
+      invalid: ['abc'],
+    })
+
+    const serializedWithEvents = serializeLpMetaPixelConfig(
+      ['123456789012345', '987654321098765'],
+      ['PageView', 'InitiateCheckout', 'Purchase'],
+    )
+    expect(serializedWithEvents).toBeTruthy()
+    const parsed = parseLpMetaPixelConfig(serializedWithEvents)
+    expect(parsed).toEqual({
+      provider: 'meta',
+      pixel_ids: ['123456789012345', '987654321098765'],
+      events: ['PageView', 'InitiateCheckout', 'Purchase'],
+    })
+
+    const snippet = buildMetaPixelHeadSnippet(parsed!)
+    expect(snippet).toContain('https://connect.facebook.net/en_US/fbevents.js')
+    expect(snippet).toContain("fbq('init', '123456789012345');")
+    expect(snippet).toContain("fbq('init', '987654321098765');")
+    expect(snippet).toContain("fbq('track', 'PageView');")
+    expect(snippet).toContain("fbq('track', 'InitiateCheckout');")
+    expect(snippet).toContain("fbq('track', 'Purchase');")
+    expect(snippet).toContain('ev=PageView&noscript=1')
+
+    // Event dikosongi -> tetap init base code tanpa fbq('track', ...)
+    const serializedNoEvents = serializeLpMetaPixelConfig(['123456789012345'], [])
+    const htmlNoEvents = buildFinalLandingPageHtml(
+      {
+        mode: 'html',
+        title: 'Test Meta Init Only',
+        htmlContent: '<html><head></head><body><button>Custom CTA</button></body></html>',
+        pixelCode: serializedNoEvents,
+      },
+      'https://media.divination.my.id',
+    )
+    expect(htmlNoEvents).toContain("fbq('init', '123456789012345');")
+    expect(htmlNoEvents).not.toContain("fbq('track'")
+    expect(htmlNoEvents).not.toContain('data-dv-cta')
+    expect(htmlNoEvents).toContain('<button>Custom CTA</button>')
   })
 })
