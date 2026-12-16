@@ -495,6 +495,94 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect(screen.queryByText('Pengiriman FU Massal ke Antrean Produk')).toBeNull()
   })
 
+  it('tab Antrean mematuhi Product Scope saat 1 produk dipilih (hanya tampilkan kartu & antrean produk tersebut)', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([
+      { code: 'KULI', name: 'Kuliner Masteri', active: true },
+      { code: 'MTIX', name: 'Master Tiktok Indonesia', active: true },
+    ])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-so', code: 'SO', name: 'Seminar Offline', kind: 'seminar', active: true }],
+          templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          products: [
+            { code: 'KULI', name: 'Kuliner Masteri' },
+            { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          ],
+          summary_by_product: [
+            {
+              product_code: 'KULI',
+              product_name: 'Kuliner Masteri',
+              min_delay_seconds: 15,
+              max_delay_seconds: 25,
+              is_paused: false,
+              next_allowed_at: null,
+              queued_count: 1,
+              processing_count: 0,
+              sent_today_count: 0,
+              failed_count: 0,
+            },
+            {
+              product_code: 'MTIX',
+              product_name: 'Master Tiktok Indonesia',
+              min_delay_seconds: 20,
+              max_delay_seconds: 30,
+              is_paused: false,
+              next_allowed_at: null,
+              queued_count: 2,
+              processing_count: 0,
+              sent_today_count: 3,
+              failed_count: 0,
+            },
+          ],
+          auto_rules: [],
+          items: [],
+        }
+      }
+      return {}
+    })
+
+    const scope: ProductScope = {
+      code: 'MTIX',
+      chosen: true,
+      chosenAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+      options: [
+        { value: 'KULI', label: 'KULI — Kuliner Masteri', name: 'Kuliner Masteri' },
+        { value: 'MTIX', label: 'MTIX — Master Tiktok Indonesia', name: 'Master Tiktok Indonesia' },
+      ],
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+      choose: vi.fn(),
+      selectedLabel: 'Master Tiktok Indonesia',
+      pickerOpen: false,
+      openPicker: vi.fn(),
+      closePicker: vi.fn(),
+      configBypass: false,
+      openConfigBypass: vi.fn(),
+    }
+
+    render(
+      <ProductScopeContext.Provider value={scope}>
+        <FollowUpTemplatePage />
+      </ProductScopeContext.Provider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Antrean' }))
+
+    expect(await screen.findByText('Antrean & Jeda Random-Delay')).toBeDefined()
+    expect(screen.getByText('MTIX — Master Tiktok Indonesia')).toBeDefined()
+    expect(screen.queryByText('KULI — Kuliner Masteri')).toBeNull()
+    expect(screen.queryByLabelText('Filter produk antrean')).toBeNull()
+    expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith('/api/follow-up/queue?product=MTIX')
+  })
+
   it('WA Gateway -> tab Nomor WA menampilkan banner tegas saat ada nomor terputus dan input token bertipe password', async () => {
     vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
     vi.mocked(authorizedRequest).mockImplementation(async (path) => {

@@ -408,7 +408,10 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
           onOpenQueue={() => setActiveTab('queue')}
         />
       ) : activeTab === 'queue' ? (
-        <FollowUpQueuePanel defaultProductCode={productCode} />
+        <FollowUpQueuePanel
+          scopedProductCode={isProductLocked ? scopedProductCode : ''}
+          isProductLocked={isProductLocked}
+        />
       ) : (
         <>
           <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">

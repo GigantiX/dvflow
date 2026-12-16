@@ -33,15 +33,21 @@ function statusBadge(status: string) {
   return <Badge tone="neutral">Dibatalkan</Badge>
 }
 
-export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProductCode?: string }) {
+export function FollowUpQueuePanel({
+  scopedProductCode = '',
+  isProductLocked = false,
+}: {
+  scopedProductCode?: string
+  isProductLocked?: boolean
+}) {
   const toast = useToast()
   const [data, setData] = useState<FollowUpQueueOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
-  // Filter monitor antrean
-  const [productFilter, setProductFilter] = useState(defaultProductCode)
+  // Filter monitor antrean (terkunci mengikuti Product Scope bila user memilih 1 produk)
+  const [productFilter, setProductFilter] = useState(scopedProductCode)
   const [statusFilter, setStatusFilter] = useState('all')
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
@@ -49,11 +55,19 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   const [delayDrafts, setDelayDrafts] = useState<Record<string, { min: string; max: string }>>({})
 
   useEffect(() => {
+    if (isProductLocked) {
+      setProductFilter(scopedProductCode)
+    }
+  }, [isProductLocked, scopedProductCode])
+
+  const activeProductFilter = isProductLocked ? scopedProductCode : productFilter
+
+  useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
     fetchFollowUpQueue({
-      product: productFilter || undefined,
+      product: activeProductFilter || undefined,
       status: statusFilter === 'all' ? undefined : statusFilter,
     })
       .then((res) => {
@@ -74,7 +88,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
     return () => {
       cancelled = true
     }
-  }, [productFilter, statusFilter, reloadTick])
+  }, [activeProductFilter, statusFilter, reloadTick])
 
   async function saveProductSettings(summary: FollowUpQueueProductSummary, nextPaused?: boolean) {
     const key = `cfg:${summary.product_code}`
@@ -176,13 +190,16 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   }
 
   const productOptions = data.products.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))
+  const visibleSummaries = activeProductFilter
+    ? data.summary_by_product.filter((s) => s.product_code.toUpperCase() === activeProductFilter.toUpperCase())
+    : data.summary_by_product
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 1. Kontrol Jeda Random-Delay per Produk */}
+      {/* 1. Kontrol Jeda Random-Delay */}
       <Card className="flex flex-col gap-3">
         <CardHeader
-          title="Antrean & Jeda Random-Delay per Produk"
+          title={isProductLocked ? 'Antrean & Jeda Random-Delay' : 'Antrean & Jeda Random-Delay per Produk'}
           action={
             <Button variant="secondary" size="sm" onClick={() => setReloadTick((t) => t + 1)}>
               Refresh
@@ -190,8 +207,8 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
           }
         />
 
-        <div className="grid gap-3 lg:grid-cols-2">
-          {data.summary_by_product.map((s) => {
+        <div className={visibleSummaries.length === 1 ? 'grid gap-3 grid-cols-1' : 'grid gap-3 lg:grid-cols-2'}>
+          {visibleSummaries.map((s) => {
             const draft = delayDrafts[s.product_code] ?? {
               min: String(s.min_delay_seconds),
               max: String(s.max_delay_seconds),
@@ -269,16 +286,18 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-[14px] font-bold text-ink">Monitor Antrean ({data.items.length})</h3>
           <div className="flex flex-wrap gap-2">
-            <div className="w-44">
-              <Select
-                id="fu-q-filter-prod"
-                ariaLabel="Filter produk antrean"
-                value={productFilter}
-                placeholder="Semua Produk"
-                options={productOptions}
-                onChange={setProductFilter}
-              />
-            </div>
+            {isProductLocked ? null : (
+              <div className="w-44">
+                <Select
+                  id="fu-q-filter-prod"
+                  ariaLabel="Filter produk antrean"
+                  value={productFilter}
+                  placeholder="Semua Produk"
+                  options={productOptions}
+                  onChange={setProductFilter}
+                />
+              </div>
+            )}
             <div className="w-40">
               <Select
                 id="fu-q-filter-status"

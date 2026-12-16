@@ -175,8 +175,12 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
 
   const todayIso = wibTodayStartIso(context.now)
   const allowedQueue = queueRows.filter((q) => visibleCodes.has(normalizeCode(q.product_code)))
+  const summaryProducts =
+    productFilter !== ''
+      ? visibleProducts.filter((p) => normalizeCode(p.code) === productFilter)
+      : visibleProducts
 
-  const summaryByProduct = visibleProducts.map((prod) => {
+  const summaryByProduct = summaryProducts.map((prod) => {
     const codeNorm = normalizeCode(prod.code)
     const prodJobs = allowedQueue.filter((q) => normalizeCode(q.product_code) === codeNorm)
     const cfg = settingsByProd.get(codeNorm)
