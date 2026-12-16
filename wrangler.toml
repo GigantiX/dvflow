@@ -32,6 +32,7 @@ LP_PUBLIC_BASE_URL = "https://lp.divination.my.id"
 LP_MEDIA_BASE_URL = "https://media.divination.my.id"
 
 # R2 bucket untuk Galeri Media Landing Page (`media.divination.my.id`).
-[[r2_buckets]]
-binding = "LP_MEDIA_BUCKET"
-bucket_name = "divination-lp-media"
+# Diaktifkan kembali segera setelah Cloudflare R2 di-enable & bucket dibuat.
+# [[r2_buckets]]
+# binding = "LP_MEDIA_BUCKET"
+# bucket_name = "divination-lp-media"
