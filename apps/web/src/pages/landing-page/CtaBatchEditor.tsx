@@ -31,8 +31,15 @@ function makeUid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+export type CtaBatchPrefill = {
+  name: string
+  advertiserCode: string
+  calendarEvents: CalendarEventCandidate[]
+}
+
 export function CtaBatchEditor({
   initialBatch,
+  prefill,
   advertisers,
   lockedAdvertiserCode,
   publicBaseUrl,
@@ -40,6 +47,7 @@ export function CtaBatchEditor({
   onCancel,
 }: {
   initialBatch: CtaBatchSummary | null
+  prefill?: CtaBatchPrefill | null
   advertisers: LpAdvertiserOption[]
   lockedAdvertiserCode: string | null
   publicBaseUrl: string
@@ -48,11 +56,14 @@ export function CtaBatchEditor({
 }) {
   const toast = useToast()
   const isEditing = initialBatch !== null
-  const defaultAdv = initialBatch?.advertiser_code ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
+  const defaultAdv =
+    initialBatch?.advertiser_code ?? prefill?.advertiserCode ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
+  const defaultName = initialBatch?.name ?? prefill?.name ?? ''
+  const defaultKey = initialBatch?.batch_key ?? (prefill?.name ? normalizeCtaBatchKey(prefill.name) : '')
 
   const [advertiserCode, setAdvertiserCode] = useState(defaultAdv)
-  const [name, setName] = useState(initialBatch?.name ?? '')
-  const [batchKey, setBatchKey] = useState(initialBatch?.batch_key ?? '')
+  const [name, setName] = useState(defaultName)
+  const [batchKey, setBatchKey] = useState(defaultKey)
   const [keyTouched, setKeyTouched] = useState(isEditing)
   const [heading, setHeading] = useState(initialBatch?.heading ?? CTA_DEFAULT_HEADING)
   const [subheading, setSubheading] = useState(initialBatch?.subheading ?? '')
@@ -60,22 +71,37 @@ export function CtaBatchEditor({
     initialBatch?.default_button_text ?? CTA_DEFAULT_BUTTON_TEXT,
   )
   const [accentColor, setAccentColor] = useState(initialBatch?.accent_color ?? CTA_DEFAULT_ACCENT_COLOR)
-  const [sessions, setSessions] = useState<EditableSession[]>(
-    initialBatch
-      ? initialBatch.sessions.map((s) => ({
-          _uid: s.id,
-          title: s.title,
-          subtitle: s.subtitle ?? '',
-          price_label: s.price_label ?? '',
-          original_price_label: s.original_price_label ?? '',
-          badge_text: s.badge_text ?? '',
-          button_text: s.button_text ?? '',
-          checkout_url: s.checkout_url,
-          status: s.status,
-          source_event_id: s.source_event_id,
-        }))
-      : [],
-  )
+  const [sessions, setSessions] = useState<EditableSession[]>(() => {
+    if (initialBatch) {
+      return initialBatch.sessions.map((s) => ({
+        _uid: s.id,
+        title: s.title,
+        subtitle: s.subtitle ?? '',
+        price_label: s.price_label ?? '',
+        original_price_label: s.original_price_label ?? '',
+        badge_text: s.badge_text ?? '',
+        button_text: s.button_text ?? '',
+        checkout_url: s.checkout_url,
+        status: s.status,
+        source_event_id: s.source_event_id,
+      }))
+    }
+    if (prefill && prefill.calendarEvents.length > 0) {
+      return prefill.calendarEvents.map((ev) => ({
+        _uid: makeUid(),
+        title: ev.suggested_title,
+        subtitle: ev.suggested_subtitle,
+        price_label: '',
+        original_price_label: '',
+        badge_text: ev.category,
+        button_text: '',
+        checkout_url: '',
+        status: 'open' as CtaSessionStatus,
+        source_event_id: ev.id,
+      }))
+    }
+    return []
+  })
 
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -208,10 +234,10 @@ export function CtaBatchEditor({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <div>
           <h2 className="text-[16px] font-bold text-ink">
-            {isEditing ? `Edit Batch CTA: ${initialBatch.name}` : 'Buat Batch CTA Jadwal Baru'}
+            {isEditing ? `Edit CTA Section: ${initialBatch.name}` : `Susun CTA Section: ${name || 'Baru'}`}
           </h2>
           <p className="text-[12px] text-ink-soft">
-            Gabungkan beberapa jadwal seminar/webinar dalam 1 batch. Toggle Sold Out / Hide kapan saja tanpa bongkar kode LP.
+            Kelompokkan banyak kontainer sesi jadwal dalam 1 grup CTA Section. Toggle Sold Out / Hide kapan saja tanpa bongkar kode LP.
           </p>
         </div>
         <Button variant="secondary" size="sm" disabled={saving} onClick={onCancel}>
@@ -251,7 +277,7 @@ export function CtaBatchEditor({
 
         <TextInput
           id="cta-name"
-          label="Nama Batch CTA"
+          label="Nama CTA Section (Grup)"
           value={name}
           placeholder="mis. Batch 15 — Kelas Shopee"
           maxLength={160}
@@ -480,7 +506,7 @@ export function CtaBatchEditor({
           Batal
         </Button>
         <Button variant="primary" disabled={saving} onClick={() => void submit()}>
-          {saving ? 'Menyimpan…' : isEditing ? 'Simpan Perubahan Batch CTA' : 'Simpan Batch CTA'}
+          {saving ? 'Menyimpan…' : isEditing ? 'Simpan Perubahan CTA Section' : 'Simpan CTA Section'}
         </Button>
       </div>
 

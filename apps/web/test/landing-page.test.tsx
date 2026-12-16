@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canAccessPath } from '../src/lib/roles'
+import { CtaJadwalPage } from '../src/pages/landing-page/CtaJadwalPage'
 import { LandingPageHub } from '../src/pages/landing-page/LandingPageHub'
 import { ToastProvider } from '../src/ui/Toast'
 
@@ -19,16 +21,17 @@ afterEach(() => {
   mockAuthorizedUpload.mockReset()
 })
 
-describe('Landing Page UI, CRUD lengkap, CTA Jadwal Batch & RBAC', () => {
-  it('canAccessPath memeriksa izin operasional.landing_page', () => {
+describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
+  it('canAccessPath memeriksa izin operasional.landing_page untuk /landing-page dan /cta-jadwal', () => {
     expect(canAccessPath({ role: 'advertiser', permissions: ['operasional.landing_page'] }, '/landing-page')).toBe(true)
-    expect(canAccessPath({ role: 'member', permissions: ['operasional.scan_qr'] }, '/landing-page')).toBe(false)
-    expect(canAccessPath({ role: 'developer', permissions: [] }, '/landing-page')).toBe(true)
+    expect(canAccessPath({ role: 'advertiser', permissions: ['operasional.landing_page'] }, '/cta-jadwal')).toBe(true)
+    expect(canAccessPath({ role: 'member', permissions: ['operasional.scan_qr'] }, '/cta-jadwal')).toBe(false)
+    expect(canAccessPath({ role: 'developer', permissions: [] }, '/cta-jadwal')).toBe(true)
   })
 
-  it('menampilkan CRUD LP (Create pilih Code/Gambar, Duplikat, Arsip, Hapus), CTA Jadwal (Quick Toggle HP), dan Galeri R2', async () => {
-    mockAuthorizedRequest.mockImplementation(async (path: string, options?: { method?: string; body?: unknown }) => {
-      if (path.startsWith('/api/lp/pages') && !options?.method) {
+  it('menampilkan CRUD LP lengkap (Create pilih Code/Gambar, Duplikat, Arsip, Hapus) dan Galeri R2', async () => {
+    mockAuthorizedRequest.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/lp/pages')) {
         return {
           pages: [
             {
@@ -73,58 +76,6 @@ describe('Landing Page UI, CRUD lengkap, CTA Jadwal Batch & RBAC', () => {
           media_base_url: 'https://media.divination.my.id',
         }
       }
-      if (path.startsWith('/api/lp/cta-batches') && !options?.method) {
-        return {
-          batches: [
-            {
-              id: 'cta-1',
-              batch_key: 'shopee-b15',
-              advertiser_code: '01',
-              advertiser_name: 'Zul',
-              name: 'Batch 15 Shopee',
-              heading: 'Pilih Jadwal',
-              subheading: null,
-              default_button_text: 'Daftar Sekarang',
-              accent_color: '#2563eb',
-              status: 'active',
-              archived_at: null,
-              embed_code: '<div data-dv-cta="shopee-b15"></div>',
-              json_url: 'https://media.divination.my.id/cta/shopee-b15.json',
-              open_count: 1,
-              sold_out_count: 0,
-              hidden_count: 0,
-              total_sessions: 1,
-              sessions: [
-                {
-                  id: 's-1',
-                  batch_id: 'cta-1',
-                  sort_order: 0,
-                  title: 'Seminar Jakarta — Minggu, 20 Des 2026',
-                  subtitle: '10:00 WIB • Hotel Aston',
-                  price_label: 'Rp 149.000',
-                  original_price_label: null,
-                  badge_text: 'Sisa 5',
-                  button_text: null,
-                  checkout_url: 'https://orderonline.id/shopee-jkt',
-                  status: 'open',
-                  source_event_id: null,
-                  created_at: '2026-12-16T00:00:00Z',
-                  updated_at: '2026-12-16T00:00:00Z',
-                },
-              ],
-              created_by: 'u-1',
-              creator_name: 'Zul',
-              updated_at: '2026-12-16T00:00:00Z',
-              can_edit: true,
-            },
-          ],
-          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
-          locked_advertiser_code: null,
-          can_manage_all: true,
-          public_base_url: 'https://lp.divination.my.id',
-          media_base_url: 'https://media.divination.my.id',
-        }
-      }
       if (path.startsWith('/api/lp/media')) {
         return {
           items: [
@@ -159,30 +110,24 @@ describe('Landing Page UI, CRUD lengkap, CTA Jadwal Batch & RBAC', () => {
     })
 
     render(
-      <ToastProvider>
-        <LandingPageHub />
-      </ToastProvider>,
+      <MemoryRouter>
+        <ToastProvider>
+          <LandingPageHub />
+        </ToastProvider>
+      </MemoryRouter>,
     )
 
-    // Daftar LP tampil dengan URL /01/shopee-jakarta, kategori, CTA badge, & tombol CRUD (Edit, Duplikat, Arsipkan, Hapus)
     expect(await screen.findByText('Kelas Shopee Jakarta')).toBeTruthy()
     expect(screen.getByText('/01/shopee-jakarta')).toBeTruthy()
     expect(screen.getByText('CTA: shopee-b15')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Duplikat' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Arsipkan' })).toBeTruthy()
 
-    // Tab CTA Jadwal (Batch) menampilkan kartu batch & tombol Quick Toggle Buka / Sold Out / Hide
-    fireEvent.click(screen.getByRole('button', { name: 'CTA Jadwal (Batch)' }))
-    expect(await screen.findByText('Batch 15 Shopee')).toBeTruthy()
-    expect(screen.getByText('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Sold Out' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Hide' })).toBeTruthy()
-
     // Pindah ke tab Galeri Media R2
     fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
     expect(await screen.findByText('Banner Shopee')).toBeTruthy()
 
-    // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> tampil Modal Pilih Metode (Gambar vs HTML Code)
+    // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> Modal Pilih Metode
     fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))
     fireEvent.click(screen.getByRole('button', { name: '+ Buat Landing Page' }))
     expect(await screen.findByText('Buat Landing Page — Pilih Metode')).toBeTruthy()
@@ -191,9 +136,116 @@ describe('Landing Page UI, CRUD lengkap, CTA Jadwal Batch & RBAC', () => {
     await waitFor(() => {
       expect(screen.getByText('Buat Landing Page Baru')).toBeTruthy()
     })
-    // Di dalam Editor LP tersedia Kode HTML, pilihan dropdown CTA Jadwal Batch, dan Tracking Pixel
     expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
     expect(screen.getByLabelText(/CTA Jadwal Batch/i)).toBeTruthy()
     expect(screen.getByLabelText(/Tracking Pixel/i)).toBeTruthy()
+  })
+
+  it('halaman khusus /cta-jadwal menjalankan alur Cek Kalender Event -> pilih jadwal -> Buat CTA Section (input nama grup)', async () => {
+    mockAuthorizedRequest.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/lp/cta-batches/calendar-events')) {
+        return {
+          advertiser_code: '01',
+          assigned_product_codes: ['SHPE'],
+          matched_events: [
+            {
+              id: 'ev-1',
+              product_code: 'SHPE',
+              product_name: 'Kelas Shopee',
+              category: 'Seminar',
+              event_date: '2026-12-20',
+              start_time: '10:00',
+              location: 'Hotel Aston',
+              city: 'Jakarta',
+              suggested_title: 'Seminar Jakarta — Minggu, 20 Des 2026',
+              suggested_subtitle: '10:00 WIB • Jakarta — Hotel Aston',
+            },
+          ],
+          other_events: [],
+        }
+      }
+      if (path.startsWith('/api/lp/cta-batches')) {
+        return {
+          batches: [
+            {
+              id: 'cta-1',
+              batch_key: 'shopee-b15',
+              advertiser_code: '01',
+              advertiser_name: 'Zul',
+              name: 'Batch 15 Shopee',
+              heading: 'Pilih Jadwal',
+              subheading: null,
+              default_button_text: 'Daftar Sekarang',
+              accent_color: '#2563eb',
+              status: 'active',
+              archived_at: null,
+              embed_code: '<div data-dv-cta="shopee-b15"></div>',
+              json_url: 'https://media.divination.my.id/cta/shopee-b15.json',
+              open_count: 1,
+              sold_out_count: 0,
+              hidden_count: 0,
+              total_sessions: 1,
+              sessions: [
+                {
+                  id: 's-1',
+                  batch_id: 'cta-1',
+                  sort_order: 0,
+                  title: 'Sesi 1 Jakarta',
+                  subtitle: '10:00 WIB',
+                  price_label: null,
+                  original_price_label: null,
+                  badge_text: null,
+                  button_text: null,
+                  checkout_url: 'https://orderonline.id/s1',
+                  status: 'open',
+                  source_event_id: null,
+                  created_at: '2026-12-16T00:00:00Z',
+                  updated_at: '2026-12-16T00:00:00Z',
+                },
+              ],
+              created_by: 'u-1',
+              creator_name: 'Zul',
+              updated_at: '2026-12-16T00:00:00Z',
+              can_edit: true,
+            },
+          ],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+          public_base_url: 'https://lp.divination.my.id',
+          media_base_url: 'https://media.divination.my.id',
+        }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <CtaJadwalPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    // Daftar CTA Section & Quick Toggle tampil
+    expect(await screen.findByText('Batch 15 Shopee')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sold Out' })).toBeTruthy()
+
+    // Langkah 1: Klik Cek Kalender Event -> list jadwal terbaru tampil
+    fireEvent.click(screen.getByRole('button', { name: 'Cek Kalender Event' }))
+    expect(await screen.findByText('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
+
+    // Centang jadwal -> klik Buat CTA Section -> masukkan Nama CTA Section -> masuk editor dengan jadwal sudah terkelompok
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: /\+ Buat CTA Section \(1 Jadwal\)/i }))
+    expect(await screen.findByText('Buat CTA Section Baru')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Nama CTA Section'), { target: { value: 'Grup Shopee Des' } })
+    fireEvent.click(screen.getByRole('button', { name: /Lanjut Susun Jadwal/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Susun CTA Section: Grup Shopee Des')).toBeTruthy()
+    })
+    expect(screen.getByDisplayValue('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
   })
 })

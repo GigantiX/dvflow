@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { LandingPageDetail, LandingPageSummary, LpMode } from '@dvflow/shared'
 import { PageHeader } from '../../layout/PageHeader'
 import { ApiError } from '../../lib/api'
@@ -22,7 +23,6 @@ import {
   type LpAdvertiserOption,
   type LpCtaBatchOption,
 } from './api'
-import { CtaBatchesTab } from './CtaBatchesTab'
 import { LpEditorView } from './LpEditorView'
 import { MediaLibraryPanel } from './MediaLibraryPanel'
 
@@ -38,7 +38,7 @@ const columns = [
 export function LandingPageHub() {
   const toast = useToast()
 
-  const [tab, setTab] = useState<'pages' | 'cta' | 'media'>('pages')
+  const [tab, setTab] = useState<'pages' | 'media'>('pages')
   const [createPickerOpen, setCreatePickerOpen] = useState(false)
   const [createMode, setCreateMode] = useState<LpMode>('image')
   const [editorMode, setEditorMode] = useState<'closed' | 'create' | 'edit'>('closed')
@@ -212,36 +212,35 @@ export function LandingPageHub() {
         }
       />
 
-      {/* 3 Tab Utama */}
+      {/* Tab Utama + Pintasan ke menu khusus CTA Jadwal */}
       {editorMode === 'closed' ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line pb-2">
-          <button
-            type="button"
-            onClick={() => setTab('pages')}
-            className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-              tab === 'pages' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
-            }`}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('pages')}
+              className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
+                tab === 'pages' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
+              }`}
+            >
+              Daftar Landing Page ({counts.active})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('media')}
+              className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
+                tab === 'media' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
+              }`}
+            >
+              Galeri Media R2
+            </button>
+          </div>
+          <Link
+            to="/cta-jadwal"
+            className="rounded-sm border border-line bg-card px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-soft"
           >
-            Daftar Landing Page ({counts.active})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('cta')}
-            className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-              tab === 'cta' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
-            }`}
-          >
-            CTA Jadwal (Batch)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('media')}
-            className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-              tab === 'media' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
-            }`}
-          >
-            Galeri Media R2
-          </button>
+            Atur CTA Jadwal →
+          </Link>
         </div>
       ) : null}
 
@@ -265,8 +264,6 @@ export function LandingPageHub() {
             setReloadTick((t) => t + 1)
           }}
         />
-      ) : tab === 'cta' ? (
-        <CtaBatchesTab onBatchesChanged={() => setReloadTick((t) => t + 1)} />
       ) : tab === 'media' ? (
         <Card>
           <MediaLibraryPanel mode="manage" />

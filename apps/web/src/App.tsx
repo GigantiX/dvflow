@@ -20,6 +20,7 @@ import { FollowUpTemplatePage } from './pages/follow-up/FollowUpTemplatePage'
 import { KonfigurasiTaxPage } from './pages/config/KonfigurasiTaxPage'
 import { GeneratorPage } from './pages/generator/GeneratorPage'
 import { LandingPageHub } from './pages/landing-page/LandingPageHub'
+import { CtaJadwalPage } from './pages/landing-page/CtaJadwalPage'
 import { ProfilePage } from './pages/profile/ProfilePage'
 import { ReportTaxPage } from './pages/report-tax/ReportTaxPage'
 import { ReportSpendPage } from './pages/report-spend/ReportSpendPage'
@@ -103,6 +104,7 @@ export function App() {
           <Route path="/status-produk" element={<Navigate to="/status?tab=produk" replace />} />
           <Route path="/status-advertiser" element={<Navigate to="/status?tab=advertiser" replace />} />
           <Route path="/landing-page" element={<RoleGuard path="/landing-page"><LandingPageHub /></RoleGuard>} />
+          <Route path="/cta-jadwal" element={<RoleGuard path="/cta-jadwal"><CtaJadwalPage /></RoleGuard>} />
           <Route path="/generator" element={<GeneratorPage />} />
           <Route path="/add-team" element={<RoleGuard path="/add-team"><TeamPage /></RoleGuard>} />
           {/* A103: Konfigurasi Zoom & Barcode/Tiket digabung bertab; URL lama tetap diarahkan. */}

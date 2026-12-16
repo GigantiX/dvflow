@@ -1,22 +1,23 @@
 import { useEffect, useState } from 'react'
-import type { CtaBatchSummary, CtaSessionStatus } from '@dvflow/shared'
+import type { CalendarEventCandidate, CtaBatchSummary, CtaSessionStatus } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
 import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
-import { SearchInput, Select } from '../../ui/Field'
+import { FieldLabel, SearchInput, Select, TextInput } from '../../ui/Field'
 import { Modal } from '../../ui/Overlay'
 import { useToast } from '../../ui/Toast'
 import {
   archiveCtaBatch,
+  checkCtaCalendarEvents,
   deleteCtaBatch,
   fetchCtaBatches,
   restoreCtaBatch,
   toggleCtaSessionStatus,
   type LpAdvertiserOption,
 } from './api'
-import { CtaBatchEditor } from './CtaBatchEditor'
+import { CtaBatchEditor, type CtaBatchPrefill } from './CtaBatchEditor'
 
 const STATUS_BUTTONS: Array<{ value: CtaSessionStatus; label: string; activeClass: string }> = [
   { value: 'open', label: 'Buka', activeClass: 'bg-[#16a34a] text-white border-[#16a34a]' },
@@ -27,6 +28,7 @@ const STATUS_BUTTONS: Array<{ value: CtaSessionStatus; label: string; activeClas
 export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => void }) {
   const toast = useToast()
 
+  // Filter daftar CTA Section yang sudah dibuat
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active')
   const [advertiserFilter, setAdvertiserFilter] = useState('')
   const [search, setSearch] = useState('')
@@ -40,8 +42,26 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
+  // Langkah 1: Panel Cek Kalender Event inline
+  const [calendarChecked, setCalendarChecked] = useState(false)
+  const [calendarLoading, setCalendarLoading] = useState(false)
+  const [calendarError, setCalendarError] = useState<string | null>(null)
+  const [matchedEvents, setMatchedEvents] = useState<CalendarEventCandidate[]>([])
+  const [otherEvents, setOtherEvents] = useState<CalendarEventCandidate[]>([])
+  const [assignedProducts, setAssignedProducts] = useState<string[]>([])
+  const [showOtherEvents, setShowOtherEvents] = useState(false)
+  const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(new Set())
+
+  // Langkah 2: Modal input Nama CTA Section (grup) sebelum masuk editor
+  const [createModalOpen, setCreateModalOpen] = useState(false)
+  const [newSectionName, setNewSectionName] = useState('')
+  const [newSectionAdvCode, setNewSectionAdvCode] = useState('')
+
+  // Editor state
   const [editorState, setEditorState] = useState<'closed' | 'create' | 'edit'>('closed')
   const [editingBatch, setEditingBatch] = useState<CtaBatchSummary | null>(null)
+  const [createPrefill, setCreatePrefill] = useState<CtaBatchPrefill | null>(null)
+
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [deletingBatch, setDeletingBatch] = useState<CtaBatchSummary | null>(null)
 
@@ -68,7 +88,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar Batch CTA.')
+        setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar CTA Section.')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -77,6 +97,55 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       cancelled = true
     }
   }, [statusFilter, advertiserFilter, debouncedSearch, reloadTick])
+
+  async function handleCheckCalendar() {
+    setCalendarChecked(true)
+    setCalendarLoading(true)
+    setCalendarError(null)
+    try {
+      const targetCode = lockedAdvCode || advertiserFilter || undefined
+      const res = await checkCtaCalendarEvents(targetCode)
+      setMatchedEvents(res.matched_events)
+      setOtherEvents(res.other_events)
+      setAssignedProducts(res.assigned_product_codes)
+      setShowOtherEvents(res.matched_events.length === 0 && res.other_events.length > 0)
+      setSelectedEventIds(new Set())
+    } catch (err: unknown) {
+      setCalendarError(err instanceof ApiError ? err.message : 'Gagal mengecek Kalender Event.')
+    } finally {
+      setCalendarLoading(false)
+    }
+  }
+
+  function toggleCalendarEvent(id: string) {
+    setSelectedEventIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function openCreateSectionModal() {
+    setNewSectionName('')
+    setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
+    setCreateModalOpen(true)
+  }
+
+  function confirmCreateSectionName() {
+    const trimmedName = newSectionName.trim()
+    if (!trimmedName) return
+    const allVisible = showOtherEvents ? [...matchedEvents, ...otherEvents] : matchedEvents
+    const pickedEvents = allVisible.filter((ev) => selectedEventIds.has(ev.id))
+    setCreatePrefill({
+      name: trimmedName,
+      advertiserCode: newSectionAdvCode || lockedAdvCode || advertisers[0]?.code || '',
+      calendarEvents: pickedEvents,
+    })
+    setEditingBatch(null)
+    setCreateModalOpen(false)
+    setEditorState('create')
+  }
 
   async function handleQuickToggle(batch: CtaBatchSummary, sessionId: string, nextStatus: CtaSessionStatus) {
     const key = `${batch.id}:${sessionId}`
@@ -100,15 +169,15 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     try {
       if (batch.status === 'archived') {
         await restoreCtaBatch(batch.id)
-        toast.show(`Batch CTA "${batch.name}" dipulihkan.`, 'success')
+        toast.show(`CTA Section "${batch.name}" dipulihkan.`, 'success')
       } else {
         await archiveCtaBatch(batch.id)
-        toast.show(`Batch CTA "${batch.name}" diarsipkan.`, 'success')
+        toast.show(`CTA Section "${batch.name}" diarsipkan.`, 'success')
       }
       setReloadTick((t) => t + 1)
       onBatchesChanged?.()
     } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah arsip Batch CTA.', 'danger')
+      toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah arsip CTA Section.', 'danger')
     } finally {
       setBusyKey(null)
     }
@@ -119,12 +188,12 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     setBusyKey(deletingBatch.id)
     try {
       await deleteCtaBatch(deletingBatch.id)
-      toast.show(`Batch CTA "${deletingBatch.name}" dihapus.`, 'success')
+      toast.show(`CTA Section "${deletingBatch.name}" dihapus.`, 'success')
       setDeletingBatch(null)
       setReloadTick((t) => t + 1)
       onBatchesChanged?.()
     } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal menghapus Batch CTA.', 'danger')
+      toast.show(err instanceof ApiError ? err.message : 'Gagal menghapus CTA Section.', 'danger')
     } finally {
       setBusyKey(null)
     }
@@ -134,16 +203,20 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     return (
       <CtaBatchEditor
         initialBatch={editorState === 'edit' ? editingBatch : null}
+        prefill={editorState === 'create' ? createPrefill : null}
         advertisers={advertisers}
         lockedAdvertiserCode={lockedAdvCode}
         publicBaseUrl={publicBaseUrl}
         onCancel={() => {
           setEditorState('closed')
           setEditingBatch(null)
+          setCreatePrefill(null)
         }}
         onSaved={() => {
           setEditorState('closed')
           setEditingBatch(null)
+          setCreatePrefill(null)
+          setSelectedEventIds(new Set())
           setReloadTick((t) => t + 1)
           onBatchesChanged?.()
         }}
@@ -151,8 +224,92 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     )
   }
 
+  const visibleCalendarEvents = showOtherEvents ? [...matchedEvents, ...otherEvents] : matchedEvents
+
   return (
     <div className="flex flex-col gap-4">
+      {/* LANGKAH 1–3: Cek Kalender Event -> Centang Jadwal -> Buat CTA Section (Grup) */}
+      <Card className="flex flex-col gap-3 border-primary/25 bg-primary/[0.02]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[14px] font-bold text-ink">1. Cek Kalender Event &amp; Buat CTA Section</p>
+            <p className="text-[12px] text-ink-soft">
+              Cek jadwal terbaru dari Kalender Event lalu centang beberapa jadwal untuk dikelompokkan ke dalam 1 grup{' '}
+              <strong>CTA Section</strong>, atau langsung buat manual.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={calendarLoading} onClick={() => void handleCheckCalendar()}>
+              {calendarLoading ? 'Mengecek Kalender…' : 'Cek Kalender Event'}
+            </Button>
+            <Button variant="primary" size="sm" onClick={openCreateSectionModal}>
+              + Buat CTA Section{selectedEventIds.size > 0 ? ` (${selectedEventIds.size} Jadwal)` : ''}
+            </Button>
+          </div>
+        </div>
+
+        {calendarChecked ? (
+          <div className="flex flex-col gap-2.5 border-t border-line pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-soft">
+              <span>
+                {assignedProducts.length > 0
+                  ? `Jadwal terbaru untuk produk Anda (${assignedProducts.join(', ')}):`
+                  : 'Jadwal terbaru dari Kalender Event:'}
+              </span>
+              {otherEvents.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowOtherEvents((prev) => !prev)}
+                  className="font-semibold text-primary hover:underline"
+                >
+                  {showOtherEvents ? 'Sembunyikan Produk Lain' : `Tampilkan Produk Lain (+${otherEvents.length})`}
+                </button>
+              ) : null}
+            </div>
+
+            {calendarLoading ? (
+              <SkeletonRows rows={3} />
+            ) : calendarError ? (
+              <ErrorState message={calendarError} />
+            ) : visibleCalendarEvents.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-line bg-card p-4 text-center text-[12px] text-ink-soft">
+                Belum ada jadwal terbaru di Kalender Event. Klik <strong>+ Buat CTA Section</strong> untuk mengisi jadwal secara manual.
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {visibleCalendarEvents.map((ev) => {
+                  const checked = selectedEventIds.has(ev.id)
+                  return (
+                    <label
+                      key={ev.id}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
+                        checked ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-line bg-card hover:bg-soft/40'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCalendarEvent(ev.id)}
+                        className="mt-1 h-4 w-4 accent-primary"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone="primary">{ev.product_code}</Badge>
+                          <Badge tone="neutral">{ev.category}</Badge>
+                        </div>
+                        <p className="mt-1 text-[13px] font-semibold text-ink">{ev.suggested_title}</p>
+                        <p className="text-[11px] text-ink-soft">{ev.suggested_subtitle}</p>
+                      </div>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </Card>
+
+      {/* Filter Daftar CTA Section yang Sudah Dibuat */}
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -163,7 +320,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                 statusFilter === 'active' ? 'bg-primary text-white' : 'bg-soft text-ink-soft hover:text-ink'
               }`}
             >
-              Batch Aktif
+              CTA Section Aktif
             </button>
             <button
               type="button"
@@ -188,24 +345,13 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               id="cta-search"
               value={search}
               onChange={setSearch}
-              placeholder="Cari nama atau kode batch…"
+              placeholder="Cari nama atau kode CTA Section…"
             />
           </div>
-
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              setEditingBatch(null)
-              setEditorState('create')
-            }}
-          >
-            + Buat Batch CTA
-          </Button>
         </div>
 
         <p className="text-[12px] text-ink-soft">
-          Ubah status <strong>Buka / Sold Out / Hide</strong> langsung dari tombol di bawah — seluruh LP yang memakai batch ini otomatis terupdate tanpa bongkar kode LP.
+          Klik langsung <strong>Buka / Sold Out / Hide</strong> di tiap kontainer jadwal di bawah — perubahan otomatis berlaku di seluruh LP yang memakai CTA Section tersebut tanpa bongkar kode LP.
         </p>
       </Card>
 
@@ -225,11 +371,11 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       ) : batches.length === 0 ? (
         <Card>
           <EmptyState
-            title={statusFilter === 'archived' ? 'Belum ada Batch CTA di arsip' : 'Belum ada Batch CTA Jadwal'}
+            title={statusFilter === 'archived' ? 'Belum ada CTA Section di arsip' : 'Belum ada CTA Section'}
             description={
               statusFilter === 'archived'
-                ? 'Batch CTA yang diarsipkan akan tampil di sini.'
-                : 'Klik "+ Buat Batch CTA" untuk menyusun jadwal webinar/seminar dari Kalender Event atau manual.'
+                ? 'CTA Section yang diarsipkan akan tampil di sini.'
+                : 'Klik "Cek Kalender Event" atau "+ Buat CTA Section" di atas untuk membuat grup jadwal pertama Anda.'
             }
           />
         </Card>
@@ -237,7 +383,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         <div className="flex flex-col gap-3">
           {batches.map((batch) => (
             <Card key={batch.id} className="flex flex-col gap-3">
-              {/* Header Batch */}
+              {/* Header Grup CTA Section */}
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -276,6 +422,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                         size="sm"
                         onClick={() => {
                           setEditingBatch(batch)
+                          setCreatePrefill(null)
                           setEditorState('edit')
                         }}
                       >
@@ -302,9 +449,9 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                 </div>
               </div>
 
-              {/* Daftar Sesi + Toggle 1-Klik Ramah HP */}
+              {/* Kontainer Sesi Jadwal + Toggle 1-Klik Ramah HP */}
               {batch.sessions.length === 0 ? (
-                <p className="text-[12px] text-ink-muted">Belum ada jadwal di batch ini. Klik Edit untuk menambah jadwal.</p>
+                <p className="text-[12px] text-ink-muted">Belum ada jadwal di CTA Section ini. Klik Edit untuk menambah jadwal.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {batch.sessions.map((session) => {
@@ -325,7 +472,6 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                           </p>
                         </div>
 
-                        {/* 3 Tombol Segmen Besar (Ramah Jari di HP) */}
                         <div className="grid shrink-0 grid-cols-3 gap-1.5 sm:w-auto">
                           {STATUS_BUTTONS.map((opt) => {
                             const active = session.status === opt.value
@@ -356,9 +502,71 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         </div>
       )}
 
+      {/* Modal Langkah 2: Masukkan Nama CTA Section (Grup) */}
+      <Modal
+        open={createModalOpen}
+        title="Buat CTA Section Baru"
+        onClose={() => setCreateModalOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateModalOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!newSectionName.trim()}
+              onClick={confirmCreateSectionName}
+            >
+              Lanjut Susun Jadwal →
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-[12px] text-ink-soft">
+            Nama ini menjadi <strong>grup</strong> yang menampung beberapa kontainer sesi jadwal dalam 1 embed CTA.
+          </p>
+          <TextInput
+            id="cta-new-section-name"
+            label="Nama CTA Section"
+            value={newSectionName}
+            placeholder="mis. Batch 15 — Kelas Shopee"
+            maxLength={160}
+            onChange={setNewSectionName}
+          />
+          {lockedAdvCode ? (
+            <div>
+              <FieldLabel htmlFor="cta-new-adv-locked">Kode Pengiklan</FieldLabel>
+              <div
+                id="cta-new-adv-locked"
+                className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+              >
+                {lockedAdvCode}
+              </div>
+            </div>
+          ) : (
+            <Select
+              id="cta-new-adv-select"
+              label="Kode Pengiklan"
+              value={newSectionAdvCode}
+              options={advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
+              placeholder="Pilih pengiklan"
+              onChange={setNewSectionAdvCode}
+            />
+          )}
+          <div className="rounded bg-soft px-3 py-2 text-[12px] text-ink-soft">
+            {selectedEventIds.size > 0
+              ? `${selectedEventIds.size} jadwal dari hasil Cek Kalender Event akan otomatis masuk ke grup ini.`
+              : 'Belum ada jadwal dipilih dari kalender — Anda bisa mengisi jadwal secara manual atau cek kalender di langkah berikutnya.'}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Konfirmasi Hapus */}
       <Modal
         open={deletingBatch !== null}
-        title="Hapus Batch CTA?"
+        title="Hapus CTA Section?"
         onClose={() => setDeletingBatch(null)}
         footer={
           <>
@@ -366,13 +574,13 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               Batal
             </Button>
             <Button variant="danger" size="sm" disabled={busyKey !== null} onClick={() => void confirmDelete()}>
-              {busyKey ? 'Menghapus…' : 'Hapus Batch CTA'}
+              {busyKey ? 'Menghapus…' : 'Hapus CTA Section'}
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-ink-soft">
-          Batch CTA <strong className="text-ink">{deletingBatch?.name}</strong> beserta seluruh jadwalnya akan dihapus permanen.
+          CTA Section <strong className="text-ink">{deletingBatch?.name}</strong> beserta seluruh jadwalnya akan dihapus permanen.
         </p>
       </Modal>
     </div>
