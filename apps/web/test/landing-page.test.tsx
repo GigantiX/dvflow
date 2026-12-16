@@ -135,8 +135,9 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     fireEvent.click(screen.getByRole('button', { name: /LP HTML/i }))
 
     await waitFor(() => {
-      expect(screen.getByText('Buat Landing Page Baru')).toBeTruthy()
+      expect(screen.getByText('Buat LP HTML')).toBeTruthy()
     })
+    expect(screen.queryByText('Metode Pembuatan LP')).toBeNull()
     expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
     expect(screen.getByLabelText(/CTA Section \(opsional/i)).toBeTruthy()
     expect(screen.getByLabelText(/Tracking Pixel/i)).toBeTruthy()

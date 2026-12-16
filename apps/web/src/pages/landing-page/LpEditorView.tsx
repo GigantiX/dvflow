@@ -54,7 +54,7 @@ export function LpEditorView({
   const [slug, setSlug] = useState(initialPage?.slug ?? '')
   const [slugTouched, setSlugTouched] = useState(isEditing)
   const [category, setCategory] = useState(initialPage?.category ?? '')
-  const [mode, setMode] = useState<LpMode>(initialPage?.mode ?? initialMode)
+  const mode: LpMode = initialPage?.mode ?? initialMode
   const [pixelCode, setPixelCode] = useState(initialPage?.pixel_code ?? '')
   const [ctaBatchId, setCtaBatchId] = useState(initialPage?.cta_batch_id ?? '')
   const [ctaStickyEnabled, setCtaStickyEnabled] = useState(initialPage?.cta_sticky_enabled ?? false)
@@ -156,9 +156,18 @@ export function LpEditorView({
     <Card className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
         <div>
-          <h2 className="text-[16px] font-bold text-ink">
-            {isEditing ? `Edit Landing Page: ${initialPage.title}` : 'Buat Landing Page Baru'}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[16px] font-bold text-ink">
+              {isEditing
+                ? `Edit Landing Page: ${initialPage.title}`
+                : mode === 'image'
+                  ? 'Buat LP Gambar'
+                  : 'Buat LP HTML'}
+            </h2>
+            <Badge tone={mode === 'image' ? 'primary' : 'neutral'}>
+              {mode === 'image' ? 'LP Gambar' : 'LP HTML'}
+            </Badge>
+          </div>
           <p className="mt-0.5 text-[12px] text-ink-soft">
             URL Publik:{' '}
             <span className="font-mono font-semibold text-primary">{previewUrl}</span>
@@ -265,44 +274,7 @@ export function LpEditorView({
         </div>
       </div>
 
-      {/* Pilihan Metode LP */}
-      <div>
-        <FieldLabel htmlFor="lp-mode-switch">Metode Pembuatan LP</FieldLabel>
-        <div id="lp-mode-switch" className="grid gap-2 sm:grid-cols-2">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => setMode('image')}
-            className={`rounded-lg border p-3 text-left transition-colors ${
-              mode === 'image'
-                ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                : 'border-line bg-card hover:border-ink-muted'
-            }`}
-          >
-            <p className="text-[13px] font-bold text-ink">LP Gambar (Galeri R2)</p>
-            <p className="mt-0.5 text-[12px] text-ink-soft">
-              Pilih & urutkan gambar dari R2. HTML + link CDN gambar dirakit otomatis saat publish.
-            </p>
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => setMode('html')}
-            className={`rounded-lg border p-3 text-left transition-colors ${
-              mode === 'html'
-                ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                : 'border-line bg-card hover:border-ink-muted'
-            }`}
-          >
-            <p className="text-[13px] font-bold text-ink">LP HTML Code</p>
-            <p className="mt-0.5 text-[12px] text-ink-soft">
-              Tempel langsung kode HTML lengkap LP Anda untuk dipublish ke Cloudflare Pages.
-            </p>
-          </button>
-        </div>
-      </div>
-
-      {/* Konten sesuai Mode */}
+      {/* Konten sesuai Mode yang sudah dipilih */}
       {mode === 'image' ? (
         <ImageLpBuilder
           title={title}
