@@ -222,6 +222,32 @@ export function formatIndonesianDate(ymd: string): string {
   return `${dayName}, ${day} ${monthName} ${year}`
 }
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+
+/**
+ * Pastikan jadwal kalender event masih di masa depan (belum lewat) berdasarkan waktu WIB (UTC+7).
+ * - Tanggal setelah hari ini (WIB) -> valid.
+ * - Tanggal hari ini (WIB) -> valid hanya bila jam mulai masih lebih besar dari jam sekarang (WIB).
+ * - Tanggal sebelum hari ini (WIB) -> sudah lewat (false).
+ */
+export function isUpcomingCalendarEventWib(eventDate: string, startTime: string, now: Date): boolean {
+  const dateStr = eventDate.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false
+
+  const wib = new Date(now.getTime() + WIB_OFFSET_MS)
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  const nowYmd = `${wib.getUTCFullYear()}-${pad2(wib.getUTCMonth() + 1)}-${pad2(wib.getUTCDate())}`
+  const nowHms = `${pad2(wib.getUTCHours())}:${pad2(wib.getUTCMinutes())}:${pad2(wib.getUTCSeconds())}`
+
+  if (dateStr > nowYmd) return true
+  if (dateStr < nowYmd) return false
+
+  const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?/.exec(startTime.trim())
+  if (!timeMatch) return false
+  const eventHms = `${timeMatch[1]}:${timeMatch[2]}:${timeMatch[3] ?? '00'}`
+  return eventHms > nowHms
+}
+
 /** Konversi baris `event_calendar` menjadi draf judul & sub-info jadwal CTA. */
 export function formatCalendarEventToCtaDraft(event: {
   category: string

@@ -5,6 +5,7 @@ import {
   buildCtaPublicPayload,
   formatCalendarEventToCtaDraft,
   formatIndonesianDate,
+  isUpcomingCalendarEventWib,
   normalizeCtaBatchKey,
   validateCtaBatchKey,
   validateCtaCheckoutUrl,
@@ -91,6 +92,21 @@ describe('CTA Jadwal Batch domain helpers', () => {
     })
     expect(draft.suggested_title).toBe('Seminar Solo — Minggu, 20 Des 2026')
     expect(draft.suggested_subtitle).toBe('10:00 WIB • Solo — Hotel Aston')
+  })
+
+  it('isUpcomingCalendarEventWib hanya meloloskan jadwal masa depan (WIB UTC+7)', () => {
+    // 2026-12-16 14:30:00 WIB == 2026-12-16 07:30:00 UTC
+    const nowAfternoonWib = new Date('2026-12-16T07:30:00.000Z')
+    expect(isUpcomingCalendarEventWib('2026-12-15', '20:00:00', nowAfternoonWib)).toBe(false)
+    expect(isUpcomingCalendarEventWib('2026-12-16', '10:00:00', nowAfternoonWib)).toBe(false)
+    expect(isUpcomingCalendarEventWib('2026-12-16', '14:30:00', nowAfternoonWib)).toBe(false)
+    expect(isUpcomingCalendarEventWib('2026-12-16', '19:00:00', nowAfternoonWib)).toBe(true)
+    expect(isUpcomingCalendarEventWib('2026-12-17', '08:00:00', nowAfternoonWib)).toBe(true)
+
+    // Pagi hari 2026-12-16 01:00 WIB == 2026-12-15 18:00 UTC (UTC masih tgl 15, tapi WIB sudah tgl 16!)
+    const nowEarlyMorningWib = new Date('2026-12-15T18:00:00.000Z')
+    expect(isUpcomingCalendarEventWib('2026-12-15', '23:00:00', nowEarlyMorningWib)).toBe(false)
+    expect(isUpcomingCalendarEventWib('2026-12-16', '09:00:00', nowEarlyMorningWib)).toBe(true)
   })
 
   it('menyisipkan embed CTA otomatis ke LP Gambar dan LP HTML tanpa duplikasi', () => {

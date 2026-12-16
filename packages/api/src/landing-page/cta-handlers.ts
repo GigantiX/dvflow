@@ -8,6 +8,7 @@ import {
   buildCtaPublicPayload,
   buildCtaR2Key,
   formatCalendarEventToCtaDraft,
+  isUpcomingCalendarEventWib,
   normalizeCtaAccentColor,
   validateCtaBatchKey,
   validateCtaCheckoutUrl,
@@ -335,8 +336,7 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
     for (const row of accessRows) assignedCodes.add(row.product_code.toUpperCase())
   }
 
-  const todayYmd = context.now.toISOString().slice(0, 10)
-  const upcoming = events.filter((ev) => ev.event_date >= todayYmd)
+  const upcoming = events.filter((ev) => isUpcomingCalendarEventWib(ev.event_date, ev.start_time, context.now))
 
   const toCandidate = (ev: EventCalendarRow): CalendarEventCandidate => {
     const prod = productByCode.get(ev.product_code.toUpperCase())

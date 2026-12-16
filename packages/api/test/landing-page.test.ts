@@ -389,6 +389,16 @@ describe('Landing Page & R2 Media Library API', () => {
     ]
     state.productAdvertisers = [{ product_id: 'prod-shp', advertiser_id: 'adv-01' }]
     state.eventCalendar = [
+      // Event sudah lewat (FIXED_NOW = 2026-10-13T08:00:00Z = 15:00 WIB) -> harus tersaring
+      {
+        id: '11111111-1111-4111-8111-111111111100',
+        product_code: 'SHPE',
+        category: 'Seminar',
+        event_date: '2026-10-13',
+        start_time: '10:00:00',
+        location: 'Hotel Lama',
+        city: 'Jakarta',
+      },
       {
         id: '11111111-1111-4111-8111-111111111101',
         product_code: 'SHPE',
