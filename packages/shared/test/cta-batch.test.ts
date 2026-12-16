@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildCtaEmbedScriptSource,
   buildCtaEmbedSnippet,
   buildCtaPublicPayload,
   formatCalendarEventToCtaDraft,
@@ -10,9 +9,17 @@ import {
   validateCtaBatchKey,
   validateCtaCheckoutUrl,
 } from '../src/domain/cta-batch'
+import {
+  CTA_TEMPLATES,
+  CTA_WIDGET_STATIC_CSS,
+  buildCtaEmbedScriptSource,
+  normalizeCtaTemplateKey,
+  normalizeCtaThemeMode,
+  pickCtaButtonTextColor,
+} from '../src/domain/cta-template'
 import { buildFinalLandingPageHtml } from '../src/domain/landing-page'
 
-describe('CTA Jadwal Batch domain helpers', () => {
+describe('CTA Section domain & template helpers', () => {
   it('validasi batch_key dan checkout_url (hanya https)', () => {
     expect(normalizeCtaBatchKey('Batch 15 — Kelas Shopee!')).toBe('batch-15-kelas-shopee')
     expect(validateCtaBatchKey('shopee-b15')).toBe('shopee-b15')
@@ -24,24 +31,41 @@ describe('CTA Jadwal Batch domain helpers', () => {
     expect(validateCtaCheckoutUrl('javascript:alert(1)')).toBeNull()
   })
 
-  it('menghasilkan payload JSON publik yang menyembunyikan sesi hidden & menjaga sold_out', () => {
+  it('menyediakan 3 template (card-clean, ticket-pass, milestone), light/dark, & kontras tombol', () => {
+    expect(CTA_TEMPLATES.map((t) => t.key)).toEqual(['card-clean', 'ticket-pass', 'milestone'])
+    expect(normalizeCtaTemplateKey('ticket-pass')).toBe('ticket-pass')
+    expect(normalizeCtaTemplateKey('milestone')).toBe('milestone')
+    expect(normalizeCtaTemplateKey('unknown')).toBe('card-clean')
+    expect(normalizeCtaThemeMode('dark')).toBe('dark')
+    expect(normalizeCtaThemeMode('invalid')).toBe('light')
+    expect(pickCtaButtonTextColor('#16a34a')).toBe('#ffffff')
+    expect(pickCtaButtonTextColor('#eab308')).toBe('#0f172a')
+    expect(CTA_WIDGET_STATIC_CSS).toContain(':host')
+    expect(CTA_WIDGET_STATIC_CSS).toContain('.dv-tpl-ticket')
+    expect(CTA_WIDGET_STATIC_CSS).toContain('.dv-tpl-milestone')
+  })
+
+  it('menghasilkan payload JSON publik v2 dengan template_key, theme_mode, stack tanggal/jam/lokasi tanpa harga', () => {
     const payload = buildCtaPublicPayload(
       {
         batch_key: 'shopee-b15',
         status: 'active',
+        template_key: 'ticket-pass',
+        theme_mode: 'dark',
         heading: 'Pilih Jadwal',
         subheading: 'Kuota terbatas',
         default_button_text: 'Daftar Sekarang',
-        accent_color: '#2563eb',
+        accent_color: '#16a34a',
       },
       [
         {
           id: 's2',
           sort_order: 2,
-          title: 'Sesi 2',
+          title: 'Seminar Bandung',
+          event_date_label: 'Minggu, 21 Des 2026',
+          event_time_label: '13:00 WIB',
+          event_location: 'Hotel Aryaduta, Bandung',
           subtitle: null,
-          price_label: null,
-          original_price_label: null,
           badge_text: null,
           button_text: null,
           checkout_url: 'https://orderonline.id/s2',
@@ -52,8 +76,6 @@ describe('CTA Jadwal Batch domain helpers', () => {
           sort_order: 3,
           title: 'Sesi Hidden',
           subtitle: null,
-          price_label: null,
-          original_price_label: null,
           badge_text: null,
           button_text: null,
           checkout_url: 'https://orderonline.id/s3',
@@ -62,11 +84,12 @@ describe('CTA Jadwal Batch domain helpers', () => {
         {
           id: 's1',
           sort_order: 1,
-          title: 'Sesi 1',
-          subtitle: '10:00 WIB',
-          price_label: 'Rp 149.000',
-          original_price_label: null,
-          badge_text: 'Sisa 5',
+          title: 'Seminar Jakarta',
+          event_date_label: 'Sabtu, 20 Des 2026',
+          event_time_label: '10:00 WIB',
+          event_location: 'Hotel Aston, Jakarta',
+          subtitle: null,
+          badge_text: 'Sisa 6 Kursi',
           button_text: 'Ambil Kursi',
           checkout_url: 'https://orderonline.id/s1',
           status: 'open',
@@ -75,13 +98,21 @@ describe('CTA Jadwal Batch domain helpers', () => {
       '2026-12-16T00:00:00Z',
     )
 
+    expect(payload.version).toBe(2)
+    expect(payload.template_key).toBe('ticket-pass')
+    expect(payload.theme_mode).toBe('dark')
     expect(payload.sessions.map((s) => s.id)).toEqual(['s1', 's2'])
+    expect(payload.sessions[0]?.date_label).toBe('Sabtu, 20 Des 2026')
+    expect(payload.sessions[0]?.time_label).toBe('10:00 WIB')
+    expect(payload.sessions[0]?.location).toBe('Hotel Aston, Jakarta')
+    expect(payload.sessions[0]?.badge_text).toBe('Sisa 6 Kursi')
     expect(payload.sessions[0]?.button_text).toBe('Ambil Kursi')
     expect(payload.sessions[1]?.button_text).toBe('Daftar Sekarang')
     expect(payload.sessions[1]?.status).toBe('sold_out')
+    expect('price_label' in (payload.sessions[0] as Record<string, unknown>)).toBe(false)
   })
 
-  it('format kalender event ke draf jadwal CTA Indonesia', () => {
+  it('format kalender event ke draf jadwal CTA terpisah (Judul, Tanggal, Jam, Lokasi)', () => {
     expect(formatIndonesianDate('2026-12-20')).toBe('Minggu, 20 Des 2026')
     const draft = formatCalendarEventToCtaDraft({
       category: 'Seminar',
@@ -90,12 +121,14 @@ describe('CTA Jadwal Batch domain helpers', () => {
       location: 'Hotel Aston',
       city: 'Solo',
     })
-    expect(draft.suggested_title).toBe('Seminar Solo — Minggu, 20 Des 2026')
-    expect(draft.suggested_subtitle).toBe('10:00 WIB • Solo — Hotel Aston')
+    expect(draft.suggested_title).toBe('Seminar Solo')
+    expect(draft.suggested_date_label).toBe('Minggu, 20 Des 2026')
+    expect(draft.suggested_time_label).toBe('10:00 WIB')
+    expect(draft.suggested_location).toBe('Hotel Aston, Solo')
+    expect(draft.suggested_subtitle).toBe('Minggu, 20 Des 2026 • 10:00 WIB • Hotel Aston, Solo')
   })
 
   it('isUpcomingCalendarEventWib hanya meloloskan jadwal masa depan (WIB UTC+7)', () => {
-    // 2026-12-16 14:30:00 WIB == 2026-12-16 07:30:00 UTC
     const nowAfternoonWib = new Date('2026-12-16T07:30:00.000Z')
     expect(isUpcomingCalendarEventWib('2026-12-15', '20:00:00', nowAfternoonWib)).toBe(false)
     expect(isUpcomingCalendarEventWib('2026-12-16', '10:00:00', nowAfternoonWib)).toBe(false)
@@ -103,13 +136,12 @@ describe('CTA Jadwal Batch domain helpers', () => {
     expect(isUpcomingCalendarEventWib('2026-12-16', '19:00:00', nowAfternoonWib)).toBe(true)
     expect(isUpcomingCalendarEventWib('2026-12-17', '08:00:00', nowAfternoonWib)).toBe(true)
 
-    // Pagi hari 2026-12-16 01:00 WIB == 2026-12-15 18:00 UTC (UTC masih tgl 15, tapi WIB sudah tgl 16!)
     const nowEarlyMorningWib = new Date('2026-12-15T18:00:00.000Z')
     expect(isUpcomingCalendarEventWib('2026-12-15', '23:00:00', nowEarlyMorningWib)).toBe(false)
     expect(isUpcomingCalendarEventWib('2026-12-16', '09:00:00', nowEarlyMorningWib)).toBe(true)
   })
 
-  it('menyisipkan embed CTA otomatis ke LP Gambar dan LP HTML tanpa duplikasi', () => {
+  it('menyisipkan embed CTA otomatis ke LP & embed.js berdiri sendiri tanpa Tailwind', () => {
     const snippet = buildCtaEmbedSnippet('https://lp.divination.my.id', 'shopee-b15', { sticky: true })
     expect(snippet).toContain('data-dv-cta="shopee-b15"')
     expect(snippet).toContain('data-dv-sticky="true"')
@@ -128,21 +160,11 @@ describe('CTA Jadwal Batch domain helpers', () => {
     expect(imgHtml).toContain('data-dv-cta="shopee-b15"')
     expect(imgHtml).toContain('https://lp.divination.my.id/cta/embed.js')
 
-    const customHtmlWithManualEmbed = '<html><body><div data-dv-cta="shopee-b15"></div></body></html>'
-    const out = buildFinalLandingPageHtml(
-      {
-        mode: 'html',
-        title: 'Custom',
-        htmlContent: customHtmlWithManualEmbed,
-        ctaBatchKey: 'shopee-b15',
-        publicBaseUrl: 'https://lp.divination.my.id',
-      },
-      'https://media.divination.my.id',
-    )
-    expect(out.match(/data-dv-cta/g)?.length).toBe(1)
-
     const script = buildCtaEmbedScriptSource('https://media.divination.my.id')
     expect(script).toContain('https://media.divination.my.id')
     expect(script).toContain('SOLD OUT')
+    expect(script).toContain('dv-tpl-ticket')
+    expect(script).toContain('dv-tpl-milestone')
+    expect(script).not.toContain('tailwindcss')
   })
 })

@@ -3,13 +3,17 @@ import {
   CTA_DEFAULT_ACCENT_COLOR,
   CTA_DEFAULT_BUTTON_TEXT,
   CTA_DEFAULT_HEADING,
+  CTA_TEMPLATES,
   buildCtaEmbedSnippet,
   normalizeCtaBatchKey,
   validateCtaBatchKey,
   validateCtaCheckoutUrl,
   type CalendarEventCandidate,
   type CtaBatchSummary,
+  type CtaGlobalDefaults,
   type CtaSessionStatus,
+  type CtaTemplateKey,
+  type CtaThemeMode,
 } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
@@ -24,11 +28,50 @@ import {
   type LpAdvertiserOption,
 } from './api'
 import { CtaCalendarModal } from './CtaCalendarModal'
+import { CtaLivePreview } from './CtaLivePreview'
 
 type EditableSession = CtaSessionDraftInput & { _uid: string }
 
+const CTA_COLOR_PRESETS = [
+  { hex: '#16a34a', label: 'Hijau' },
+  { hex: '#ea580c', label: 'Oranye' },
+  { hex: '#2563eb', label: 'Biru' },
+  { hex: '#dc2626', label: 'Merah' },
+  { hex: '#eab308', label: 'Kuning' },
+]
+
 function makeUid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function emptySession(): EditableSession {
+  return {
+    _uid: makeUid(),
+    title: '',
+    event_date_label: '',
+    event_time_label: '',
+    event_location: '',
+    badge_text: '',
+    button_text: '',
+    checkout_url: '',
+    status: 'open',
+    source_event_id: null,
+  }
+}
+
+function fromCalendarEvent(ev: CalendarEventCandidate): EditableSession {
+  return {
+    _uid: makeUid(),
+    title: ev.suggested_title,
+    event_date_label: ev.suggested_date_label,
+    event_time_label: ev.suggested_time_label,
+    event_location: ev.suggested_location,
+    badge_text: '',
+    button_text: '',
+    checkout_url: '',
+    status: 'open',
+    source_event_id: ev.id,
+  }
 }
 
 export type CtaBatchPrefill = {
@@ -40,6 +83,7 @@ export type CtaBatchPrefill = {
 export function CtaBatchEditor({
   initialBatch,
   prefill,
+  defaults,
   advertisers,
   lockedAdvertiserCode,
   publicBaseUrl,
@@ -48,6 +92,7 @@ export function CtaBatchEditor({
 }: {
   initialBatch: CtaBatchSummary | null
   prefill?: CtaBatchPrefill | null
+  defaults: CtaGlobalDefaults
   advertisers: LpAdvertiserOption[]
   lockedAdvertiserCode: string | null
   publicBaseUrl: string
@@ -71,14 +116,18 @@ export function CtaBatchEditor({
     initialBatch?.default_button_text ?? CTA_DEFAULT_BUTTON_TEXT,
   )
   const [accentColor, setAccentColor] = useState(initialBatch?.accent_color ?? CTA_DEFAULT_ACCENT_COLOR)
+  const [templateKey, setTemplateKey] = useState<CtaTemplateKey>(initialBatch?.template_key ?? defaults.template_key)
+  const [themeMode, setThemeMode] = useState<CtaThemeMode>(initialBatch?.theme_mode ?? defaults.theme_mode)
+
   const [sessions, setSessions] = useState<EditableSession[]>(() => {
     if (initialBatch) {
       return initialBatch.sessions.map((s) => ({
         _uid: s.id,
         title: s.title,
+        event_date_label: s.event_date_label ?? '',
+        event_time_label: s.event_time_label ?? '',
+        event_location: s.event_location ?? '',
         subtitle: s.subtitle ?? '',
-        price_label: s.price_label ?? '',
-        original_price_label: s.original_price_label ?? '',
         badge_text: s.badge_text ?? '',
         button_text: s.button_text ?? '',
         checkout_url: s.checkout_url,
@@ -87,34 +136,9 @@ export function CtaBatchEditor({
       }))
     }
     if (prefill && prefill.calendarEvents.length > 0) {
-      return prefill.calendarEvents.map((ev) => ({
-        _uid: makeUid(),
-        title: ev.suggested_title,
-        subtitle: ev.suggested_subtitle,
-        price_label: '',
-        original_price_label: '',
-        badge_text: ev.category,
-        button_text: '',
-        checkout_url: '',
-        status: 'open' as CtaSessionStatus,
-        source_event_id: ev.id,
-      }))
+      return prefill.calendarEvents.map(fromCalendarEvent)
     }
-    // Mode buat manual (0 jadwal dari kalender): langsung sediakan 1 kontainer jadwal siap isi.
-    return [
-      {
-        _uid: makeUid(),
-        title: '',
-        subtitle: '',
-        price_label: '',
-        original_price_label: '',
-        badge_text: '',
-        button_text: '',
-        checkout_url: '',
-        status: 'open' as CtaSessionStatus,
-        source_event_id: null,
-      },
-    ]
+    return [emptySession()]
   })
 
   const [calendarOpen, setCalendarOpen] = useState(false)
@@ -130,40 +154,12 @@ export function CtaBatchEditor({
   }
 
   function addManualSession() {
-    setSessions((prev) => [
-      ...prev,
-      {
-        _uid: makeUid(),
-        title: '',
-        subtitle: '',
-        price_label: '',
-        original_price_label: '',
-        badge_text: '',
-        button_text: '',
-        checkout_url: '',
-        status: 'open',
-        source_event_id: null,
-      },
-    ])
+    setSessions((prev) => [...prev, emptySession()])
   }
 
   function importCalendarEvents(picked: CalendarEventCandidate[]) {
-    setSessions((prev) => [
-      ...prev,
-      ...picked.map((ev) => ({
-        _uid: makeUid(),
-        title: ev.suggested_title,
-        subtitle: ev.suggested_subtitle,
-        price_label: '',
-        original_price_label: '',
-        badge_text: ev.category,
-        button_text: '',
-        checkout_url: '',
-        status: 'open' as CtaSessionStatus,
-        source_event_id: ev.id,
-      })),
-    ])
-    toast.show(`${picked.length} jadwal dari Kalender Event ditambahkan. Lengkapi link Checkout OrderOnline tiap sesi.`, 'success')
+    setSessions((prev) => [...prev, ...picked.map(fromCalendarEvent)])
+    toast.show(`${picked.length} jadwal dari Kalender Event ditambahkan. Lengkapi link Checkout tiap sesi.`, 'success')
   }
 
   function updateSession(index: number, patch: Partial<EditableSession>) {
@@ -210,11 +206,13 @@ export function CtaBatchEditor({
         subheading: subheading.trim() || null,
         default_button_text: defaultButtonText.trim() || CTA_DEFAULT_BUTTON_TEXT,
         accent_color: accentColor,
+        template_key: templateKey,
+        theme_mode: themeMode,
         sessions: sessions.map((s) => ({
           title: s.title.trim(),
-          subtitle: (s.subtitle ?? '').trim() || null,
-          price_label: (s.price_label ?? '').trim() || null,
-          original_price_label: (s.original_price_label ?? '').trim() || null,
+          event_date_label: (s.event_date_label ?? '').trim() || null,
+          event_time_label: (s.event_time_label ?? '').trim() || null,
+          event_location: (s.event_location ?? '').trim() || null,
           badge_text: (s.badge_text ?? '').trim() || null,
           button_text: (s.button_text ?? '').trim() || null,
           checkout_url: s.checkout_url.trim(),
@@ -251,7 +249,7 @@ export function CtaBatchEditor({
             {isEditing ? `Edit CTA Section: ${initialBatch.name}` : `Susun CTA Section: ${name || 'Baru'}`}
           </h2>
           <p className="text-[12px] text-ink-soft">
-            Kelompokkan banyak kontainer sesi jadwal dalam 1 grup CTA Section. Toggle Sold Out / Hide kapan saja tanpa bongkar kode LP.
+            Atur template, Light/Dark mode, warna tombol CTA, dan daftar sesi jadwal. Pratinjau di samping memperlihatkan hasil asli di LP.
           </p>
         </div>
         <Button variant="secondary" size="sm" disabled={saving} onClick={onCancel}>
@@ -265,254 +263,364 @@ export function CtaBatchEditor({
         </div>
       ) : null}
 
-      {/* Informasi Batch */}
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {lockedAdvertiserCode ? (
-          <div>
-            <FieldLabel htmlFor="cta-adv-locked">Kode Pengiklan</FieldLabel>
-            <div
-              id="cta-adv-locked"
-              className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
-            >
-              {lockedAdvertiserCode}
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
+        {/* Kolom Kiri: Form Pengaturan & Sesi */}
+        <div className="flex min-w-0 flex-col gap-5">
+          {/* Template & Tema Khusus CTA Section Ini */}
+          <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[13px] font-bold text-ink">Tampilan Template CTA Section</p>
+                <p className="text-[11px] text-ink-soft">
+                  Otomatis mengikuti default, namun bebas diubah khusus untuk CTA Section ini (Pure Static CSS — aman di semua platform LP).
+                </p>
+              </div>
+              <div className="inline-flex rounded-sm border border-line bg-card p-0.5 text-[12px]">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setThemeMode('light')}
+                  className={`rounded-xs px-3 py-1 font-semibold transition-colors ${
+                    themeMode === 'light' ? 'bg-primary text-white' : 'text-ink-soft hover:text-ink'
+                  }`}
+                >
+                  Light Mode
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setThemeMode('dark')}
+                  className={`rounded-xs px-3 py-1 font-semibold transition-colors ${
+                    themeMode === 'dark' ? 'bg-primary text-white' : 'text-ink-soft hover:text-ink'
+                  }`}
+                >
+                  Dark Mode
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-3">
+              {CTA_TEMPLATES.map((tpl) => {
+                const active = templateKey === tpl.key
+                return (
+                  <button
+                    key={tpl.key}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setTemplateKey(tpl.key)}
+                    className={`flex flex-col gap-0.5 rounded-lg border p-2.5 text-left transition-colors ${
+                      active
+                        ? 'border-primary bg-primary/5 ring-1 ring-primary/40'
+                        : 'border-line bg-card hover:border-ink-muted'
+                    }`}
+                  >
+                    <span className="text-[13px] font-bold text-ink">{tpl.name}</span>
+                    <span className="text-[11px] text-ink-soft">{tpl.tagline}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Warna Tombol CTA */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[12px] font-semibold text-ink-soft">Warna Tombol CTA:</span>
+              {CTA_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.hex}
+                  type="button"
+                  disabled={saving}
+                  title={preset.label}
+                  onClick={() => setAccentColor(preset.hex)}
+                  className={`h-6 w-6 rounded-full border-2 border-white shadow-xs transition-transform ${
+                    accentColor.toLowerCase() === preset.hex ? 'scale-110 ring-2 ring-primary' : ''
+                  }`}
+                  style={{ backgroundColor: preset.hex }}
+                />
+              ))}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-soft">
+                <span>Custom:</span>
+                <input
+                  id="cta-accent"
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : CTA_DEFAULT_ACCENT_COLOR}
+                  disabled={saving}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  className="h-7 w-9 cursor-pointer rounded-sm border border-line bg-card p-0.5"
+                />
+              </label>
             </div>
           </div>
-        ) : (
-          <Select
-            id="cta-adv-code"
-            label="Kode Pengiklan"
-            value={advertiserCode}
-            options={advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
-            placeholder="Pilih pengiklan"
-            disabled={saving}
-            onChange={setAdvertiserCode}
-          />
-        )}
 
-        <TextInput
-          id="cta-name"
-          label="Nama CTA Section (Grup)"
-          value={name}
-          placeholder="mis. Batch 15 — Kelas Shopee"
-          maxLength={160}
-          disabled={saving}
-          onChange={handleNameChange}
-        />
-
-        <TextInput
-          id="cta-key"
-          label="Kode Embed CTA Section"
-          value={batchKey}
-          placeholder="mis. shopee-b15"
-          maxLength={60}
-          disabled={saving}
-          error={batchKey !== '' && !validKey ? 'Huruf kecil, angka, dan tanda hubung (2–60 karakter).' : null}
-          onChange={(raw) => {
-            setKeyTouched(true)
-            setBatchKey(raw.toLowerCase().replace(/[^a-z0-9-]/g, '-'))
-          }}
-        />
-
-        <TextInput
-          id="cta-heading"
-          label="Judul Blok Jadwal di LP"
-          value={heading}
-          maxLength={160}
-          disabled={saving}
-          onChange={setHeading}
-        />
-
-        <TextInput
-          id="cta-subheading"
-          label="Subjudul / Catatan (opsional)"
-          value={subheading}
-          placeholder="mis. Pilih kota atau sesi yang paling sesuai"
-          maxLength={300}
-          disabled={saving}
-          onChange={setSubheading}
-        />
-
-        <div className="grid grid-cols-[1fr_auto] gap-2">
-          <TextInput
-            id="cta-default-btn"
-            label="Teks Tombol Default"
-            value={defaultButtonText}
-            maxLength={60}
-            disabled={saving}
-            onChange={setDefaultButtonText}
-          />
-          <div>
-            <FieldLabel htmlFor="cta-accent">Warna</FieldLabel>
-            <input
-              id="cta-accent"
-              type="color"
-              value={/^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : CTA_DEFAULT_ACCENT_COLOR}
-              disabled={saving}
-              onChange={(e) => setAccentColor(e.target.value)}
-              className="h-9 w-11 cursor-pointer rounded-sm border border-line bg-card p-1"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Daftar Jadwal / Sesi */}
-      <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/30 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[13px] font-bold text-ink">Daftar Sesi Jadwal dalam CTA Section ({sessions.length})</p>
-            <p className="text-[12px] text-ink-soft">
-              Susun sesi jadwal dari Kalender Event atau tambah manual, lalu isi link Checkout OrderOnline / custom per sesi.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={saving || !advertiserCode}
-              onClick={() => setCalendarOpen(true)}
-            >
-              Cek Kalender Event
-            </Button>
-            <Button variant="primary" size="sm" disabled={saving} onClick={addManualSession}>
-              + Tambah Jadwal Manual
-            </Button>
-          </div>
-        </div>
-
-        {sessions.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-line bg-card p-6 text-center text-[12px] text-ink-soft">
-            Belum ada jadwal di batch ini. Klik <strong>Cek Kalender Event</strong> untuk mengambil jadwal otomatis atau{' '}
-            <strong>+ Tambah Jadwal Manual</strong>.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {sessions.map((session, index) => (
-              <div key={session._uid} className="flex flex-col gap-2.5 rounded-lg border border-line bg-card p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="grid h-6 w-6 place-items-center rounded-full bg-soft text-[12px] font-bold text-ink">
-                      {index + 1}
-                    </span>
-                    {session.source_event_id ? <Badge tone="primary">Dari Kalender Event</Badge> : <Badge tone="neutral">Manual</Badge>}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" disabled={saving || index === 0} onClick={() => moveSession(index, index - 1)}>
-                      ↑
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={saving || index === sessions.length - 1}
-                      onClick={() => moveSession(index, index + 1)}
-                    >
-                      ↓
-                    </Button>
-                    <Button variant="ghost" size="sm" disabled={saving} onClick={() => removeSession(index)}>
-                      Hapus
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="grid gap-2.5 md:grid-cols-2">
-                  <TextInput
-                    id={`cta-s-title-${index}`}
-                    label="Judul Jadwal"
-                    value={session.title}
-                    placeholder="mis. Seminar Jakarta — Sabtu, 20 Des 2026"
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { title: val })}
-                  />
-                  <TextInput
-                    id={`cta-s-sub-${index}`}
-                    label="Waktu / Lokasi / Info (opsional)"
-                    value={session.subtitle ?? ''}
-                    placeholder="mis. 10:00 WIB • Hotel Aston Jakarta"
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { subtitle: val })}
-                  />
-                  <TextInput
-                    id={`cta-s-url-${index}`}
-                    label="Link Checkout (OrderOnline / Custom https://)"
-                    value={session.checkout_url}
-                    placeholder="https://orderonline.id/..."
-                    disabled={saving}
-                    error={
-                      session.checkout_url.trim() !== '' && !validateCtaCheckoutUrl(session.checkout_url)
-                        ? 'Wajib diawali https://'
-                        : null
-                    }
-                    onChange={(val) => updateSession(index, { checkout_url: val })}
-                  />
-                  <Select
-                    id={`cta-s-status-${index}`}
-                    label="Status Jadwal"
-                    value={session.status}
-                    disabled={saving}
-                    options={[
-                      { value: 'open', label: 'Buka (Open — Tombol Aktif)' },
-                      { value: 'sold_out', label: 'Sold Out (Tampil Penuh)' },
-                      { value: 'hidden', label: 'Sembunyikan (Hide di LP)' },
-                    ]}
-                    onChange={(val) => updateSession(index, { status: val as CtaSessionStatus })}
-                  />
-                </div>
-
-                <div className="grid gap-2.5 sm:grid-cols-4">
-                  <TextInput
-                    id={`cta-s-price-${index}`}
-                    label="Harga (opsional)"
-                    value={session.price_label ?? ''}
-                    placeholder="mis. Rp 149.000"
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { price_label: val })}
-                  />
-                  <TextInput
-                    id={`cta-s-orig-${index}`}
-                    label="Harga Coret (opsional)"
-                    value={session.original_price_label ?? ''}
-                    placeholder="mis. Rp 299.000"
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { original_price_label: val })}
-                  />
-                  <TextInput
-                    id={`cta-s-badge-${index}`}
-                    label="Badge (opsional)"
-                    value={session.badge_text ?? ''}
-                    placeholder="mis. Sisa 5 Kursi"
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { badge_text: val })}
-                  />
-                  <TextInput
-                    id={`cta-s-btn-${index}`}
-                    label="Teks Tombol Khusus"
-                    value={session.button_text ?? ''}
-                    placeholder={defaultButtonText || CTA_DEFAULT_BUTTON_TEXT}
-                    disabled={saving}
-                    onChange={(val) => updateSession(index, { button_text: val })}
-                  />
+          {/* Informasi Grup CTA Section */}
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {lockedAdvertiserCode ? (
+              <div>
+                <FieldLabel htmlFor="cta-adv-locked">Kode Pengiklan</FieldLabel>
+                <div
+                  id="cta-adv-locked"
+                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+                >
+                  {lockedAdvertiserCode}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            ) : (
+              <Select
+                id="cta-adv-code"
+                label="Kode Pengiklan"
+                value={advertiserCode}
+                options={advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
+                placeholder="Pilih pengiklan"
+                disabled={saving}
+                onChange={setAdvertiserCode}
+              />
+            )}
 
-      {/* Preview Embed Code Singkat */}
-      <div className="rounded-lg border border-line bg-soft/40 p-3">
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="text-[12px] font-semibold text-ink-soft">Embed Code Singkat (untuk LP HTML / LP Eksternal)</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void navigator.clipboard?.writeText(previewSnippet)
-              toast.show('Embed code disalin.', 'success')
-            }}
-          >
-            Salin Embed Code
-          </Button>
+            <TextInput
+              id="cta-name"
+              label="Nama CTA Section (Grup)"
+              value={name}
+              placeholder="mis. Batch 15 — Kelas Shopee"
+              maxLength={160}
+              disabled={saving}
+              onChange={handleNameChange}
+            />
+
+            <TextInput
+              id="cta-key"
+              label="Kode Embed CTA Section"
+              value={batchKey}
+              placeholder="mis. shopee-b15"
+              maxLength={60}
+              disabled={saving}
+              error={batchKey !== '' && !validKey ? 'Huruf kecil, angka, dan tanda hubung (2–60 karakter).' : null}
+              onChange={(raw) => {
+                setKeyTouched(true)
+                setBatchKey(raw.toLowerCase().replace(/[^a-z0-9-]/g, '-'))
+              }}
+            />
+
+            <TextInput
+              id="cta-heading"
+              label="Judul Blok Jadwal di LP"
+              value={heading}
+              maxLength={160}
+              disabled={saving}
+              onChange={setHeading}
+            />
+
+            <TextInput
+              id="cta-subheading"
+              label="Subjudul / Catatan (opsional)"
+              value={subheading}
+              placeholder="mis. Pastikan tanggal, jam, dan lokasi sesuai"
+              maxLength={300}
+              disabled={saving}
+              onChange={setSubheading}
+            />
+
+            <TextInput
+              id="cta-default-btn"
+              label="Teks Tombol Default"
+              value={defaultButtonText}
+              maxLength={60}
+              disabled={saving}
+              onChange={setDefaultButtonText}
+            />
+          </div>
+
+          {/* Daftar Sesi Jadwal */}
+          <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[13px] font-bold text-ink">Daftar Sesi Jadwal ({sessions.length})</p>
+                <p className="text-[12px] text-ink-soft">
+                  Susun info vertikal (Judul, Tanggal, Jam, Lokasi), badge di atas tombol, dan link Checkout tiap sesi.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={saving || !advertiserCode}
+                  onClick={() => setCalendarOpen(true)}
+                >
+                  Cek Kalender Event
+                </Button>
+                <Button variant="primary" size="sm" disabled={saving} onClick={addManualSession}>
+                  + Tambah Jadwal Manual
+                </Button>
+              </div>
+            </div>
+
+            {sessions.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-line bg-card p-6 text-center text-[12px] text-ink-soft">
+                Belum ada jadwal di CTA Section ini. Klik <strong>Cek Kalender Event</strong> atau{' '}
+                <strong>+ Tambah Jadwal Manual</strong>.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {sessions.map((session, index) => (
+                  <div key={session._uid} className="flex flex-col gap-2.5 rounded-lg border border-line bg-card p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="grid h-6 w-6 place-items-center rounded-full bg-soft text-[12px] font-bold text-ink">
+                          {index + 1}
+                        </span>
+                        {session.source_event_id ? (
+                          <Badge tone="primary">Dari Kalender Event</Badge>
+                        ) : (
+                          <Badge tone="neutral">Manual</Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving || index === 0}
+                          onClick={() => moveSession(index, index - 1)}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving || index === sessions.length - 1}
+                          onClick={() => moveSession(index, index + 1)}
+                        >
+                          ↓
+                        </Button>
+                        <Button variant="ghost" size="sm" disabled={saving} onClick={() => removeSession(index)}>
+                          Hapus
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2.5 md:grid-cols-2">
+                      <TextInput
+                        id={`cta-s-title-${index}`}
+                        label="Judul Jadwal"
+                        value={session.title}
+                        placeholder="mis. Seminar Jakarta"
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { title: val })}
+                      />
+                      <TextInput
+                        id={`cta-s-date-${index}`}
+                        label="Tanggal"
+                        value={session.event_date_label ?? ''}
+                        placeholder="mis. Sabtu, 20 Des 2026"
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { event_date_label: val })}
+                      />
+                      <TextInput
+                        id={`cta-s-time-${index}`}
+                        label="Jam"
+                        value={session.event_time_label ?? ''}
+                        placeholder="mis. 10:00 WIB"
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { event_time_label: val })}
+                      />
+                      <TextInput
+                        id={`cta-s-loc-${index}`}
+                        label="Lokasi"
+                        value={session.event_location ?? ''}
+                        placeholder="mis. Hotel Aston Rasuna, Jakarta Selatan"
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { event_location: val })}
+                      />
+                      <TextInput
+                        id={`cta-s-url-${index}`}
+                        label="Link Checkout (OrderOnline / Custom https://)"
+                        value={session.checkout_url}
+                        placeholder="https://orderonline.id/..."
+                        disabled={saving}
+                        error={
+                          session.checkout_url.trim() !== '' && !validateCtaCheckoutUrl(session.checkout_url)
+                            ? 'Wajib diawali https://'
+                            : null
+                        }
+                        onChange={(val) => updateSession(index, { checkout_url: val })}
+                      />
+                      <Select
+                        id={`cta-s-status-${index}`}
+                        label="Status Jadwal"
+                        value={session.status}
+                        disabled={saving}
+                        options={[
+                          { value: 'open', label: 'Buka (Open — Tombol Aktif)' },
+                          { value: 'sold_out', label: 'Sold Out (Tampil Penuh)' },
+                          { value: 'hidden', label: 'Sembunyikan (Hide di LP)' },
+                        ]}
+                        onChange={(val) => updateSession(index, { status: val as CtaSessionStatus })}
+                      />
+                      <TextInput
+                        id={`cta-s-badge-${index}`}
+                        label="Badge / Bump di Atas CTA (opsional)"
+                        value={session.badge_text ?? ''}
+                        placeholder="mis. Sisa 6 Kursi atau Favorit"
+                        maxLength={60}
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { badge_text: val })}
+                      />
+                      <TextInput
+                        id={`cta-s-btn-${index}`}
+                        label="Teks Tombol Khusus (opsional)"
+                        value={session.button_text ?? ''}
+                        placeholder={defaultButtonText || CTA_DEFAULT_BUTTON_TEXT}
+                        maxLength={60}
+                        disabled={saving}
+                        onChange={(val) => updateSession(index, { button_text: val })}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Preview Embed Code Singkat */}
+          <div className="rounded-lg border border-line bg-soft/40 p-3">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-ink-soft">
+                Embed Code Singkat (Scalev, OrderOnline, Berdu, WordPress, Wix, HTML)
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(previewSnippet)
+                  toast.show('Embed code disalin.', 'success')
+                }}
+              >
+                Salin Embed Code
+              </Button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-card p-2.5 font-mono text-[11px] text-ink">{previewSnippet}</pre>
+          </div>
         </div>
-        <pre className="overflow-x-auto rounded bg-card p-2.5 font-mono text-[11px] text-ink">{previewSnippet}</pre>
+
+        {/* Kolom Kanan: Live Preview WYSIWYG */}
+        <div className="xl:sticky xl:top-4 xl:self-start">
+          <CtaLivePreview
+            heading={heading}
+            subheading={subheading}
+            defaultButtonText={defaultButtonText}
+            accentColor={accentColor}
+            templateKey={templateKey}
+            themeMode={themeMode}
+            sessions={sessions.map((s) => ({
+              title: s.title,
+              date_label: s.event_date_label,
+              time_label: s.event_time_label,
+              location: s.event_location,
+              subtitle: s.subtitle,
+              badge_text: s.badge_text,
+              button_text: s.button_text,
+              status: s.status,
+            }))}
+            defaultViewport="mobile"
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">

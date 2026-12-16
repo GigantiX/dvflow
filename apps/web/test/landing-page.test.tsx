@@ -157,8 +157,11 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
               start_time: '10:00',
               location: 'Hotel Aston',
               city: 'Jakarta',
-              suggested_title: 'Seminar Jakarta — Minggu, 20 Des 2026',
-              suggested_subtitle: '10:00 WIB • Jakarta — Hotel Aston',
+              suggested_title: 'Seminar Jakarta',
+              suggested_date_label: 'Minggu, 20 Des 2026',
+              suggested_time_label: '10:00 WIB',
+              suggested_location: 'Hotel Aston, Jakarta',
+              suggested_subtitle: 'Minggu, 20 Des 2026 • 10:00 WIB • Hotel Aston, Jakarta',
             },
           ],
           other_events: [],
@@ -166,6 +169,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       }
       if (path.startsWith('/api/lp/cta-batches')) {
         return {
+          defaults: { template_key: 'card-clean', theme_mode: 'light' },
           batches: [
             {
               id: 'cta-1',
@@ -176,7 +180,9 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
               heading: 'Pilih Jadwal',
               subheading: null,
               default_button_text: 'Daftar Sekarang',
-              accent_color: '#2563eb',
+              accent_color: '#16a34a',
+              template_key: 'card-clean',
+              theme_mode: 'light',
               status: 'active',
               archived_at: null,
               embed_code: '<div data-dv-cta="shopee-b15"></div>',
@@ -191,10 +197,13 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
                   batch_id: 'cta-1',
                   sort_order: 0,
                   title: 'Sesi 1 Jakarta',
-                  subtitle: '10:00 WIB',
+                  event_date_label: 'Sabtu, 20 Des 2026',
+                  event_time_label: '10:00 WIB',
+                  event_location: 'Hotel Aston, Jakarta',
+                  subtitle: 'Sabtu, 20 Des 2026 • 10:00 WIB • Hotel Aston, Jakarta',
                   price_label: null,
                   original_price_label: null,
-                  badge_text: null,
+                  badge_text: 'Sisa 6 Kursi',
                   button_text: null,
                   checkout_url: 'https://orderonline.id/s1',
                   status: 'open',
@@ -227,16 +236,21 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       </MemoryRouter>,
     )
 
-    // Daftar CTA Section, Quick Toggle, dan 2 tombol utama (+ Section CTA Manual & + Section CTA Otomatis) tampil
+    // Daftar CTA Section, Template Default, Pratinjau, Quick Switcher Template, Quick Badge & Quick Toggle tampil
     expect(await screen.findByText('Batch 15 Shopee')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Template Default: Modern Pass/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Pratinjau' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ticket Pass' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Milestone' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Badge: Sisa 6 Kursi/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sold Out' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '+ Section CTA Manual' })).toBeTruthy()
 
     // Klik "+ Section CTA Otomatis" -> langsung cek Kalender Event & tampilkan jadwal mendatang
     fireEvent.click(screen.getByRole('button', { name: '+ Section CTA Otomatis' }))
-    expect(await screen.findByText('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
+    expect(await screen.findByText('Seminar Jakarta')).toBeTruthy()
 
-    // Sebelum pilih jadwal, tombol lanjut belum aktif; setelah centang jadwal & isi nama -> masuk editor dengan jadwal terpilih
+    // Sebelum pilih jadwal, tombol lanjut belum aktif; setelah centang jadwal & isi nama -> masuk editor dengan jadwal terpilih & Live Preview
     fireEvent.change(screen.getByLabelText('Nama CTA Section (Grup)'), { target: { value: 'Grup Shopee Des' } })
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: /Lanjut Susun 1 Jadwal/i }))
@@ -244,6 +258,10 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     await waitFor(() => {
       expect(screen.getByText('Susun CTA Section: Grup Shopee Des')).toBeTruthy()
     })
-    expect(screen.getByDisplayValue('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
+    expect(screen.getByDisplayValue('Seminar Jakarta')).toBeTruthy()
+    expect(screen.getByDisplayValue('Minggu, 20 Des 2026')).toBeTruthy()
+    expect(screen.getByDisplayValue('10:00 WIB')).toBeTruthy()
+    expect(screen.getByDisplayValue('Hotel Aston, Jakarta')).toBeTruthy()
+    expect(screen.getByTestId('cta-live-preview-host')).toBeTruthy()
   })
 })

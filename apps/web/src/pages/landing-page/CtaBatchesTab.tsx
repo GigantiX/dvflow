@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react'
-import type { CalendarEventCandidate, CtaBatchSummary, CtaSessionStatus } from '@dvflow/shared'
+import {
+  CTA_DEFAULT_TEMPLATE_KEY,
+  CTA_DEFAULT_THEME_MODE,
+  CTA_TEMPLATES,
+  getCtaTemplateLabel,
+  type CalendarEventCandidate,
+  type CtaBatchSummary,
+  type CtaGlobalDefaults,
+  type CtaSessionStatus,
+  type CtaTemplateKey,
+  type CtaThemeMode,
+} from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -15,9 +26,13 @@ import {
   fetchCtaBatches,
   restoreCtaBatch,
   toggleCtaSessionStatus,
+  updateCtaBatchAppearance,
+  updateCtaSessionBadge,
   type LpAdvertiserOption,
 } from './api'
 import { CtaBatchEditor, type CtaBatchPrefill } from './CtaBatchEditor'
+import { CtaBatchPreviewModal } from './CtaBatchPreviewModal'
+import { CtaTemplateDefaultsModal } from './CtaTemplateDefaultsModal'
 
 const STATUS_BUTTONS: Array<{ value: CtaSessionStatus; label: string; activeClass: string }> = [
   { value: 'open', label: 'Buka', activeClass: 'bg-[#16a34a] text-white border-[#16a34a]' },
@@ -35,12 +50,24 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
   const [debouncedSearch, setDebouncedSearch] = useState('')
 
   const [batches, setBatches] = useState<CtaBatchSummary[]>([])
+  const [defaults, setDefaults] = useState<CtaGlobalDefaults>({
+    template_key: CTA_DEFAULT_TEMPLATE_KEY,
+    theme_mode: CTA_DEFAULT_THEME_MODE,
+  })
   const [advertisers, setAdvertisers] = useState<LpAdvertiserOption[]>([])
   const [lockedAdvCode, setLockedAdvCode] = useState<string | null>(null)
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://lp.divination.my.id')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+
+  // Modal Pengaturan Template Default & Modal Pratinjau per CTA Section
+  const [defaultsModalOpen, setDefaultsModalOpen] = useState(false)
+  const [previewBatch, setPreviewBatch] = useState<CtaBatchSummary | null>(null)
+
+  // Quick-edit badge/bump per sesi ("Sisa 6 Kursi", "Favorit", dll.)
+  const [editingBadgeKey, setEditingBadgeKey] = useState<string | null>(null)
+  const [badgeDraft, setBadgeDraft] = useState('')
 
   // Modal Buat CTA Section: mode 'auto' (otomatis cek Kalender Event) atau 'manual'
   const [createMode, setCreateMode] = useState<'closed' | 'auto' | 'manual'>('closed')
@@ -81,6 +108,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       .then((res) => {
         if (cancelled) return
         setBatches(res.batches)
+        if (res.defaults) setDefaults(res.defaults)
         setAdvertisers(res.advertisers)
         setLockedAdvCode(res.locked_advertiser_code)
         setPublicBaseUrl(res.public_base_url)
@@ -97,7 +125,6 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     }
   }, [statusFilter, advertiserFilter, debouncedSearch, reloadTick])
 
-  // Saat modal "+ Section CTA Otomatis" dibuka (atau kode pengiklan diganti), langsung cek Kalender Event.
   useEffect(() => {
     if (createMode !== 'auto') return
     let cancelled = false
@@ -162,6 +189,24 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     setEditorState('create')
   }
 
+  async function handleQuickAppearance(
+    batch: CtaBatchSummary,
+    patch: { template_key?: CtaTemplateKey; theme_mode?: CtaThemeMode },
+  ) {
+    const key = `appear:${batch.id}`
+    if (busyKey) return
+    setBusyKey(key)
+    try {
+      const res = await updateCtaBatchAppearance(batch.id, patch)
+      setBatches((prev) => prev.map((b) => (b.id === batch.id ? res.batch : b)))
+      toast.show('Template / mode CTA Section diperbarui.', 'success')
+    } catch (err: unknown) {
+      toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah tampilan CTA Section.', 'danger')
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   async function handleQuickToggle(batch: CtaBatchSummary, sessionId: string, nextStatus: CtaSessionStatus) {
     const key = `${batch.id}:${sessionId}`
     if (busyKey) return
@@ -173,6 +218,22 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       toast.show(`Status jadwal diubah ke ${label}.`, 'success')
     } catch (err: unknown) {
       toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah status jadwal.', 'danger')
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  async function handleSaveQuickBadge(batch: CtaBatchSummary, sessionId: string) {
+    const key = `badge:${batch.id}:${sessionId}`
+    if (busyKey) return
+    setBusyKey(key)
+    try {
+      const res = await updateCtaSessionBadge(batch.id, sessionId, badgeDraft.trim() || null)
+      setBatches((prev) => prev.map((b) => (b.id === batch.id ? res.batch : b)))
+      setEditingBadgeKey(null)
+      toast.show('Badge jadwal diperbarui.', 'success')
+    } catch (err: unknown) {
+      toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah badge jadwal.', 'danger')
     } finally {
       setBusyKey(null)
     }
@@ -219,6 +280,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       <CtaBatchEditor
         initialBatch={editorState === 'edit' ? editingBatch : null}
         prefill={editorState === 'create' ? createPrefill : null}
+        defaults={defaults}
         advertisers={advertisers}
         lockedAdvertiserCode={lockedAdvCode}
         publicBaseUrl={publicBaseUrl}
@@ -243,7 +305,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Toolbar Utama: Filter + 2 Tombol Tegas (+ Section CTA Manual & + Section CTA Otomatis) */}
+      {/* Toolbar Utama: Filter + Template Default + 2 Tombol Buat CTA Section */}
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -284,6 +346,9 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setDefaultsModalOpen(true)}>
+              Template Default: {getCtaTemplateLabel(defaults.template_key)} ({defaults.theme_mode === 'dark' ? 'Dark' : 'Light'})
+            </Button>
             <Button variant="secondary" size="sm" onClick={openManualModal}>
               + Section CTA Manual
             </Button>
@@ -294,9 +359,8 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         </div>
 
         <p className="text-[12px] text-ink-soft">
-          Klik <strong>+ Section CTA Otomatis</strong> untuk langsung menarik jadwal terbaru dari Kalender Event, atau{' '}
-          <strong>+ Section CTA Manual</strong> untuk mengisi sendiri. Ubah status <strong>Buka / Sold Out / Hide</strong>{' '}
-          kapan saja langsung dari kartu di bawah tanpa bongkar kode LP.
+          Pilih <strong>Template Default</strong> untuk CTA Section baru, atau ubah template &amp; Light/Dark masing-masing CTA Section
+          langsung dari kartu di bawah. Klik <strong>Pratinjau</strong> untuk melihat tampilan hasil asli di LP.
         </p>
       </Card>
 
@@ -326,126 +390,249 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         </Card>
       ) : (
         <div className="flex flex-col gap-3">
-          {batches.map((batch) => (
-            <Card key={batch.id} className="flex flex-col gap-3">
-              {/* Header Grup CTA Section */}
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[15px] font-bold text-ink">{batch.name}</h3>
-                    <Badge tone="neutral">
-                      <span className="font-mono">{batch.batch_key}</span>
-                    </Badge>
-                    <Badge tone="primary">
-                      {batch.advertiser_code}
-                      {batch.advertiser_name ? ` — ${batch.advertiser_name}` : ''}
-                    </Badge>
-                    {batch.status === 'archived' ? <Badge tone="warning">Arsip</Badge> : null}
+          {batches.map((batch) => {
+            const appearanceBusy = busyKey === `appear:${batch.id}`
+            return (
+              <Card key={batch.id} className="flex flex-col gap-3">
+                {/* Header Grup CTA Section */}
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-bold text-ink">{batch.name}</h3>
+                      <Badge tone="neutral">
+                        <span className="font-mono">{batch.batch_key}</span>
+                      </Badge>
+                      <Badge tone="primary">
+                        {batch.advertiser_code}
+                        {batch.advertiser_name ? ` — ${batch.advertiser_name}` : ''}
+                      </Badge>
+                      {batch.status === 'archived' ? <Badge tone="warning">Arsip</Badge> : null}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <Badge tone="success">{batch.open_count} Buka</Badge>
+                      <Badge tone="danger">{batch.sold_out_count} Sold Out</Badge>
+                      <Badge tone="neutral">{batch.hidden_count} Hide</Badge>
+                      <Badge tone="neutral">
+                        {getCtaTemplateLabel(batch.template_key)} • {batch.theme_mode === 'dark' ? 'Dark' : 'Light'}
+                      </Badge>
+                    </div>
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <Badge tone="success">{batch.open_count} Buka</Badge>
-                    <Badge tone="danger">{batch.sold_out_count} Sold Out</Badge>
-                    <Badge tone="neutral">{batch.hidden_count} Hide</Badge>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button variant="secondary" size="sm" onClick={() => setPreviewBatch(batch)}>
+                      Pratinjau
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(batch.embed_code)
+                        toast.show(`Embed code "${batch.batch_key}" disalin.`, 'success')
+                      }}
+                    >
+                      Salin Embed Code
+                    </Button>
+                    {batch.can_edit ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingBatch(batch)
+                            setCreatePrefill(null)
+                            setEditorState('edit')
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyKey === batch.id}
+                          onClick={() => void handleArchiveToggle(batch)}
+                        >
+                          {batch.status === 'archived' ? 'Pulihkan' : 'Arsipkan'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyKey === batch.id}
+                          onClick={() => setDeletingBatch(batch)}
+                        >
+                          Hapus
+                        </Button>
+                      </>
+                    ) : null}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(batch.embed_code)
-                      toast.show(`Embed code "${batch.batch_key}" disalin.`, 'success')
-                    }}
-                  >
-                    Salin Embed Code
-                  </Button>
-                  {batch.can_edit ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setEditingBatch(batch)
-                          setCreatePrefill(null)
-                          setEditorState('edit')
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busyKey === batch.id}
-                        onClick={() => void handleArchiveToggle(batch)}
-                      >
-                        {batch.status === 'archived' ? 'Pulihkan' : 'Arsipkan'}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busyKey === batch.id}
-                        onClick={() => setDeletingBatch(batch)}
-                      >
-                        Hapus
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
+                {/* Quick Switcher Template & Light/Dark per CTA Section */}
+                {batch.can_edit ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-soft/30 px-3 py-2 text-[12px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 font-semibold text-ink-soft">Template:</span>
+                      {CTA_TEMPLATES.map((tpl) => {
+                        const active = batch.template_key === tpl.key
+                        return (
+                          <button
+                            key={tpl.key}
+                            type="button"
+                            disabled={appearanceBusy || active}
+                            onClick={() => void handleQuickAppearance(batch, { template_key: tpl.key })}
+                            className={`rounded-sm border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-default ${
+                              active
+                                ? 'border-primary bg-primary text-white'
+                                : 'border-line bg-card text-ink-soft hover:text-ink'
+                            }`}
+                          >
+                            {tpl.name}
+                          </button>
+                        )
+                      })}
+                    </div>
 
-              {/* Kontainer Sesi Jadwal + Toggle 1-Klik Ramah HP */}
-              {batch.sessions.length === 0 ? (
-                <p className="text-[12px] text-ink-muted">Belum ada jadwal di CTA Section ini. Klik Edit untuk menambah jadwal.</p>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {batch.sessions.map((session) => {
-                    const toggling = busyKey === `${batch.id}:${session.id}`
-                    return (
-                      <div
-                        key={session.id}
-                        className="flex flex-col gap-2 rounded-lg border border-line bg-soft/30 p-3 sm:flex-row sm:items-center sm:justify-between"
+                    <div className="inline-flex items-center gap-1 rounded-sm border border-line bg-card p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={appearanceBusy || batch.theme_mode === 'light'}
+                        onClick={() => void handleQuickAppearance(batch, { theme_mode: 'light' })}
+                        className={`rounded-xs px-2.5 py-1 font-semibold ${
+                          batch.theme_mode === 'light' ? 'bg-primary text-white' : 'text-ink-soft hover:text-ink'
+                        }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-[13px] font-semibold text-ink">{session.title}</p>
-                            {session.badge_text ? <Badge tone="primary">{session.badge_text}</Badge> : null}
+                        Light
+                      </button>
+                      <button
+                        type="button"
+                        disabled={appearanceBusy || batch.theme_mode === 'dark'}
+                        onClick={() => void handleQuickAppearance(batch, { theme_mode: 'dark' })}
+                        className={`rounded-xs px-2.5 py-1 font-semibold ${
+                          batch.theme_mode === 'dark' ? 'bg-primary text-white' : 'text-ink-soft hover:text-ink'
+                        }`}
+                      >
+                        Dark
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Kontainer Sesi Jadwal + Edit Cepat Badge + Toggle 1-Klik Ramah HP */}
+                {batch.sessions.length === 0 ? (
+                  <p className="text-[12px] text-ink-muted">Belum ada jadwal di CTA Section ini. Klik Edit untuk menambah jadwal.</p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {batch.sessions.map((session) => {
+                      const toggling = busyKey === `${batch.id}:${session.id}`
+                      const badgeKey = `${batch.id}:${session.id}`
+                      const isEditingBadge = editingBadgeKey === badgeKey
+                      const detailLine = [session.event_date_label, session.event_time_label, session.event_location]
+                        .filter((v): v is string => Boolean(v && v.trim()))
+                        .join(' • ') || session.subtitle
+
+                      return (
+                        <div
+                          key={session.id}
+                          className="flex flex-col gap-2 rounded-lg border border-line bg-soft/30 p-3 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-[13px] font-semibold text-ink">{session.title}</p>
+                              {!isEditingBadge ? (
+                                batch.can_edit ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingBadgeKey(badgeKey)
+                                      setBadgeDraft(session.badge_text ?? '')
+                                    }}
+                                    className="rounded-full border border-line bg-card px-2 py-0.5 text-[11px] font-semibold text-ink-soft hover:border-primary hover:text-primary"
+                                    title="Edit badge di atas tombol CTA"
+                                  >
+                                    {session.badge_text ? `Badge: ${session.badge_text} ✎` : '+ Tambah Badge'}
+                                  </button>
+                                ) : session.badge_text ? (
+                                  <Badge tone="warning">{session.badge_text}</Badge>
+                                ) : null
+                              ) : null}
+                            </div>
+
+                            {isEditingBadge ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={badgeDraft}
+                                  maxLength={60}
+                                  placeholder="mis. Sisa 6 Kursi (kosongkan untuk hapus)"
+                                  onChange={(e) => setBadgeDraft(e.target.value)}
+                                  className="h-8 w-64 max-w-full rounded-sm border border-line bg-card px-2.5 text-[12px] text-ink"
+                                />
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  disabled={busyKey === `badge:${badgeKey}`}
+                                  onClick={() => void handleSaveQuickBadge(batch, session.id)}
+                                >
+                                  Simpan
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => setEditingBadgeKey(null)}>
+                                  Batal
+                                </Button>
+                              </div>
+                            ) : null}
+
+                            {detailLine ? <p className="text-[12px] text-ink-soft">{detailLine}</p> : null}
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-ink-muted" title={session.checkout_url}>
+                              {session.checkout_url}
+                            </p>
                           </div>
-                          {session.subtitle ? <p className="text-[12px] text-ink-soft">{session.subtitle}</p> : null}
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-ink-muted" title={session.checkout_url}>
-                            {session.checkout_url}
-                          </p>
-                        </div>
 
-                        <div className="grid shrink-0 grid-cols-3 gap-1.5 sm:w-auto">
-                          {STATUS_BUTTONS.map((opt) => {
-                            const active = session.status === opt.value
-                            return (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                disabled={!batch.can_edit || toggling || active}
-                                onClick={() => void handleQuickToggle(batch, session.id, opt.value)}
-                                className={`min-h-9 rounded-sm border px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:cursor-default ${
-                                  active
-                                    ? opt.activeClass
-                                    : 'border-line bg-card text-ink-soft hover:border-ink-muted hover:text-ink'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            )
-                          })}
+                          <div className="grid shrink-0 grid-cols-3 gap-1.5 sm:w-auto">
+                            {STATUS_BUTTONS.map((opt) => {
+                              const active = session.status === opt.value
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  disabled={!batch.can_edit || toggling || active}
+                                  onClick={() => void handleQuickToggle(batch, session.id, opt.value)}
+                                  className={`min-h-9 rounded-sm border px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:cursor-default ${
+                                    active
+                                      ? opt.activeClass
+                                      : 'border-line bg-card text-ink-soft hover:border-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              )
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </Card>
-          ))}
+                      )
+                    })}
+                  </div>
+                )}
+              </Card>
+            )
+          })}
         </div>
       )}
+
+      {/* Modal Pengaturan Template & Mode Default */}
+      <CtaTemplateDefaultsModal
+        open={defaultsModalOpen}
+        currentDefaults={defaults}
+        onClose={() => setDefaultsModalOpen(false)}
+        onSaved={setDefaults}
+      />
+
+      {/* Modal Pratinjau Hasil Asli per CTA Section */}
+      <CtaBatchPreviewModal
+        batch={previewBatch}
+        onClose={() => setPreviewBatch(null)}
+        onUpdated={(updated) => {
+          setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
+        }}
+      />
 
       {/* Modal "+ Section CTA Otomatis" (otomatis langsung cek Kalender Event masa depan WIB) */}
       <Modal
@@ -587,7 +774,8 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
       >
         <div className="flex flex-col gap-3">
           <p className="text-[12px] text-ink-soft">
-            Masukkan nama grup CTA Section. Setelah ini langsung terbuka 1 kontainer jadwal manual siap isi (bisa tambah sesi sebanyak yang dibutuhkan).
+            Masukkan nama grup CTA Section. Setelah ini langsung terbuka 1 kontainer jadwal manual siap isi dengan template default{' '}
+            <strong>{getCtaTemplateLabel(defaults.template_key)}</strong>.
           </p>
           <TextInput
             id="cta-manual-section-name"

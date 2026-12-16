@@ -433,25 +433,37 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(calRes.data.matched_events[0]?.suggested_title).toContain('Seminar Jakarta')
     expect(calRes.data.other_events).toHaveLength(1)
 
-    // 2. Buat Batch CTA gabungan dari Kalender Event + Manual -> JSON otomatis disinkron ke R2
+    // 2. Ubah pengaturan default template ke ticket-pass + dark -> CTA Section baru otomatis mewarisinya
+    const setDefRes = await call(manajerToken, 'PATCH', '/api/lp/cta-settings', {
+      default_template_key: 'ticket-pass',
+      default_theme_mode: 'dark',
+    })
+    expect(setDefRes.status).toBe(200)
+
+    // Buat CTA Section tanpa mengirim template_key/theme_mode -> otomatis ikut default (ticket-pass + dark)
     const batchRes = await call(adv01Token, 'POST', '/api/lp/cta-batches', {
       advertiser_code: '01',
       name: 'Batch 15 Kelas Shopee',
       batch_key: 'shopee-b15',
       heading: 'Pilih Jadwal Kelas Shopee',
       default_button_text: 'Daftar Sekarang',
-      accent_color: '#2563eb',
+      accent_color: '#16a34a',
       sessions: [
         {
-          title: 'Seminar Jakarta — Minggu, 20 Des 2026',
-          subtitle: '10:00 WIB • Jakarta — Hotel Aston',
+          title: 'Seminar Jakarta',
+          event_date_label: 'Minggu, 20 Des 2026',
+          event_time_label: '10:00 WIB',
+          event_location: 'Hotel Aston, Jakarta',
+          badge_text: 'Sisa 6 Kursi',
           checkout_url: 'https://orderonline.id/shopee-jkt',
           status: 'open',
           source_event_id: '11111111-1111-4111-8111-111111111101',
         },
         {
           title: 'Sesi 2 Manual — Online',
-          subtitle: '19:30 WIB • Live Zoom',
+          event_date_label: 'Selasa, 22 Des 2026',
+          event_time_label: '19:30 WIB',
+          event_location: 'Live Zoom',
           checkout_url: 'https://orderonline.id/shopee-online',
           status: 'open',
         },
@@ -460,19 +472,42 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(batchRes.status).toBe(201)
     const createdBatch = (
       await readBody<{
-        data: { batch: { id: string; batch_key: string; embed_code: string; sessions: Array<{ id: string }> }; synced_to_r2: boolean }
+        data: {
+          batch: {
+            id: string
+            batch_key: string
+            template_key: string
+            theme_mode: string
+            embed_code: string
+            sessions: Array<{ id: string; badge_text: string | null }>
+          }
+          synced_to_r2: boolean
+        }
       }>(batchRes)
     ).data
     expect(createdBatch.synced_to_r2).toBe(true)
+    expect(createdBatch.batch.template_key).toBe('ticket-pass')
+    expect(createdBatch.batch.theme_mode).toBe('dark')
     expect(createdBatch.batch.embed_code).toContain('data-dv-cta="shopee-b15"')
     expect(r2.objects.has('cta/shopee-b15.json')).toBe(true)
 
-    // 3. Quick Toggle 1-klik dari HP: tandai sesi 1 Sold Out dan sesi 2 Hidden -> JSON R2 langsung berubah
+    // 2b. Override template & mode khusus untuk CTA Section ini ke milestone + light
+    const appearRes = await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/appearance`, {
+      template_key: 'milestone',
+      theme_mode: 'light',
+    })
+    expect(appearRes.status).toBe(200)
+
+    // 3. Quick Toggle 1-klik dari HP (status & badge_text) -> JSON R2 langsung berubah
     const s1Id = createdBatch.batch.sessions[0]!.id
     const s2Id = createdBatch.batch.sessions[1]!.id
     expect(
-      (await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/sessions/${s1Id}/status`, { status: 'sold_out' }))
-        .status,
+      (
+        await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/sessions/${s1Id}/status`, {
+          status: 'sold_out',
+          badge_text: 'Sisa 2 Kursi',
+        })
+      ).status,
     ).toBe(200)
     expect(
       (await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/sessions/${s2Id}/status`, { status: 'hidden' }))
@@ -480,10 +515,19 @@ describe('Landing Page & R2 Media Library API', () => {
     ).toBe(200)
 
     const r2Json = JSON.parse(new TextDecoder().decode(r2.objects.get('cta/shopee-b15.json')!.bytes)) as {
-      sessions: Array<{ id: string; status: string }>
+      template_key: string
+      theme_mode: string
+      sessions: Array<{ id: string; status: string; date_label: string | null; badge_text: string | null }>
     }
+    expect(r2Json.template_key).toBe('milestone')
+    expect(r2Json.theme_mode).toBe('light')
     expect(r2Json.sessions).toHaveLength(1)
-    expect(r2Json.sessions[0]).toMatchObject({ id: s1Id, status: 'sold_out' })
+    expect(r2Json.sessions[0]).toMatchObject({
+      id: s1Id,
+      status: 'sold_out',
+      date_label: 'Minggu, 20 Des 2026',
+      badge_text: 'Sisa 2 Kursi',
+    })
 
     // 4. Publish LP yang memilih CTA Batch tersebut -> embed CTA otomatis disisipkan di HTML
     const lpRes = await call(adv01Token, 'POST', '/api/lp/pages', {

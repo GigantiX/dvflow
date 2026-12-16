@@ -1,7 +1,10 @@
 import type {
   CalendarEventCandidate,
   CtaBatchSummary,
+  CtaGlobalDefaults,
   CtaSessionStatus,
+  CtaTemplateKey,
+  CtaThemeMode,
   LandingPageDetail,
   LandingPageSummary,
   LpImageConfig,
@@ -80,6 +83,7 @@ export type LpSavePayload = {
 
 export type CtaBatchesResponse = {
   batches: CtaBatchSummary[]
+  defaults: CtaGlobalDefaults
   advertisers: LpAdvertiserOption[]
   locked_advertiser_code: string | null
   can_manage_all: boolean
@@ -96,9 +100,10 @@ export type CtaCalendarCheckResponse = {
 
 export type CtaSessionDraftInput = {
   title: string
+  event_date_label?: string | null
+  event_time_label?: string | null
+  event_location?: string | null
   subtitle?: string | null
-  price_label?: string | null
-  original_price_label?: string | null
   badge_text?: string | null
   button_text?: string | null
   checkout_url: string
@@ -114,6 +119,8 @@ export type CtaBatchSavePayload = {
   subheading?: string | null
   default_button_text: string
   accent_color: string
+  template_key: CtaTemplateKey
+  theme_mode: CtaThemeMode
   sessions: CtaSessionDraftInput[]
 }
 
@@ -207,6 +214,26 @@ export function updateCtaBatch(
   })
 }
 
+export function saveCtaDefaults(payload: {
+  default_template_key: CtaTemplateKey
+  default_theme_mode: CtaThemeMode
+}): Promise<{ defaults: CtaGlobalDefaults }> {
+  return authorizedRequest<{ defaults: CtaGlobalDefaults }>('/api/lp/cta-settings', {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export function updateCtaBatchAppearance(
+  id: string,
+  payload: { template_key?: CtaTemplateKey; theme_mode?: CtaThemeMode; accent_color?: string },
+): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(`/api/lp/cta-batches/${id}/appearance`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
 export function toggleCtaSessionStatus(
   batchId: string,
   sessionId: string,
@@ -215,6 +242,17 @@ export function toggleCtaSessionStatus(
   return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(
     `/api/lp/cta-batches/${batchId}/sessions/${sessionId}/status`,
     { method: 'PATCH', body: { status } },
+  )
+}
+
+export function updateCtaSessionBadge(
+  batchId: string,
+  sessionId: string,
+  badgeText: string | null,
+): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(
+    `/api/lp/cta-batches/${batchId}/sessions/${sessionId}/status`,
+    { method: 'PATCH', body: { badge_text: badgeText ?? '' } },
   )
 }
 

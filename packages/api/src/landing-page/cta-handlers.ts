@@ -2,21 +2,29 @@ import {
   CTA_DEFAULT_ACCENT_COLOR,
   CTA_DEFAULT_BUTTON_TEXT,
   CTA_DEFAULT_HEADING,
+  CTA_DEFAULT_TEMPLATE_KEY,
+  CTA_DEFAULT_THEME_MODE,
   CTA_MAX_SESSIONS_PER_BATCH,
   buildCtaEmbedSnippet,
   buildCtaJsonUrl,
   buildCtaPublicPayload,
   buildCtaR2Key,
+  composeCtaSessionSubtitle,
   formatCalendarEventToCtaDraft,
   isUpcomingCalendarEventWib,
   normalizeCtaAccentColor,
+  normalizeCtaTemplateKey,
+  normalizeCtaThemeMode,
   validateCtaBatchKey,
   validateCtaCheckoutUrl,
   type CalendarEventCandidate,
   type CtaBatchStatus,
   type CtaBatchSummary,
+  type CtaGlobalDefaults,
   type CtaSessionItem,
   type CtaSessionStatus,
+  type CtaTemplateKey,
+  type CtaThemeMode,
 } from '@dvflow/shared'
 import type { Env } from '../env'
 import { ApiFailure } from '../http/errors'
@@ -47,11 +55,21 @@ type CtaBatchRow = {
   subheading: string | null
   default_button_text: string
   accent_color: string
+  template_key: CtaTemplateKey
+  theme_mode: CtaThemeMode
   status: CtaBatchStatus
   archived_at: string | null
   created_by: string | null
   updated_by: string | null
   created_at: string
+  updated_at: string
+}
+
+type CtaSettingsRow = {
+  id: string
+  default_template_key: string
+  default_theme_mode: string
+  updated_by: string | null
   updated_at: string
 }
 
@@ -71,9 +89,23 @@ type ProductRow = { id: string; code: string; name: string; active: boolean }
 type ProductAdvertiserRow = { product_id: string; advertiser_id: string }
 
 const BATCH_SELECT =
-  'id,batch_key,advertiser_code,name,heading,subheading,default_button_text,accent_color,status,archived_at,created_by,updated_by,created_at,updated_at'
+  'id,batch_key,advertiser_code,name,heading,subheading,default_button_text,accent_color,template_key,theme_mode,status,archived_at,created_by,updated_by,created_at,updated_at'
 const SESSION_SELECT =
-  'id,batch_id,sort_order,title,subtitle,price_label,original_price_label,badge_text,button_text,checkout_url,status,source_event_id,created_at,updated_at'
+  'id,batch_id,sort_order,title,event_date_label,event_time_label,event_location,subtitle,price_label,original_price_label,badge_text,button_text,checkout_url,status,source_event_id,created_at,updated_at'
+const SETTINGS_SELECT = 'id,default_template_key,default_theme_mode,updated_by,updated_at'
+
+async function loadCtaDefaults(context: RouteContext): Promise<CtaGlobalDefaults> {
+  const rows = await context.db.selectRows<CtaSettingsRow>(
+    'lp_cta_settings',
+    { id: 'eq.default', limit: '1' },
+    SETTINGS_SELECT,
+  )
+  const row = rows[0]
+  return {
+    template_key: normalizeCtaTemplateKey(row?.default_template_key, CTA_DEFAULT_TEMPLATE_KEY),
+    theme_mode: normalizeCtaThemeMode(row?.default_theme_mode, CTA_DEFAULT_THEME_MODE),
+  }
+}
 
 async function syncCtaBatchToR2(
   env: Env,
@@ -119,6 +151,8 @@ function formatBatchSummary(
     subheading: row.subheading,
     default_button_text: row.default_button_text,
     accent_color: row.accent_color,
+    template_key: normalizeCtaTemplateKey(row.template_key, CTA_DEFAULT_TEMPLATE_KEY),
+    theme_mode: normalizeCtaThemeMode(row.theme_mode, CTA_DEFAULT_THEME_MODE),
     status: row.status,
     archived_at: row.archived_at,
     embed_code: buildCtaEmbedSnippet(publicBase, row.batch_key),
@@ -137,9 +171,10 @@ function formatBatchSummary(
 
 type ValidatedSessionInput = {
   title: string
+  event_date_label: string | null
+  event_time_label: string | null
+  event_location: string | null
   subtitle: string | null
-  price_label: string | null
-  original_price_label: string | null
   badge_text: string | null
   button_text: string | null
   checkout_url: string
@@ -152,7 +187,7 @@ function parseSessionList(raw: unknown): ValidatedSessionInput[] {
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Daftar jadwal/sesi harus berupa array.')
   }
   if (raw.length > CTA_MAX_SESSIONS_PER_BATCH) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Maksimal ${CTA_MAX_SESSIONS_PER_BATCH} jadwal per batch.`)
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Maksimal ${CTA_MAX_SESSIONS_PER_BATCH} jadwal per CTA Section.`)
   }
   const out: ValidatedSessionInput[] = []
   for (let i = 0; i < raw.length; i += 1) {
@@ -185,11 +220,24 @@ function parseSessionList(raw: unknown): ValidatedSessionInput[] {
       if (val === '') return null
       return val.slice(0, max)
     }
+    const eventDateLabel = trimOpt('event_date_label', 100)
+    const eventTimeLabel = trimOpt('event_time_label', 100)
+    const eventLocation = trimOpt('event_location', 240)
+    const rawSub = trimOpt('subtitle', 240)
+    const subtitle =
+      rawSub ??
+      composeCtaSessionSubtitle({
+        event_date_label: eventDateLabel,
+        event_time_label: eventTimeLabel,
+        event_location: eventLocation,
+      })
+
     out.push({
       title,
-      subtitle: trimOpt('subtitle', 240),
-      price_label: trimOpt('price_label', 60),
-      original_price_label: trimOpt('original_price_label', 60),
+      event_date_label: eventDateLabel,
+      event_time_label: eventTimeLabel,
+      event_location: eventLocation,
+      subtitle,
       badge_text: trimOpt('badge_text', 60),
       button_text: trimOpt('button_text', 60),
       checkout_url: checkoutUrl,
@@ -200,17 +248,17 @@ function parseSessionList(raw: unknown): ValidatedSessionInput[] {
   return out
 }
 
-function parseBatchFields(body: Record<string, unknown>) {
+function parseBatchFields(body: Record<string, unknown>, defaults: CtaGlobalDefaults) {
   const name = (readString(body, 'name') ?? '').trim()
   if (name === '' || name.length > 160) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama batch CTA wajib diisi (maks 160 karakter).')
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama CTA Section wajib diisi (maks 160 karakter).')
   }
   const batchKey = validateCtaBatchKey(readString(body, 'batch_key') ?? '')
   if (!batchKey) {
     throw new ApiFailure(
       'INVALID_ARGUMENT',
       undefined,
-      'Kode batch CTA harus 2–60 karakter (huruf kecil, angka, tanda hubung).',
+      'Kode embed CTA Section harus 2–60 karakter (huruf kecil, angka, tanda hubung).',
     )
   }
   const heading = ((readString(body, 'heading') ?? '').trim() || CTA_DEFAULT_HEADING).slice(0, 160)
@@ -218,8 +266,10 @@ function parseBatchFields(body: Record<string, unknown>) {
   const subheading = rawSub !== '' ? rawSub.slice(0, 300) : null
   const defaultButtonText = ((readString(body, 'default_button_text') ?? '').trim() || CTA_DEFAULT_BUTTON_TEXT).slice(0, 60)
   const accentColor = normalizeCtaAccentColor(readString(body, 'accent_color'), CTA_DEFAULT_ACCENT_COLOR)
+  const templateKey = normalizeCtaTemplateKey(readString(body, 'template_key'), defaults.template_key)
+  const themeMode = normalizeCtaThemeMode(readString(body, 'theme_mode'), defaults.theme_mode)
   const sessions = parseSessionList(body['sessions'] ?? [])
-  return { name, batchKey, heading, subheading, defaultButtonText, accentColor, sessions }
+  return { name, batchKey, heading, subheading, defaultButtonText, accentColor, templateKey, themeMode, sessions }
 }
 
 async function assertBatchKeyAvailable(context: RouteContext, batchKey: string, excludeId?: string): Promise<void> {
@@ -237,11 +287,12 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
   const advFilter = (params.get('advertiser_code') ?? '').trim()
   const search = (params.get('search') ?? '').trim().toLowerCase()
 
-  const [batches, allSessions, advertisersData, users] = await Promise.all([
+  const [batches, allSessions, advertisersData, users, defaults] = await Promise.all([
     context.db.selectRows<CtaBatchRow>('lp_cta_batches', { order: 'updated_at.desc', limit: '1000' }, BATCH_SELECT),
     context.db.selectRows<CtaSessionRow>('lp_cta_sessions', { order: 'sort_order.asc', limit: '5000' }, SESSION_SELECT),
     loadAdvertisersMap(context),
     loadUsersLookup(context),
+    loadCtaDefaults(context),
   ])
 
   const sessionsByBatch = new Map<string, CtaSessionRow[]>()
@@ -282,6 +333,7 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
 
   return ok({
     batches: filtered,
+    defaults,
     advertisers: advertisersData.list.filter((a) => a.active !== false),
     locked_advertiser_code: lockedAdvCode,
     can_manage_all: manageAll,
@@ -290,10 +342,63 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
   })
 }
 
+/** PATCH /api/lp/cta-settings — Ubah Template & Mode Default untuk CTA Section baru */
+export async function saveCtaSettings(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, LP_PERMISSION)
+  const body = await readJsonObject(context.request)
+  const rawTemplate = (readString(body, 'default_template_key') ?? readString(body, 'template_key') ?? '').trim().toLowerCase()
+  const rawTheme = (readString(body, 'default_theme_mode') ?? readString(body, 'theme_mode') ?? '').trim().toLowerCase()
+
+  if (rawTemplate !== 'card-clean' && rawTemplate !== 'ticket-pass' && rawTemplate !== 'milestone') {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Template default harus card-clean, ticket-pass, atau milestone.')
+  }
+  if (rawTheme !== 'light' && rawTheme !== 'dark') {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Mode tema default harus light atau dark.')
+  }
+
+  const nowIso = context.now.toISOString()
+  const existing = await context.db.selectRows<CtaSettingsRow>(
+    'lp_cta_settings',
+    { id: 'eq.default', limit: '1' },
+    SETTINGS_SELECT,
+  )
+
+  if (existing.length === 0) {
+    await context.db.insertRow(
+      'lp_cta_settings',
+      {
+        id: 'default',
+        default_template_key: rawTemplate,
+        default_theme_mode: rawTheme,
+        updated_by: actor.id,
+        updated_at: nowIso,
+      },
+      SETTINGS_SELECT,
+    )
+  } else {
+    await context.db.updateRows(
+      'lp_cta_settings',
+      { id: 'eq.default' },
+      {
+        default_template_key: rawTemplate,
+        default_theme_mode: rawTheme,
+        updated_by: actor.id,
+        updated_at: nowIso,
+      },
+    )
+  }
+
+  return ok({
+    defaults: {
+      template_key: rawTemplate as CtaTemplateKey,
+      theme_mode: rawTheme as CtaThemeMode,
+    },
+  })
+}
+
 /**
  * GET /api/lp/cta-batches/calendar-events?advertiser_code=01
- * Tombol "Cek Kalender Event": mencari jadwal mendatang di `event_calendar` yang bersesuaian
- * dengan produk milik pengiklan tersebut, sekaligus menyediakan event lain bila diperlukan.
+ * Menarik jadwal mendatang (WIB) di `event_calendar` yang bersesuaian dengan produk milik pengiklan.
  */
 export async function checkCalendarEventsForCta(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
@@ -326,7 +431,6 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
       if (prod) assignedCodes.add(prod.code.toUpperCase())
     }
   }
-  // Juga hormati user_product_access bila actor memiliki akses produk terbatas.
   if (assignedCodes.size === 0 && !actor.has_all_product_access) {
     const accessRows = await context.db.selectRows<{ product_code: string }>(
       'user_product_access',
@@ -358,6 +462,9 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
       location: ev.location,
       city: ev.city,
       suggested_title: draft.suggested_title,
+      suggested_date_label: draft.suggested_date_label,
+      suggested_time_label: draft.suggested_time_label,
+      suggested_location: draft.suggested_location,
       suggested_subtitle: draft.suggested_subtitle,
     }
   }
@@ -386,7 +493,8 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
   const body = await readJsonObject(context.request)
   const adv = await resolveAndAssertAdvertiserCode(context, actor, readString(body, 'advertiser_code'))
-  const input = parseBatchFields(body)
+  const defaults = await loadCtaDefaults(context)
+  const input = parseBatchFields(body, defaults)
   await assertBatchKeyAvailable(context, input.batchKey)
 
   const created = await context.db.insertRow<CtaBatchRow>(
@@ -399,6 +507,8 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
       subheading: input.subheading,
       default_button_text: input.defaultButtonText,
       accent_color: input.accentColor,
+      template_key: input.templateKey,
+      theme_mode: input.themeMode,
       status: 'active',
       created_by: actor.id,
       updated_by: actor.id,
@@ -415,9 +525,12 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
         batch_id: created.id,
         sort_order: i,
         title: s.title,
+        event_date_label: s.event_date_label,
+        event_time_label: s.event_time_label,
+        event_location: s.event_location,
         subtitle: s.subtitle,
-        price_label: s.price_label,
-        original_price_label: s.original_price_label,
+        price_label: null,
+        original_price_label: null,
         badge_text: s.badge_text,
         button_text: s.button_text,
         checkout_url: s.checkout_url,
@@ -452,12 +565,12 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
 /** PATCH /api/lp/cta-batches/:id */
 export async function updateCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
-  const id = assertUuidParam(context.params['id'], 'batch CTA')
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) {
-    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA tidak ditemukan.')
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   }
-  assertCanEditLpResource(actor, existing.created_by, 'Batch CTA')
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
 
   const body = await readJsonObject(context.request)
   const adv = await resolveAndAssertAdvertiserCode(
@@ -465,7 +578,10 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
     actor,
     readString(body, 'advertiser_code') ?? existing.advertiser_code,
   )
-  const input = parseBatchFields(body)
+  const input = parseBatchFields(body, {
+    template_key: normalizeCtaTemplateKey(existing.template_key, CTA_DEFAULT_TEMPLATE_KEY),
+    theme_mode: normalizeCtaThemeMode(existing.theme_mode, CTA_DEFAULT_THEME_MODE),
+  })
   await assertBatchKeyAvailable(context, input.batchKey, existing.id)
 
   const nowIso = context.now.toISOString()
@@ -477,12 +593,13 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
     subheading: input.subheading,
     default_button_text: input.defaultButtonText,
     accent_color: input.accentColor,
+    template_key: input.templateKey,
+    theme_mode: input.themeMode,
     updated_by: actor.id,
     updated_at: nowIso,
   }
   await context.db.updateRows('lp_cta_batches', { id: `eq.${id}` }, patch)
 
-  // Ganti susunan sesi secara bersih agar urutan dan perubahan selalu sinkron.
   await context.db.deleteRows('lp_cta_sessions', { batch_id: `eq.${id}` })
   const nextSessions: CtaSessionRow[] = []
   for (let i = 0; i < input.sessions.length; i += 1) {
@@ -493,9 +610,12 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
         batch_id: id,
         sort_order: i,
         title: s.title,
+        event_date_label: s.event_date_label,
+        event_time_label: s.event_time_label,
+        event_location: s.event_location,
         subtitle: s.subtitle,
-        price_label: s.price_label,
-        original_price_label: s.original_price_label,
+        price_label: null,
+        original_price_label: null,
         badge_text: s.badge_text,
         button_text: s.button_text,
         checkout_url: s.checkout_url,
@@ -525,21 +645,111 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
   })
 }
 
-/** PATCH /api/lp/cta-batches/:id/sessions/:sessionId/status — Quick Toggle 1-Klik ramah HP */
+/** PATCH /api/lp/cta-batches/:id/appearance — Ubah Template / Light-Dark / Warna per CTA Section secara instan */
+export async function updateCtaBatchAppearance(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, LP_PERMISSION)
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
+  const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
+  if (!existing) {
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
+  }
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+
+  const body = await readJsonObject(context.request)
+  const nextTemplate =
+    body['template_key'] !== undefined
+      ? (() => {
+          const val = (readString(body, 'template_key') ?? '').trim().toLowerCase()
+          if (val !== 'card-clean' && val !== 'ticket-pass' && val !== 'milestone') {
+            throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Template tidak valid.')
+          }
+          return val as CtaTemplateKey
+        })()
+      : normalizeCtaTemplateKey(existing.template_key, CTA_DEFAULT_TEMPLATE_KEY)
+
+  const nextTheme =
+    body['theme_mode'] !== undefined
+      ? (() => {
+          const val = (readString(body, 'theme_mode') ?? '').trim().toLowerCase()
+          if (val !== 'light' && val !== 'dark') {
+            throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Mode tema harus light atau dark.')
+          }
+          return val as CtaThemeMode
+        })()
+      : normalizeCtaThemeMode(existing.theme_mode, CTA_DEFAULT_THEME_MODE)
+
+  const nextColor =
+    body['accent_color'] !== undefined
+      ? normalizeCtaAccentColor(readString(body, 'accent_color'), existing.accent_color)
+      : existing.accent_color
+
+  const nowIso = context.now.toISOString()
+  const patch = {
+    template_key: nextTemplate,
+    theme_mode: nextTheme,
+    accent_color: nextColor,
+    updated_by: actor.id,
+    updated_at: nowIso,
+  }
+  await context.db.updateRows('lp_cta_batches', { id: `eq.${id}` }, patch)
+
+  const sessions = await context.db.selectRows<CtaSessionRow>(
+    'lp_cta_sessions',
+    { batch_id: `eq.${id}`, order: 'sort_order.asc' },
+    SESSION_SELECT,
+  )
+  const updated: CtaBatchRow = { ...existing, ...patch }
+  const synced = await syncCtaBatchToR2(context.env, updated, sessions, nowIso)
+  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+
+  return ok({
+    batch: formatBatchSummary(
+      updated,
+      sessions,
+      lpPublicBaseUrl(context.env),
+      lpMediaBaseUrl(context.env),
+      advertisersData.byCode,
+      users,
+      true,
+    ),
+    synced_to_r2: synced,
+  })
+}
+
+/**
+ * PATCH /api/lp/cta-batches/:id/sessions/:sessionId/status
+ * Quick Toggle 1-Klik ramah HP (Buka / Sold Out / Hide) sekaligus dukung quick-edit `badge_text`.
+ */
 export async function toggleCtaSessionStatus(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
-  const id = assertUuidParam(context.params['id'], 'batch CTA')
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
   const sessionId = assertUuidParam(context.params['sessionId'], 'sesi CTA')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) {
-    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA tidak ditemukan.')
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   }
-  assertCanEditLpResource(actor, existing.created_by, 'Batch CTA')
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
 
   const body = await readJsonObject(context.request)
-  const nextStatus = (readString(body, 'status') ?? '').trim()
-  if (nextStatus !== 'open' && nextStatus !== 'sold_out' && nextStatus !== 'hidden') {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Status sesi harus open, sold_out, atau hidden.')
+  const hasStatus = body['status'] !== undefined
+  const hasBadge = body['badge_text'] !== undefined
+  if (!hasStatus && !hasBadge) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kirim status atau badge_text untuk diperbarui.')
+  }
+
+  let nextStatus: CtaSessionStatus | undefined
+  if (hasStatus) {
+    const rawStatus = (readString(body, 'status') ?? '').trim()
+    if (rawStatus !== 'open' && rawStatus !== 'sold_out' && rawStatus !== 'hidden') {
+      throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Status sesi harus open, sold_out, atau hidden.')
+    }
+    nextStatus = rawStatus
+  }
+
+  let nextBadge: string | null | undefined
+  if (hasBadge) {
+    const rawBadge = typeof body['badge_text'] === 'string' ? body['badge_text'].trim() : ''
+    nextBadge = rawBadge !== '' ? rawBadge.slice(0, 60) : null
   }
 
   const sessions = await context.db.selectRows<CtaSessionRow>(
@@ -549,19 +759,26 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
   )
   const target = sessions.find((s) => s.id === sessionId)
   if (!target) {
-    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Jadwal tidak ditemukan pada batch ini.')
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Jadwal tidak ditemukan pada CTA Section ini.')
   }
 
   const nowIso = context.now.toISOString()
-  await context.db.updateRows(
-    'lp_cta_sessions',
-    { id: `eq.${sessionId}` },
-    { status: nextStatus, updated_at: nowIso },
-  )
+  const sessionPatch: Record<string, unknown> = { updated_at: nowIso }
+  if (nextStatus !== undefined) sessionPatch['status'] = nextStatus
+  if (nextBadge !== undefined) sessionPatch['badge_text'] = nextBadge
+
+  await context.db.updateRows('lp_cta_sessions', { id: `eq.${sessionId}` }, sessionPatch)
   await context.db.updateRows('lp_cta_batches', { id: `eq.${id}` }, { updated_by: actor.id, updated_at: nowIso })
 
   const nextSessions = sessions.map((s) =>
-    s.id === sessionId ? { ...s, status: nextStatus as CtaSessionStatus, updated_at: nowIso } : s,
+    s.id === sessionId
+      ? {
+          ...s,
+          status: nextStatus ?? s.status,
+          badge_text: nextBadge !== undefined ? nextBadge : s.badge_text,
+          updated_at: nowIso,
+        }
+      : s,
   )
   const updatedBatch: CtaBatchRow = { ...existing, updated_by: actor.id, updated_at: nowIso }
   const synced = await syncCtaBatchToR2(context.env, updatedBatch, nextSessions, nowIso)
@@ -584,10 +801,10 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
 /** POST /api/lp/cta-batches/:id/archive */
 export async function archiveCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
-  const id = assertUuidParam(context.params['id'], 'batch CTA')
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
-  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA tidak ditemukan.')
-  assertCanEditLpResource(actor, existing.created_by, 'Batch CTA')
+  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
 
   const nowIso = context.now.toISOString()
   const patch = { status: 'archived' as const, archived_at: nowIso, updated_by: actor.id, updated_at: nowIso }
@@ -619,10 +836,10 @@ export async function archiveCtaBatch(context: RouteContext): Promise<Response> 
 /** POST /api/lp/cta-batches/:id/restore */
 export async function restoreCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
-  const id = assertUuidParam(context.params['id'], 'batch CTA')
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
-  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA tidak ditemukan.')
-  assertCanEditLpResource(actor, existing.created_by, 'Batch CTA')
+  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
 
   const nowIso = context.now.toISOString()
   const patch = { status: 'active' as const, archived_at: null, updated_by: actor.id, updated_at: nowIso }
@@ -654,10 +871,10 @@ export async function restoreCtaBatch(context: RouteContext): Promise<Response> 
 /** DELETE /api/lp/cta-batches/:id */
 export async function deleteCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
-  const id = assertUuidParam(context.params['id'], 'batch CTA')
+  const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
-  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA tidak ditemukan.')
-  assertCanEditLpResource(actor, existing.created_by, 'Batch CTA')
+  if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
+  assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
 
   await context.db.updateRows('landing_pages', { cta_batch_id: `eq.${id}` }, { cta_batch_id: null })
   await context.db.deleteRows('lp_cta_sessions', { batch_id: `eq.${id}` })

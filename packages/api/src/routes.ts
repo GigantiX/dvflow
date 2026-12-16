@@ -60,8 +60,10 @@ import {
   deleteCtaBatch,
   listCtaBatches,
   restoreCtaBatch,
+  saveCtaSettings,
   toggleCtaSessionStatus,
   updateCtaBatch,
+  updateCtaBatchAppearance,
 } from './landing-page/cta-handlers'
 import {
   deleteWaBotProductGroup,
@@ -263,10 +265,12 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/lp/pages/:id/restore', handler: restoreLandingPage, auth: 'access' },
   { method: 'POST', path: '/api/lp/pages/:id/duplicate', handler: duplicateLandingPage, auth: 'access' },
   { method: 'DELETE', path: '/api/lp/pages/:id', handler: deleteLandingPage, auth: 'access' },
-  // CTA Jadwal Batch (statis /calendar-events sebelum :id — A15).
+  // CTA Section (statis /cta-settings & /calendar-events sebelum :id — A15).
+  { method: 'PATCH', path: '/api/lp/cta-settings', handler: saveCtaSettings, auth: 'access' },
   { method: 'GET', path: '/api/lp/cta-batches/calendar-events', handler: checkCalendarEventsForCta, auth: 'access' },
   { method: 'GET', path: '/api/lp/cta-batches', handler: listCtaBatches, auth: 'access' },
   { method: 'POST', path: '/api/lp/cta-batches', handler: createCtaBatch, auth: 'access' },
+  { method: 'PATCH', path: '/api/lp/cta-batches/:id/appearance', handler: updateCtaBatchAppearance, auth: 'access' },
   { method: 'PATCH', path: '/api/lp/cta-batches/:id', handler: updateCtaBatch, auth: 'access' },
   { method: 'PATCH', path: '/api/lp/cta-batches/:id/sessions/:sessionId/status', handler: toggleCtaSessionStatus, auth: 'access' },
   { method: 'POST', path: '/api/lp/cta-batches/:id/archive', handler: archiveCtaBatch, auth: 'access' },
