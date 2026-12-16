@@ -619,7 +619,10 @@ export function CtaBatchEditor({
                             updateSession(index, patch)
                           }}
                         />
-                        <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ink">
+                        <label
+                          className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ink"
+                          title="Tambahkan class oo-link dan teruskan parameter UTM, fbp, fbc, serta fbclid ke OrderOnline"
+                        >
                           <input
                             id={`cta-s-oo-${index}`}
                             type="checkbox"
@@ -630,12 +633,7 @@ export function CtaBatchEditor({
                             }
                             className="h-4 w-4 accent-primary"
                           />
-                          <span>
-                            Link OrderOnline{' '}
-                            <span className="font-normal text-ink-soft">
-                              (class <code className="font-mono text-[11px]">oo-link</code> + tracking UTM, fbp, fbc, fbclid)
-                            </span>
-                          </span>
+                          <span>Link OrderOnline</span>
                         </label>
                       </div>
                       <Select
