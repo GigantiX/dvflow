@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
 import {
   EVENT_CATEGORIES,
+  EVENT_TIME_ZONES,
   createEventCalendar,
   deleteEventCalendar,
   fetchEventCalendar,
+  formatEventTime,
   shortTime,
   updateEventCalendar,
   type CalendarEvent,
+  type EventTimeZone,
   type SaveEventInput,
 } from '../../lib/event-calendar'
 import { MONTH_NAMES, WEEKDAYS, monthGrid, toIsoDate } from '../../lib/date-range'
@@ -24,11 +27,20 @@ import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
 
 const CATEGORY_OPTIONS = EVENT_CATEGORIES.map((category) => ({ value: category, label: category }))
+const TIME_ZONE_OPTIONS = EVENT_TIME_ZONES.map((tz) => ({ value: tz, label: tz }))
 
 type EventForm = SaveEventInput
 
 function emptyForm(eventDate: string, productCode = ''): EventForm {
-  return { product_code: productCode, category: 'Seminar', event_date: eventDate, start_time: '', location: '', city: '' }
+  return {
+    product_code: productCode,
+    category: 'Seminar',
+    event_date: eventDate,
+    start_time: '',
+    time_zone: 'WIB',
+    location: '',
+    city: '',
+  }
 }
 
 function categoryTone(category: string): BadgeTone {
@@ -144,6 +156,7 @@ export function EventCalendarTab() {
       category: event.category,
       event_date: event.event_date,
       start_time: shortTime(event.start_time),
+      time_zone: event.time_zone ?? 'WIB',
       location: event.location,
       city: event.city ?? '',
     })
@@ -298,7 +311,7 @@ export function EventCalendarTab() {
                     <span className="w-[122px] shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink">{displayDate(event.event_date)}</span>
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{event.product_code} — {event.product_name}</span>
                     <span className="w-full break-words text-[12px] text-ink-soft lg:w-[42ch] lg:min-w-[260px] lg:shrink-0">{event.city ? `${event.city} · ${event.location}` : event.location}</span>
-                    <span className="w-[46px] shrink-0 text-right text-[12px] text-ink-soft">{shortTime(event.start_time)}</span>
+                    <span className="w-[84px] shrink-0 whitespace-nowrap text-right text-[12px] text-ink-soft">{formatEventTime(event.start_time, event.time_zone)}</span>
                     <Badge tone={categoryTone(event.category)}>{event.category}</Badge>
                   </button>
                 </li>
@@ -337,7 +350,7 @@ export function EventCalendarTab() {
                   onClick={() => { setDayDetail(null); setSelected(event) }}
                   className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left hover:bg-soft"
                 >
-                  <span className="w-[46px] shrink-0 text-[12px] font-semibold text-ink">{shortTime(event.start_time)}</span>
+                  <span className="w-[84px] shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink">{formatEventTime(event.start_time, event.time_zone)}</span>
                   <Badge tone={categoryTone(event.category)}>{event.category}</Badge>
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{event.product_code} — {event.product_name}</span>
                   <span className="w-full truncate text-[12px] text-ink-soft sm:w-auto">{event.city ? `${event.city} · ${event.location}` : event.location}</span>
@@ -363,7 +376,10 @@ export function EventCalendarTab() {
           <Select id="event-product" label="Nama Produk" value={form.product_code} placeholder="Pilih produk" options={productOptions} onChange={(value) => setForm((current) => ({ ...current, product_code: value }))} disabled={saving} />
           <Select id="event-category" label="Jenis Acara" value={form.category} options={CATEGORY_OPTIONS} onChange={(value) => setForm((current) => ({ ...current, category: value }))} disabled={saving} />
           <TextInput id="event-date" label="Tanggal" type="date" value={form.event_date} onChange={(value) => setForm((current) => ({ ...current, event_date: value }))} disabled={saving} />
-          <TextInput id="event-time" label="Jam Mulai" type="time" value={form.start_time} onChange={(value) => setForm((current) => ({ ...current, start_time: value }))} disabled={saving} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_120px]">
+            <TextInput id="event-time" label="Jam Mulai" type="time" value={form.start_time} onChange={(value) => setForm((current) => ({ ...current, start_time: value }))} disabled={saving} />
+            <Select id="event-timezone" label="Zona Waktu" value={form.time_zone} options={TIME_ZONE_OPTIONS} onChange={(value) => setForm((current) => ({ ...current, time_zone: value as EventTimeZone }))} disabled={saving} />
+          </div>
           <TextInput id="event-location" label="Lokasi / Platform" value={form.location} onChange={(value) => setForm((current) => ({ ...current, location: value }))} maxLength={200} placeholder="mis. Hotel Solo / Zoom" disabled={saving} />
           <TextInput id="event-city" label="Kota (opsional)" value={form.city ?? ''} onChange={(value) => setForm((current) => ({ ...current, city: value }))} maxLength={80} placeholder="mis. Pekalongan" disabled={saving} />
           {formError === null ? null : <p className="text-[12px] text-danger">{formError}</p>}
@@ -388,7 +404,7 @@ export function EventCalendarTab() {
             <dt className="text-ink-soft">Produk</dt><dd className="font-medium text-ink">{selected.product_code} — {selected.product_name}</dd>
             <dt className="text-ink-soft">Jenis Acara</dt><dd><Badge tone={categoryTone(selected.category)}>{selected.category}</Badge></dd>
             <dt className="text-ink-soft">Tanggal</dt><dd className="font-medium text-ink">{displayDate(selected.event_date)}</dd>
-            <dt className="text-ink-soft">Jam Mulai</dt><dd className="font-medium text-ink">{shortTime(selected.start_time)} WIB</dd>
+            <dt className="text-ink-soft">Jam Mulai</dt><dd className="font-medium text-ink">{formatEventTime(selected.start_time, selected.time_zone)}</dd>
             <dt className="text-ink-soft">Kota</dt><dd className="font-medium text-ink">{selected.city ?? '-'}</dd>
             <dt className="text-ink-soft">Lokasi / Platform</dt><dd className="break-words font-medium text-ink">{selected.location}</dd>
           </dl>

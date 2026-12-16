@@ -15,6 +15,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/
 const CATEGORIES = ['Seminar', 'Webinar', 'Workshop'] as const
+const TIME_ZONES = ['WIB', 'WITA', 'WIT'] as const
+type EventTimeZone = (typeof TIME_ZONES)[number]
 const MAX_LOCATION = 200
 const MAX_CITY = 80
 const MAX_RANGE_DAYS = 400
@@ -25,6 +27,7 @@ type EventRow = {
   category: string
   event_date: string
   start_time: string
+  time_zone?: EventTimeZone
   location: string
   city: string | null
   source: string
@@ -65,7 +68,7 @@ export async function listEventCalendar(context: RouteContext): Promise<Response
     context.db.selectRows<EventRow>(
       'event_calendar',
       query,
-      'id,product_code,category,event_date,start_time,location,city,source,ai_draft_id,created_by,updated_by,created_at,updated_at',
+      'id,product_code,category,event_date,start_time,time_zone,location,city,source,ai_draft_id,created_by,updated_by,created_at,updated_at',
     ),
     context.db.selectRows<ProductRow>('products', { active: 'is.true', order: 'code.asc' }, 'code,name'),
   ])
@@ -74,6 +77,7 @@ export async function listEventCalendar(context: RouteContext): Promise<Response
   return ok({
     events: rows.map((row) => ({
       ...row,
+      time_zone: row.time_zone ?? 'WIB',
       product_name: productNames.get(row.product_code.toUpperCase()) ?? row.product_code,
     })),
     products,
@@ -91,6 +95,7 @@ export async function createEventCalendar(context: RouteContext): Promise<Respon
       category: input.category,
       event_date: input.eventDate,
       start_time: input.startTime,
+      time_zone: input.timeZone,
       location: input.location,
       city: input.city,
       source: 'manual',
@@ -99,7 +104,7 @@ export async function createEventCalendar(context: RouteContext): Promise<Respon
     },
     '*',
   )
-  return ok({ event: { ...created, product_name: input.productName } }, { status: 201 })
+  return ok({ event: { ...created, time_zone: created.time_zone ?? input.timeZone, product_name: input.productName } }, { status: 201 })
 }
 
 /** PATCH /api/event-calendar/:id */
@@ -116,6 +121,7 @@ export async function updateEventCalendar(context: RouteContext): Promise<Respon
       category: input.category,
       event_date: input.eventDate,
       start_time: input.startTime,
+      time_zone: input.timeZone,
       location: input.location,
       city: input.city,
       updated_by: context.claims?.sub ?? null,
@@ -139,6 +145,7 @@ async function readEventInput(context: RouteContext): Promise<{
   category: string
   eventDate: string
   startTime: string
+  timeZone: EventTimeZone
   location: string
   city: string | null
 }> {
@@ -147,6 +154,7 @@ async function readEventInput(context: RouteContext): Promise<{
   const category = (readString(body, 'category') ?? '').trim()
   const eventDate = (readString(body, 'event_date') ?? '').trim()
   const startTime = (readString(body, 'start_time') ?? '').trim()
+  const timeZoneRaw = (readString(body, 'time_zone') ?? '').trim().toUpperCase()
   const location = (readString(body, 'location') ?? '').trim()
   const cityRaw = (readString(body, 'city') ?? '').trim()
 
@@ -156,6 +164,10 @@ async function readEventInput(context: RouteContext): Promise<{
   }
   if (!isDate(eventDate)) throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Tanggal event tidak valid.')
   if (!TIME_PATTERN.test(startTime)) throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Jam mulai tidak valid.')
+  const timeZone: EventTimeZone = timeZoneRaw === '' ? 'WIB' : (timeZoneRaw as EventTimeZone)
+  if (!(TIME_ZONES as readonly string[]).includes(timeZone)) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Zona waktu harus WIB, WITA, atau WIT.')
+  }
   if (location === '' || location.length > MAX_LOCATION) {
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Lokasi/platform wajib diisi (maks 200 karakter).')
   }
@@ -175,6 +187,7 @@ async function readEventInput(context: RouteContext): Promise<{
     eventDate,
     // Simpan "HH:MM" agar konsisten dengan input jam di browser.
     startTime: startTime.slice(0, 5),
+    timeZone,
     location,
     city: cityRaw === '' ? null : cityRaw,
   }

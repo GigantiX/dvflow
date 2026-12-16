@@ -91,6 +91,7 @@ type EventCalendarLookupRow = {
   product_code: string
   event_date: string
   start_time: string
+  time_zone?: string | null
   location: string
   city: string | null
   batch?: string | null
@@ -148,7 +149,7 @@ async function resolveOrderSchedule(
   const rows = await context.db.selectRows<EventCalendarLookupRow>(
     'event_calendar',
     { order: 'event_date.desc,start_time.asc', limit: '500' },
-    'id,product_code,event_date,start_time,location,city,batch,session_code,event_type_code',
+    'id,product_code,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
   )
   const sameProd = rows.filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
   if (sameProd.length === 0) {
@@ -189,7 +190,8 @@ async function resolveOrderSchedule(
   }
 
   const dateLabel = formatIndonesianDate(best.event_date)
-  const timeLabel = best.start_time ? `${best.start_time.slice(0, 5)} WIB` : ''
+  const tz = best.time_zone === 'WITA' || best.time_zone === 'WIT' ? best.time_zone : 'WIB'
+  const timeLabel = best.start_time ? `${best.start_time.slice(0, 5)} ${tz}` : ''
   const location = (best.location ?? '').trim()
   return {
     found: true,

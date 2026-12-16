@@ -81,6 +81,7 @@ type EventCalendarRow = {
   category: string
   event_date: string
   start_time: string
+  time_zone?: string | null
   location: string
   city: string | null
 }
@@ -410,7 +411,7 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
     context.db.selectRows<EventCalendarRow>(
       'event_calendar',
       { order: 'event_date.asc,start_time.asc', limit: '500' },
-      'id,product_code,category,event_date,start_time,location,city',
+      'id,product_code,category,event_date,start_time,time_zone,location,city',
     ),
   ])
 
@@ -440,7 +441,9 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
     for (const row of accessRows) assignedCodes.add(row.product_code.toUpperCase())
   }
 
-  const upcoming = events.filter((ev) => isUpcomingCalendarEventWib(ev.event_date, ev.start_time, context.now))
+  const upcoming = events.filter((ev) =>
+    isUpcomingCalendarEventWib(ev.event_date, ev.start_time, context.now, ev.time_zone),
+  )
 
   const toCandidate = (ev: EventCalendarRow): CalendarEventCandidate => {
     const prod = productByCode.get(ev.product_code.toUpperCase())
@@ -448,6 +451,7 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
       category: ev.category,
       event_date: ev.event_date,
       start_time: ev.start_time,
+      time_zone: ev.time_zone,
       location: ev.location,
       city: ev.city,
       product_name: prod?.name,

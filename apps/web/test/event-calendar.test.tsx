@@ -32,6 +32,7 @@ const event = {
   category: 'Webinar',
   event_date: '2026-11-20',
   start_time: '10:00:00',
+  time_zone: 'WITA' as const,
   location: 'Zoom Meeting',
   created_at: '2026-11-16T01:00:00.000Z',
   updated_at: '2026-11-16T01:00:00.000Z',
@@ -78,7 +79,7 @@ describe('A79: Kalender Event', () => {
 
     fireEvent.click(matches[0]!)
     expect(await screen.findByText('Detail Event')).toBeTruthy()
-    expect(screen.getByText('10:00 WIB')).toBeTruthy()
+    expect(screen.getAllByText('10:00 WITA').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Bisnis Masteri/).length).toBeGreaterThan(0)
   })
 
@@ -90,6 +91,7 @@ describe('A79: Kalender Event', () => {
     fireEvent.change(screen.getByLabelText('Jenis Acara'), { target: { value: 'Workshop' } })
     fireEvent.change(screen.getByLabelText('Tanggal'), { target: { value: '2026-12-01' } })
     fireEvent.change(screen.getByLabelText('Jam Mulai'), { target: { value: '09:30' } })
+    fireEvent.change(screen.getByLabelText('Zona Waktu'), { target: { value: 'WIT' } })
     fireEvent.change(screen.getByLabelText('Lokasi / Platform'), { target: { value: 'Hotel Solo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }))
 
@@ -100,6 +102,7 @@ describe('A79: Kalender Event', () => {
         category: 'Workshop',
         event_date: '2026-12-01',
         start_time: '09:30',
+        time_zone: 'WIT',
         location: 'Hotel Solo',
       },
     })))

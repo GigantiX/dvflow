@@ -52,15 +52,17 @@ describe('A79: Kalender Event', () => {
     const { request, state } = await setup(canManage)
     const created = await request('POST', '/api/event-calendar', valid)
     expect(created.status).toBe(201)
-    const createdBody = await readBody<{ data: { event: { id: string; product_name: string; start_time: string } } }>(created)
+    const createdBody = await readBody<{ data: { event: { id: string; product_name: string; start_time: string; time_zone: string } } }>(created)
     expect(createdBody.data.event.product_name).toBe('Bisnis Masteri')
     expect(createdBody.data.event.start_time).toBe('10:00')
+    expect(createdBody.data.event.time_zone).toBe('WIB')
     expect(state.eventCalendar).toHaveLength(1)
 
     const listed = await request('GET', '/api/event-calendar?from=2026-11-01&to=2026-11-30')
     expect(listed.status).toBe(200)
-    const listedBody = await readBody<{ data: { events: Array<{ id: string }>; products: Array<{ code: string }> } }>(listed)
+    const listedBody = await readBody<{ data: { events: Array<{ id: string; time_zone: string }>; products: Array<{ code: string }> } }>(listed)
     expect(listedBody.data.events).toHaveLength(1)
+    expect(listedBody.data.events[0]?.time_zone).toBe('WIB')
     expect(listedBody.data.products.map((product) => product.code)).toContain('BM')
   })
 
@@ -72,6 +74,7 @@ describe('A79: Kalender Event', () => {
       { category: 'Hybrid' },
       { event_date: '2026-02-30' },
       { start_time: '25:00' },
+      { time_zone: 'GMT' },
       { location: '   ' },
     ]) {
       expect((await request('POST', '/api/event-calendar', { ...valid, ...bad })).status, JSON.stringify(bad)).toBe(400)
@@ -91,10 +94,12 @@ describe('A79: Kalender Event', () => {
       ...valid,
       category: 'Workshop',
       start_time: '13:30',
+      time_zone: 'WITA',
       location: 'Kantor Pusat',
     })
     expect(updated.status).toBe(200)
     expect(state.eventCalendar[0]?.['category']).toBe('Workshop')
+    expect(state.eventCalendar[0]?.['time_zone']).toBe('WITA')
     expect(state.eventCalendar[0]?.['location']).toBe('Kantor Pusat')
 
     expect((await request('PATCH', '/api/event-calendar/bukan-uuid', valid)).status).toBe(404)

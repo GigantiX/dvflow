@@ -693,8 +693,8 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12px] text-ink-soft">
             <span>
               {assignedProducts.length > 0
-                ? `Jadwal mendatang (WIB) untuk produk pengiklan (${assignedProducts.join(', ')}):`
-                : 'Jadwal mendatang (WIB) dari Kalender Event:'}
+                ? `Jadwal mendatang (WIB/WITA/WIT) untuk produk pengiklan (${assignedProducts.join(', ')}):`
+                : 'Jadwal mendatang (WIB/WITA/WIT) dari Kalender Event:'}
             </span>
             {otherEvents.length > 0 ? (
               <button

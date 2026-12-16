@@ -265,19 +265,35 @@ export function formatIndonesianDate(ymd: string): string {
   return `${dayName}, ${day} ${monthName} ${year}`
 }
 
-const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+const TZ_OFFSETS_MS: Record<'WIB' | 'WITA' | 'WIT', number> = {
+  WIB: 7 * 60 * 60 * 1000,
+  WITA: 8 * 60 * 60 * 1000,
+  WIT: 9 * 60 * 60 * 1000,
+}
+
+function normalizeEventTimeZone(raw?: string | null): 'WIB' | 'WITA' | 'WIT' {
+  const upper = (raw ?? '').trim().toUpperCase()
+  if (upper === 'WITA' || upper === 'WIT') return upper
+  return 'WIB'
+}
 
 /**
- * Pastikan jadwal kalender event masih di masa depan (belum lewat) berdasarkan waktu WIB (UTC+7).
+ * Pastikan jadwal kalender event masih di masa depan (belum lewat) berdasarkan zona waktu acara (WIB/WITA/WIT).
  */
-export function isUpcomingCalendarEventWib(eventDate: string, startTime: string, now: Date): boolean {
+export function isUpcomingCalendarEventWib(
+  eventDate: string,
+  startTime: string,
+  now: Date,
+  timeZone?: string | null,
+): boolean {
   const dateStr = eventDate.trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false
 
-  const wib = new Date(now.getTime() + WIB_OFFSET_MS)
+  const offsetMs = TZ_OFFSETS_MS[normalizeEventTimeZone(timeZone)]
+  const local = new Date(now.getTime() + offsetMs)
   const pad2 = (n: number) => String(n).padStart(2, '0')
-  const nowYmd = `${wib.getUTCFullYear()}-${pad2(wib.getUTCMonth() + 1)}-${pad2(wib.getUTCDate())}`
-  const nowHms = `${pad2(wib.getUTCHours())}:${pad2(wib.getUTCMinutes())}:${pad2(wib.getUTCSeconds())}`
+  const nowYmd = `${local.getUTCFullYear()}-${pad2(local.getUTCMonth() + 1)}-${pad2(local.getUTCDate())}`
+  const nowHms = `${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}:${pad2(local.getUTCSeconds())}`
 
   if (dateStr > nowYmd) return true
   if (dateStr < nowYmd) return false
@@ -293,6 +309,7 @@ export function formatCalendarEventToCtaDraft(event: {
   category: string
   event_date: string
   start_time: string
+  time_zone?: string | null
   location: string
   city: string | null
   product_name?: string
@@ -304,7 +321,8 @@ export function formatCalendarEventToCtaDraft(event: {
   suggested_subtitle: string
 } {
   const dateLabel = formatIndonesianDate(event.event_date)
-  const timeLabel = `${event.start_time.slice(0, 5)} WIB`
+  const tz = normalizeEventTimeZone(event.time_zone)
+  const timeLabel = `${event.start_time.slice(0, 5)} ${tz}`
   const cityClean = event.city?.trim() ?? ''
   const locClean = event.location.trim()
   const locationParts = [locClean, cityClean].filter((part) => part !== '')
