@@ -189,8 +189,8 @@ export function CtaBatchEditor({
     if (saving) return
     setFormError(null)
     if (!advertiserCode) return setFormError('Kode pengiklan wajib dipilih.')
-    if (!name.trim()) return setFormError('Nama Batch CTA wajib diisi.')
-    if (!validKey) return setFormError('Kode Batch CTA harus 2–60 karakter (huruf kecil, angka, tanda hubung).')
+    if (!name.trim()) return setFormError('Nama CTA Section wajib diisi.')
+    if (!validKey) return setFormError('Kode Embed CTA Section harus 2–60 karakter (huruf kecil, angka, tanda hubung).')
 
     for (let i = 0; i < sessions.length; i += 1) {
       const s = sessions[i]!
@@ -225,13 +225,13 @@ export function CtaBatchEditor({
       const res = isEditing ? await updateCtaBatch(initialBatch.id, payload) : await createCtaBatch(payload)
       toast.show(
         res.synced_to_r2
-          ? 'Batch CTA disimpan & langsung disinkronkan ke R2.'
-          : 'Batch CTA disimpan di database (sinkronisasi R2 aktif otomatis setelah R2 terhubung).',
+          ? 'CTA Section disimpan & langsung disinkronkan ke R2.'
+          : 'CTA Section disimpan di database (sinkronisasi R2 aktif otomatis setelah R2 terhubung).',
         'success',
       )
       onSaved(res.batch)
     } catch (err: unknown) {
-      const msg = err instanceof ApiError ? err.message : 'Gagal menyimpan Batch CTA.'
+      const msg = err instanceof ApiError ? err.message : 'Gagal menyimpan CTA Section.'
       setFormError(msg)
       toast.show(msg, 'danger')
     } finally {
@@ -301,7 +301,7 @@ export function CtaBatchEditor({
 
         <TextInput
           id="cta-key"
-          label="Kode Embed Batch"
+          label="Kode Embed CTA Section"
           value={batchKey}
           placeholder="mis. shopee-b15"
           maxLength={60}
@@ -359,9 +359,9 @@ export function CtaBatchEditor({
       <div className="flex flex-col gap-3 rounded-lg border border-line bg-soft/30 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[13px] font-bold text-ink">Daftar Jadwal dalam Batch ({sessions.length})</p>
+            <p className="text-[13px] font-bold text-ink">Daftar Sesi Jadwal dalam CTA Section ({sessions.length})</p>
             <p className="text-[12px] text-ink-soft">
-              Ambil langsung dari Kalender Event atau tambah jadwal manual, lalu isi link Checkout OrderOnline / custom per sesi.
+              Susun sesi jadwal dari Kalender Event atau tambah manual, lalu isi link Checkout OrderOnline / custom per sesi.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -55,7 +55,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: 'Performa / Analitik', path: '/performa', icon: 'trending-up', keywords: ['laporan', 'analitik', 'pengiklan', 'roi'] },
       { label: 'Report Tax', path: '/report-tax', icon: 'file-text', keywords: ['laporan', 'pajak', 'tax', 'fee'] },
       { label: 'Landing Page', path: '/landing-page', icon: 'globe', keywords: ['landing page', 'lp', 'html', 'gambar', 'r2', 'slug', 'kategori', 'pixel'] },
-      { label: 'CTA Jadwal', path: '/cta-jadwal', icon: 'calendar-check', keywords: ['cta', 'jadwal', 'section', 'batch', 'sold out', 'hide', 'embed', 'orderonline'] },
+      { label: 'CTA Section', path: '/cta-jadwal', icon: 'calendar-check', keywords: ['cta', 'section', 'jadwal', 'batch', 'sold out', 'hide', 'embed', 'orderonline'] },
       { label: 'Product Name Generator', path: '/generator', icon: 'wand', keywords: ['generator', 'nama produk', 'kode produk'] },
       // A103: gabungan Status Produk & Status Pengiklan dalam satu halaman bertab.
       { label: 'Status & Penugasan', path: '/status', icon: 'package-check', keywords: ['status', 'status produk', 'status pengiklan', 'penugasan', 'advertiser', 'resign'] },

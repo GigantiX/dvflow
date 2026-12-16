@@ -42,8 +42,12 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
-  // Langkah 1: Panel Cek Kalender Event inline
-  const [calendarChecked, setCalendarChecked] = useState(false)
+  // Modal Buat CTA Section: mode 'auto' (otomatis cek Kalender Event) atau 'manual'
+  const [createMode, setCreateMode] = useState<'closed' | 'auto' | 'manual'>('closed')
+  const [newSectionName, setNewSectionName] = useState('')
+  const [newSectionAdvCode, setNewSectionAdvCode] = useState('')
+
+  // State hasil Cek Kalender Event otomatis di dalam modal "+ Section CTA Otomatis"
   const [calendarLoading, setCalendarLoading] = useState(false)
   const [calendarError, setCalendarError] = useState<string | null>(null)
   const [matchedEvents, setMatchedEvents] = useState<CalendarEventCandidate[]>([])
@@ -51,12 +55,6 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
   const [assignedProducts, setAssignedProducts] = useState<string[]>([])
   const [showOtherEvents, setShowOtherEvents] = useState(false)
   const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(new Set())
-
-  // Langkah 2: Modal input Nama CTA Section (grup) sebelum masuk editor
-  const [createModalOpen, setCreateModalOpen] = useState(false)
-  const [createManualOnly, setCreateManualOnly] = useState(false)
-  const [newSectionName, setNewSectionName] = useState('')
-  const [newSectionAdvCode, setNewSectionAdvCode] = useState('')
 
   // Editor state
   const [editorState, setEditorState] = useState<'closed' | 'create' | 'edit'>('closed')
@@ -99,23 +97,43 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     }
   }, [statusFilter, advertiserFilter, debouncedSearch, reloadTick])
 
-  async function handleCheckCalendar() {
-    setCalendarChecked(true)
+  // Saat modal "+ Section CTA Otomatis" dibuka (atau kode pengiklan diganti), langsung cek Kalender Event.
+  useEffect(() => {
+    if (createMode !== 'auto') return
+    let cancelled = false
     setCalendarLoading(true)
     setCalendarError(null)
-    try {
-      const targetCode = lockedAdvCode || advertiserFilter || undefined
-      const res = await checkCtaCalendarEvents(targetCode)
-      setMatchedEvents(res.matched_events)
-      setOtherEvents(res.other_events)
-      setAssignedProducts(res.assigned_product_codes)
-      setShowOtherEvents(res.matched_events.length === 0 && res.other_events.length > 0)
-      setSelectedEventIds(new Set())
-    } catch (err: unknown) {
-      setCalendarError(err instanceof ApiError ? err.message : 'Gagal mengecek Kalender Event.')
-    } finally {
-      setCalendarLoading(false)
+    setSelectedEventIds(new Set())
+    checkCtaCalendarEvents(newSectionAdvCode || lockedAdvCode || undefined)
+      .then((res) => {
+        if (cancelled) return
+        setMatchedEvents(res.matched_events)
+        setOtherEvents(res.other_events)
+        setAssignedProducts(res.assigned_product_codes)
+        setShowOtherEvents(res.matched_events.length === 0 && res.other_events.length > 0)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setCalendarError(err instanceof ApiError ? err.message : 'Gagal mengecek Kalender Event.')
+      })
+      .finally(() => {
+        if (!cancelled) setCalendarLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
+  }, [createMode, newSectionAdvCode, lockedAdvCode])
+
+  function openAutoModal() {
+    setNewSectionName('')
+    setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
+    setCreateMode('auto')
+  }
+
+  function openManualModal() {
+    setNewSectionName('')
+    setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
+    setCreateMode('manual')
   }
 
   function toggleCalendarEvent(id: string) {
@@ -127,25 +145,20 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     })
   }
 
-  function openCreateSectionModal(manualOnly = false) {
-    setCreateManualOnly(manualOnly)
-    setNewSectionName('')
-    setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
-    setCreateModalOpen(true)
-  }
-
-  function confirmCreateSectionName() {
+  function confirmCreateSection() {
     const trimmedName = newSectionName.trim()
     if (!trimmedName) return
     const allVisible = showOtherEvents ? [...matchedEvents, ...otherEvents] : matchedEvents
-    const pickedEvents = createManualOnly ? [] : allVisible.filter((ev) => selectedEventIds.has(ev.id))
+    const pickedEvents = createMode === 'auto' ? allVisible.filter((ev) => selectedEventIds.has(ev.id)) : []
+    if (createMode === 'auto' && pickedEvents.length === 0) return
+
     setCreatePrefill({
       name: trimmedName,
       advertiserCode: newSectionAdvCode || lockedAdvCode || advertisers[0]?.code || '',
       calendarEvents: pickedEvents,
     })
     setEditingBatch(null)
-    setCreateModalOpen(false)
+    setCreateMode('closed')
     setEditorState('create')
   }
 
@@ -230,94 +243,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
 
   return (
     <div className="flex flex-col gap-4">
-      {/* LANGKAH 1–3: Cek Kalender Event -> Centang Jadwal -> Buat CTA Section (Grup) */}
-      <Card className="flex flex-col gap-3 border-primary/25 bg-primary/[0.02]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[14px] font-bold text-ink">1. Cek Kalender Event &amp; Buat CTA Section</p>
-            <p className="text-[12px] text-ink-soft">
-              Cek jadwal terbaru dari Kalender Event lalu centang beberapa jadwal untuk dikelompokkan ke dalam 1 grup{' '}
-              <strong>CTA Section</strong>, atau langsung buat manual.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" disabled={calendarLoading} onClick={() => void handleCheckCalendar()}>
-              {calendarLoading ? 'Mengecek Kalender…' : 'Cek Kalender Event'}
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => openCreateSectionModal(true)}>
-              + Buat Manual
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => openCreateSectionModal(false)}>
-              + Buat CTA Section{selectedEventIds.size > 0 ? ` (${selectedEventIds.size} Jadwal)` : ''}
-            </Button>
-          </div>
-        </div>
-
-        {calendarChecked ? (
-          <div className="flex flex-col gap-2.5 border-t border-line pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-soft">
-              <span>
-                {assignedProducts.length > 0
-                  ? `Jadwal terbaru untuk produk Anda (${assignedProducts.join(', ')}):`
-                  : 'Jadwal terbaru dari Kalender Event:'}
-              </span>
-              {otherEvents.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setShowOtherEvents((prev) => !prev)}
-                  className="font-semibold text-primary hover:underline"
-                >
-                  {showOtherEvents ? 'Sembunyikan Produk Lain' : `Tampilkan Produk Lain (+${otherEvents.length})`}
-                </button>
-              ) : null}
-            </div>
-
-            {calendarLoading ? (
-              <SkeletonRows rows={3} />
-            ) : calendarError ? (
-              <ErrorState message={calendarError} />
-            ) : visibleCalendarEvents.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line bg-card p-4 text-center text-[12px] text-ink-soft">
-                <p>Belum ada jadwal mendatang yang tersedia di Kalender Event.</p>
-                <Button variant="primary" size="sm" onClick={() => openCreateSectionModal(true)}>
-                  + Buat CTA Section Manual
-                </Button>
-              </div>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {visibleCalendarEvents.map((ev) => {
-                  const checked = selectedEventIds.has(ev.id)
-                  return (
-                    <label
-                      key={ev.id}
-                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
-                        checked ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-line bg-card hover:bg-soft/40'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleCalendarEvent(ev.id)}
-                        className="mt-1 h-4 w-4 accent-primary"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone="primary">{ev.product_code}</Badge>
-                          <Badge tone="neutral">{ev.category}</Badge>
-                        </div>
-                        <p className="mt-1 text-[13px] font-semibold text-ink">{ev.suggested_title}</p>
-                        <p className="text-[11px] text-ink-soft">{ev.suggested_subtitle}</p>
-                      </div>
-                    </label>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        ) : null}
-      </Card>
-
-      {/* Filter Daftar CTA Section yang Sudah Dibuat */}
+      {/* Toolbar Utama: Filter + 2 Tombol Tegas (+ Section CTA Manual & + Section CTA Otomatis) */}
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -356,10 +282,21 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               placeholder="Cari nama atau kode CTA Section…"
             />
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={openManualModal}>
+              + Section CTA Manual
+            </Button>
+            <Button variant="primary" size="sm" onClick={openAutoModal}>
+              + Section CTA Otomatis
+            </Button>
+          </div>
         </div>
 
         <p className="text-[12px] text-ink-soft">
-          Klik langsung <strong>Buka / Sold Out / Hide</strong> di tiap kontainer jadwal di bawah — perubahan otomatis berlaku di seluruh LP yang memakai CTA Section tersebut tanpa bongkar kode LP.
+          Klik <strong>+ Section CTA Otomatis</strong> untuk langsung menarik jadwal terbaru dari Kalender Event, atau{' '}
+          <strong>+ Section CTA Manual</strong> untuk mengisi sendiri. Ubah status <strong>Buka / Sold Out / Hide</strong>{' '}
+          kapan saja langsung dari kartu di bawah tanpa bongkar kode LP.
         </p>
       </Card>
 
@@ -383,7 +320,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             description={
               statusFilter === 'archived'
                 ? 'CTA Section yang diarsipkan akan tampil di sini.'
-                : 'Klik "Cek Kalender Event" atau "+ Buat CTA Section" di atas untuk membuat grup jadwal pertama Anda.'
+                : 'Pilih "+ Section CTA Otomatis" (tarik dari Kalender Event) atau "+ Section CTA Manual" di atas.'
             }
           />
         </Card>
@@ -510,36 +447,151 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         </div>
       )}
 
-      {/* Modal Langkah 2: Masukkan Nama CTA Section (Grup) */}
+      {/* Modal "+ Section CTA Otomatis" (otomatis langsung cek Kalender Event masa depan WIB) */}
       <Modal
-        open={createModalOpen}
-        title="Buat CTA Section Baru"
-        onClose={() => setCreateModalOpen(false)}
+        open={createMode === 'auto'}
+        title="Buat Section CTA Otomatis (dari Kalender Event)"
+        size="lg"
+        onClose={() => setCreateMode('closed')}
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => setCreateModalOpen(false)}>
+            <Button variant="secondary" size="sm" onClick={() => setCreateMode('closed')}>
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!newSectionName.trim() || selectedEventIds.size === 0}
+              onClick={confirmCreateSection}
+            >
+              {selectedEventIds.size > 0
+                ? `Lanjut Susun ${selectedEventIds.size} Jadwal →`
+                : 'Pilih Minimal 1 Jadwal Dulu'}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextInput
+              id="cta-auto-section-name"
+              label="Nama CTA Section (Grup)"
+              value={newSectionName}
+              placeholder="mis. Batch 15 — Kelas Shopee"
+              maxLength={160}
+              onChange={setNewSectionName}
+            />
+            {lockedAdvCode ? (
+              <div>
+                <FieldLabel htmlFor="cta-auto-adv-locked">Kode Pengiklan</FieldLabel>
+                <div
+                  id="cta-auto-adv-locked"
+                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+                >
+                  {lockedAdvCode}
+                </div>
+              </div>
+            ) : (
+              <Select
+                id="cta-auto-adv-select"
+                label="Kode Pengiklan"
+                value={newSectionAdvCode}
+                options={advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
+                placeholder="Pilih pengiklan"
+                onChange={setNewSectionAdvCode}
+              />
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12px] text-ink-soft">
+            <span>
+              {assignedProducts.length > 0
+                ? `Jadwal mendatang (WIB) untuk produk pengiklan (${assignedProducts.join(', ')}):`
+                : 'Jadwal mendatang (WIB) dari Kalender Event:'}
+            </span>
+            {otherEvents.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowOtherEvents((prev) => !prev)}
+                className="font-semibold text-primary hover:underline"
+              >
+                {showOtherEvents ? 'Sembunyikan Produk Lain' : `Tampilkan Produk Lain (+${otherEvents.length})`}
+              </button>
+            ) : null}
+          </div>
+
+          {calendarLoading ? (
+            <SkeletonRows rows={3} />
+          ) : calendarError ? (
+            <ErrorState message={calendarError} />
+          ) : visibleCalendarEvents.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line bg-soft/40 p-5 text-center text-[12px] text-ink-soft">
+              <p>Belum ada jadwal mendatang di Kalender Event untuk pengiklan ini.</p>
+              <Button variant="secondary" size="sm" onClick={() => setCreateMode('manual')}>
+                Beralih ke + Section CTA Manual
+              </Button>
+            </div>
+          ) : (
+            <div className="grid max-h-[340px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              {visibleCalendarEvents.map((ev) => {
+                const checked = selectedEventIds.has(ev.id)
+                return (
+                  <label
+                    key={ev.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
+                      checked ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-line bg-card hover:bg-soft/40'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleCalendarEvent(ev.id)}
+                      className="mt-1 h-4 w-4 accent-primary"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="primary">{ev.product_code}</Badge>
+                        <Badge tone="neutral">{ev.category}</Badge>
+                      </div>
+                      <p className="mt-1 text-[13px] font-semibold text-ink">{ev.suggested_title}</p>
+                      <p className="text-[11px] text-ink-soft">{ev.suggested_subtitle}</p>
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Modal "+ Section CTA Manual" */}
+      <Modal
+        open={createMode === 'manual'}
+        title="Buat Section CTA Manual"
+        onClose={() => setCreateMode('closed')}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateMode('closed')}>
               Batal
             </Button>
             <Button
               variant="primary"
               size="sm"
               disabled={!newSectionName.trim()}
-              onClick={confirmCreateSectionName}
+              onClick={confirmCreateSection}
             >
-              {!createManualOnly && selectedEventIds.size > 0
-                ? `Lanjut Susun ${selectedEventIds.size} Jadwal →`
-                : 'Lanjut Isi Jadwal Manual →'}
+              Lanjut Isi Jadwal Manual →
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-3">
           <p className="text-[12px] text-ink-soft">
-            Nama ini menjadi <strong>grup</strong> yang menampung beberapa kontainer sesi jadwal dalam 1 embed CTA.
+            Masukkan nama grup CTA Section. Setelah ini langsung terbuka 1 kontainer jadwal manual siap isi (bisa tambah sesi sebanyak yang dibutuhkan).
           </p>
           <TextInput
-            id="cta-new-section-name"
-            label="Nama CTA Section"
+            id="cta-manual-section-name"
+            label="Nama CTA Section (Grup)"
             value={newSectionName}
             placeholder="mis. Batch 15 — Kelas Shopee"
             maxLength={160}
@@ -547,9 +599,9 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
           />
           {lockedAdvCode ? (
             <div>
-              <FieldLabel htmlFor="cta-new-adv-locked">Kode Pengiklan</FieldLabel>
+              <FieldLabel htmlFor="cta-manual-adv-locked">Kode Pengiklan</FieldLabel>
               <div
-                id="cta-new-adv-locked"
+                id="cta-manual-adv-locked"
                 className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
               >
                 {lockedAdvCode}
@@ -557,7 +609,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             </div>
           ) : (
             <Select
-              id="cta-new-adv-select"
+              id="cta-manual-adv-select"
               label="Kode Pengiklan"
               value={newSectionAdvCode}
               options={advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
@@ -565,11 +617,6 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               onChange={setNewSectionAdvCode}
             />
           )}
-          <div className="rounded bg-soft px-3 py-2 text-[12px] text-ink-soft">
-            {!createManualOnly && selectedEventIds.size > 0
-              ? `${selectedEventIds.size} jadwal dari hasil Cek Kalender Event akan otomatis masuk ke grup ini (tetap bisa ditambah jadwal manual di dalam editor).`
-              : 'Mode manual: 1 kontainer jadwal manual langsung siap diisi (tetap bisa tambah jadwal manual lain atau ambil dari kalender di langkah berikutnya).'}
-          </div>
         </div>
       </Modal>
 

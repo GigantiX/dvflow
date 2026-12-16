@@ -202,7 +202,7 @@ export function LandingPageHub() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Landing Page"
-        description={`Publish LP statis ke ${publicBaseUrl.replace(/^https?:\/\//, '')}/<kodepengiklan>/<slug>, atur CTA Jadwal Batch, dan kelola Galeri Media R2.`}
+        description={`Publish LP statis ke ${publicBaseUrl.replace(/^https?:\/\//, '')}/<kodepengiklan>/<slug>, pilih CTA Section, dan kelola Galeri Media R2.`}
         action={
           editorMode === 'closed' && tab === 'pages' ? (
             <Button variant="primary" onClick={() => setCreatePickerOpen(true)}>
@@ -239,7 +239,7 @@ export function LandingPageHub() {
             to="/cta-jadwal"
             className="rounded-sm border border-line bg-card px-3 py-1.5 text-[12px] font-semibold text-primary hover:bg-soft"
           >
-            Atur CTA Jadwal →
+            Atur CTA Section →
           </Link>
         </div>
       ) : null}
@@ -546,7 +546,7 @@ export function LandingPageHub() {
         <div className="flex flex-col gap-3">
           <p className="text-[12px] text-ink-soft">
             Pilih metode pembuatan LP yang ingin digunakan. Keduanya menghasilkan halaman statis cepat di{' '}
-            <code className="font-mono">{publicBaseUrl.replace(/^https?:\/\//, '')}</code> dan mendukung Tracking Pixel serta CTA Jadwal.
+            <code className="font-mono">{publicBaseUrl.replace(/^https?:\/\//, '')}</code> dan mendukung Tracking Pixel serta CTA Section.
           </p>
           <button
             type="button"

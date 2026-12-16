@@ -137,11 +137,11 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       expect(screen.getByText('Buat Landing Page Baru')).toBeTruthy()
     })
     expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
-    expect(screen.getByLabelText(/CTA Jadwal Batch/i)).toBeTruthy()
+    expect(screen.getByLabelText(/CTA Section \(opsional/i)).toBeTruthy()
     expect(screen.getByLabelText(/Tracking Pixel/i)).toBeTruthy()
   })
 
-  it('halaman khusus /cta-jadwal menjalankan alur Cek Kalender Event -> pilih jadwal -> Buat CTA Section (input nama grup)', async () => {
+  it('halaman khusus CTA Section menjalankan alur + Section CTA Otomatis (auto cek kalender) & + Section CTA Manual', async () => {
     mockAuthorizedRequest.mockImplementation(async (path: string) => {
       if (path.startsWith('/api/lp/cta-batches/calendar-events')) {
         return {
@@ -227,20 +227,18 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       </MemoryRouter>,
     )
 
-    // Daftar CTA Section & Quick Toggle tampil
+    // Daftar CTA Section, Quick Toggle, dan 2 tombol utama (+ Section CTA Manual & + Section CTA Otomatis) tampil
     expect(await screen.findByText('Batch 15 Shopee')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sold Out' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ Section CTA Manual' })).toBeTruthy()
 
-    // Langkah 1: Klik Cek Kalender Event -> list jadwal terbaru tampil
-    fireEvent.click(screen.getByRole('button', { name: 'Cek Kalender Event' }))
+    // Klik "+ Section CTA Otomatis" -> langsung cek Kalender Event & tampilkan jadwal mendatang
+    fireEvent.click(screen.getByRole('button', { name: '+ Section CTA Otomatis' }))
     expect(await screen.findByText('Seminar Jakarta — Minggu, 20 Des 2026')).toBeTruthy()
 
-    // Centang jadwal -> klik Buat CTA Section -> masukkan Nama CTA Section -> masuk editor dengan jadwal sudah terkelompok
+    // Sebelum pilih jadwal, tombol lanjut belum aktif; setelah centang jadwal & isi nama -> masuk editor dengan jadwal terpilih
+    fireEvent.change(screen.getByLabelText('Nama CTA Section (Grup)'), { target: { value: 'Grup Shopee Des' } })
     fireEvent.click(screen.getByRole('checkbox'))
-    fireEvent.click(screen.getByRole('button', { name: /\+ Buat CTA Section \(1 Jadwal\)/i }))
-    expect(await screen.findByText('Buat CTA Section Baru')).toBeTruthy()
-
-    fireEvent.change(screen.getByLabelText('Nama CTA Section'), { target: { value: 'Grup Shopee Des' } })
     fireEvent.click(screen.getByRole('button', { name: /Lanjut Susun 1 Jadwal/i }))
 
     await waitFor(() => {

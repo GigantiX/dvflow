@@ -321,14 +321,14 @@ export function LpEditorView({
         />
       )}
 
-      {/* Pilihan CTA Jadwal Batch (dinamis tanpa bongkar LP saat Sold Out / Hide) */}
+      {/* Pilihan CTA Section (dinamis tanpa bongkar LP saat Sold Out / Hide) */}
       <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-soft/40 p-3">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <Select
             id="lp-cta-batch"
-            label="CTA Jadwal Batch (opsional — toggle Sold Out / Hide tanpa bongkar LP)"
+            label="CTA Section (opsional — toggle Sold Out / Hide tanpa bongkar LP)"
             value={ctaBatchId}
-            placeholder="Tidak pakai CTA Jadwal"
+            placeholder="Tidak pakai CTA Section"
             options={ctaOptions}
             disabled={saving}
             onChange={(val) => {
@@ -352,7 +352,7 @@ export function LpEditorView({
         {selectedCta ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-card px-2.5 py-2 text-[11px] text-ink-soft">
             <span>
-              Widget jadwal <strong className="font-mono text-ink">{selectedCta.batch_key}</strong> otomatis disisipkan saat publish.
+              CTA Section <strong className="font-mono text-ink">{selectedCta.batch_key}</strong> otomatis disisipkan saat publish.
             </span>
             <button
               type="button"
