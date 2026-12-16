@@ -647,11 +647,16 @@ describe('Landing Page & R2 Media Library API', () => {
       product_code: 'KM',
       name: 'CTA Kuliner',
       batch_key: 'cta-km-1',
-      sessions: [{ title: 'Sesi KM', checkout_url: 'https://orderonline.id/km', status: 'open' }],
+      sessions: [{ title: 'Sesi KM', checkout_url: 'https://checkout.brand.id/km', is_orderonline: true, status: 'open' }],
     })
     expect(ctaKmRes.status).toBe(201)
-    const ctaKm = (await readBody<{ data: { batch: { id: string; product_code: string } } }>(ctaKmRes)).data.batch
+    const ctaKm = (
+      await readBody<{ data: { batch: { id: string; product_code: string; sessions: Array<{ is_orderonline?: boolean }> } } }>(
+        ctaKmRes,
+      )
+    ).data.batch
     expect(ctaKm.product_code).toBe('KM')
+    expect(ctaKm.sessions[0]?.is_orderonline).toBe(true)
 
     // adv01 tidak boleh membuat CTA Section untuk produk BM yang bukan aksesnya
     const forbiddenCta = await call(adv01Token, 'POST', '/api/lp/cta-batches', {

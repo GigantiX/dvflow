@@ -270,6 +270,82 @@ export function buildCtaEmbedScriptSource(mediaBaseUrl = 'https://cdn.divination
   const MEDIA_BASE = ${JSON.stringify(base)};
   const STATIC_CSS = ${JSON.stringify(CTA_WIDGET_STATIC_CSS)};
   const TRACK_PREFIXES = ['utm_', 'fbclid', 'ttclid', 'gclid', 'msclkid'];
+  const OO_UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id'];
+
+  function decodeSafe(value) {
+    if (!value) return '';
+    try {
+      return decodeURIComponent(String(value).replace(/%(?![0-9a-fA-F]{2})/g, '%25'));
+    } catch {
+      return String(value);
+    }
+  }
+
+  function cleanTrackVal(value) {
+    if (!value) return '';
+    return String(value).replace(/[&<>";\\r\\n]/g, '').trim();
+  }
+
+  function getQueryParam(name) {
+    try {
+      const want = String(name).toLowerCase();
+      const sp = new URLSearchParams(window.location.search);
+      for (const [k, v] of sp.entries()) {
+        if (k.toLowerCase() === want && v) return cleanTrackVal(decodeSafe(v));
+      }
+    } catch {}
+    return '';
+  }
+
+  function getCookieVal(name) {
+    try {
+      const target = name + '=';
+      const parts = (document.cookie || '').split(';');
+      for (let i = 0; i < parts.length; i += 1) {
+        const c = parts[i].trim();
+        if (c.indexOf(target) === 0) {
+          return cleanTrackVal(decodeSafe(c.slice(target.length)));
+        }
+      }
+    } catch {}
+    return '';
+  }
+
+  function collectOrderOnlineParams() {
+    const out = {};
+    const fbclid = getQueryParam('fbclid');
+    if (fbclid) out.fbclid = fbclid;
+
+    const fbp = getCookieVal('_fbp') || getCookieVal('fbp') || getQueryParam('fbp');
+    if (fbp) out.fbp = fbp;
+
+    let fbc = getCookieVal('_fbc') || getCookieVal('fbc') || getQueryParam('fbc');
+    if (!fbc && fbclid) {
+      fbc = 'fb.1.' + Date.now() + '.' + fbclid;
+    }
+    if (fbc) out.fbc = fbc;
+
+    for (let i = 0; i < OO_UTM_KEYS.length; i += 1) {
+      const k = OO_UTM_KEYS[i];
+      const v = getQueryParam(k);
+      if (v) out[k] = v;
+    }
+    return out;
+  }
+
+  function buildOrderOnlineUrl(targetUrl) {
+    try {
+      const dest = new URL(targetUrl, window.location.href);
+      const params = collectOrderOnlineParams();
+      const keys = Object.keys(params);
+      for (let i = 0; i < keys.length; i += 1) {
+        dest.searchParams.set(keys[i], params[keys[i]]);
+      }
+      return dest.toString();
+    } catch {
+      return targetUrl;
+    }
+  }
 
   function forwardParams(targetUrl) {
     try {
@@ -332,11 +408,36 @@ export function buildCtaEmbedScriptSource(mediaBaseUrl = 'https://cdn.divination
     if (isSold) {
       container.appendChild(el('span', { class: 'dv-btn is-sold', 'aria-disabled': 'true' }, 'Kuota Penuh'));
     } else {
+      const isOo = session.is_orderonline === true;
       const label = (session.button_text || 'Daftar Sekarang').trim() + ' →';
-      const link = el('a', { class: 'dv-btn', href: forwardParams(session.checkout_url) }, label);
+      const initialHref = isOo ? buildOrderOnlineUrl(session.checkout_url) : forwardParams(session.checkout_url);
+      const attrs = {
+        class: isOo ? 'dv-btn oo-link' : 'dv-btn',
+        href: initialHref,
+      };
+      if (isOo) attrs['data-oo-link'] = 'true';
+      const link = el('a', attrs, label);
+
+      if (isOo) {
+        const syncOoHref = () => {
+          const next = buildOrderOnlineUrl(session.checkout_url);
+          if (next) link.setAttribute('href', next);
+        };
+        link.addEventListener('pointerdown', syncOoHref, { passive: true });
+        link.addEventListener('touchstart', syncOoHref, { passive: true });
+        link.addEventListener('auxclick', syncOoHref, { passive: true });
+        link.addEventListener('contextmenu', syncOoHref, { passive: true });
+        window.setTimeout(syncOoHref, 300);
+        window.setTimeout(syncOoHref, 1200);
+      }
+
       link.addEventListener('click', () => {
+        if (isOo) {
+          const next = buildOrderOnlineUrl(session.checkout_url);
+          if (next) link.setAttribute('href', next);
+        }
         try {
-          window.dispatchEvent(new CustomEvent('dv-cta-click', { detail: { batchKey: batchKey || '', sessionId: session.id || '', checkoutUrl: session.checkout_url || '' } }));
+          window.dispatchEvent(new CustomEvent('dv-cta-click', { detail: { batchKey: batchKey || '', sessionId: session.id || '', checkoutUrl: link.getAttribute('href') || session.checkout_url || '', isOrderOnline: isOo } }));
         } catch {}
       });
       container.appendChild(link);

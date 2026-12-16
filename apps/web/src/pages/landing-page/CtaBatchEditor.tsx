@@ -31,7 +31,16 @@ import {
 import { CtaCalendarModal } from './CtaCalendarModal'
 import { CtaLivePreview } from './CtaLivePreview'
 
-type EditableSession = CtaSessionDraftInput & { _uid: string }
+type EditableSession = CtaSessionDraftInput & { _uid: string; _ooTouched?: boolean }
+
+function isOrderOnlineHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase()
+    return host === 'orderonline.id' || host.endsWith('.orderonline.id')
+  } catch {
+    return false
+  }
+}
 
 const CTA_COLOR_PRESETS = [
   { hex: '#16a34a', label: 'Hijau' },
@@ -55,6 +64,7 @@ function emptySession(): EditableSession {
     badge_text: '',
     button_text: '',
     checkout_url: '',
+    is_orderonline: false,
     status: 'open',
     source_event_id: null,
   }
@@ -70,6 +80,7 @@ function fromCalendarEvent(ev: CalendarEventCandidate): EditableSession {
     badge_text: '',
     button_text: '',
     checkout_url: '',
+    is_orderonline: false,
     status: 'open',
     source_event_id: ev.id,
   }
@@ -146,6 +157,8 @@ export function CtaBatchEditor({
         badge_text: s.badge_text ?? '',
         button_text: s.button_text ?? '',
         checkout_url: s.checkout_url,
+        is_orderonline: s.is_orderonline === true,
+        _ooTouched: true,
         status: s.status,
         source_event_id: s.source_event_id,
       }))
@@ -251,6 +264,7 @@ export function CtaBatchEditor({
           badge_text: (s.badge_text ?? '').trim() || null,
           button_text: (s.button_text ?? '').trim() || null,
           checkout_url: s.checkout_url.trim(),
+          is_orderonline: s.is_orderonline === true,
           status: s.status,
           source_event_id: s.source_event_id ?? null,
         })),
@@ -585,19 +599,45 @@ export function CtaBatchEditor({
                         disabled={saving}
                         onChange={(val) => updateSession(index, { event_location: val })}
                       />
-                      <TextInput
-                        id={`cta-s-url-${index}`}
-                        label="Link Checkout (OrderOnline / Custom https://)"
-                        value={session.checkout_url}
-                        placeholder="https://orderonline.id/..."
-                        disabled={saving}
-                        error={
-                          session.checkout_url.trim() !== '' && !validateCtaCheckoutUrl(session.checkout_url)
-                            ? 'Wajib diawali https://'
-                            : null
-                        }
-                        onChange={(val) => updateSession(index, { checkout_url: val })}
-                      />
+                      <div>
+                        <TextInput
+                          id={`cta-s-url-${index}`}
+                          label="Link Checkout"
+                          value={session.checkout_url}
+                          placeholder="https://orderonline.id/..."
+                          disabled={saving}
+                          error={
+                            session.checkout_url.trim() !== '' && !validateCtaCheckoutUrl(session.checkout_url)
+                              ? 'Wajib diawali https://'
+                              : null
+                          }
+                          onChange={(val) => {
+                            const patch: Partial<EditableSession> = { checkout_url: val }
+                            if (!session._ooTouched && isOrderOnlineHost(val)) {
+                              patch.is_orderonline = true
+                            }
+                            updateSession(index, patch)
+                          }}
+                        />
+                        <label className="mt-1.5 inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ink">
+                          <input
+                            id={`cta-s-oo-${index}`}
+                            type="checkbox"
+                            checked={session.is_orderonline === true}
+                            disabled={saving}
+                            onChange={(e) =>
+                              updateSession(index, { is_orderonline: e.target.checked, _ooTouched: true })
+                            }
+                            className="h-4 w-4 accent-primary"
+                          />
+                          <span>
+                            Link OrderOnline{' '}
+                            <span className="font-normal text-ink-soft">
+                              (class <code className="font-mono text-[11px]">oo-link</code> + tracking UTM, fbp, fbc, fbclid)
+                            </span>
+                          </span>
+                        </label>
+                      </div>
                       <Select
                         id={`cta-s-status-${index}`}
                         label="Status Jadwal"

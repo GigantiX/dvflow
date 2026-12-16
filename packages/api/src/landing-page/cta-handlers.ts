@@ -101,7 +101,7 @@ type ProductAdvertiserRow = { product_id: string; advertiser_id: string }
 const BATCH_SELECT =
   'id,batch_key,advertiser_code,product_code,name,heading,subheading,default_button_text,accent_color,template_key,theme_mode,status,archived_at,created_by,updated_by,created_at,updated_at'
 const SESSION_SELECT =
-  'id,batch_id,sort_order,title,event_date_label,event_time_label,event_location,subtitle,price_label,original_price_label,badge_text,button_text,checkout_url,status,source_event_id,created_at,updated_at'
+  'id,batch_id,sort_order,title,event_date_label,event_time_label,event_location,subtitle,price_label,original_price_label,badge_text,button_text,checkout_url,is_orderonline,status,source_event_id,created_at,updated_at'
 const SETTINGS_SELECT = 'id,default_template_key,default_theme_mode,updated_by,updated_at'
 
 async function loadCtaDefaults(context: RouteContext): Promise<CtaGlobalDefaults> {
@@ -193,6 +193,7 @@ type ValidatedSessionInput = {
   badge_text: string | null
   button_text: string | null
   checkout_url: string
+  is_orderonline: boolean
   status: CtaSessionStatus
   source_event_id: string | null
 }
@@ -256,6 +257,7 @@ function parseSessionList(raw: unknown): ValidatedSessionInput[] {
       badge_text: trimOpt('badge_text', 60),
       button_text: trimOpt('button_text', 60),
       checkout_url: checkoutUrl,
+      is_orderonline: obj['is_orderonline'] === true,
       status: rawStatus,
       source_event_id: sourceEventId,
     })
@@ -586,6 +588,7 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
         badge_text: s.badge_text,
         button_text: s.button_text,
         checkout_url: s.checkout_url,
+        is_orderonline: s.is_orderonline,
         status: s.status,
         source_event_id: s.source_event_id,
       },
@@ -678,6 +681,7 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
         badge_text: s.badge_text,
         button_text: s.button_text,
         checkout_url: s.checkout_url,
+        is_orderonline: s.is_orderonline,
         status: s.status,
         source_event_id: s.source_event_id,
       },

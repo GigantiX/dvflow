@@ -42,6 +42,7 @@ export type CtaSessionItem = {
   badge_text: string | null
   button_text: string | null
   checkout_url: string
+  is_orderonline?: boolean
   status: CtaSessionStatus
   source_event_id: string | null
   created_at: string
@@ -87,6 +88,7 @@ export type CtaPublicSession = {
   badge_text: string | null
   button_text: string
   checkout_url: string
+  is_orderonline: boolean
   status: 'open' | 'sold_out'
 }
 
@@ -214,6 +216,7 @@ export function buildCtaPublicPayload(
     badge_text: string | null
     button_text: string | null
     checkout_url: string
+    is_orderonline?: boolean
     status: CtaSessionStatus
   }>,
   updatedAtIso: string,
@@ -234,6 +237,7 @@ export function buildCtaPublicPayload(
             badge_text: s.badge_text,
             button_text: (s.button_text ?? '').trim() || batch.default_button_text,
             checkout_url: s.checkout_url,
+            is_orderonline: s.is_orderonline === true,
             status: s.status === 'sold_out' ? 'sold_out' : 'open',
           }))
 

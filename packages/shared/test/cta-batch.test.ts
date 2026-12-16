@@ -92,6 +92,7 @@ describe('CTA Section domain & template helpers', () => {
           badge_text: 'Sisa 6 Kursi',
           button_text: 'Ambil Kursi',
           checkout_url: 'https://orderonline.id/s1',
+          is_orderonline: true,
           status: 'open',
         },
       ],
@@ -107,7 +108,9 @@ describe('CTA Section domain & template helpers', () => {
     expect(payload.sessions[0]?.location).toBe('Hotel Aston, Jakarta')
     expect(payload.sessions[0]?.badge_text).toBe('Sisa 6 Kursi')
     expect(payload.sessions[0]?.button_text).toBe('Ambil Kursi')
+    expect(payload.sessions[0]?.is_orderonline).toBe(true)
     expect(payload.sessions[1]?.button_text).toBe('Daftar Sekarang')
+    expect(payload.sessions[1]?.is_orderonline).toBe(false)
     expect(payload.sessions[1]?.status).toBe('sold_out')
     expect('price_label' in (payload.sessions[0] as Record<string, unknown>)).toBe(false)
   })
@@ -165,6 +168,11 @@ describe('CTA Section domain & template helpers', () => {
     expect(script).toContain('SOLD OUT')
     expect(script).toContain('dv-tpl-ticket')
     expect(script).toContain('dv-tpl-milestone')
+    expect(script).toContain('dv-btn oo-link')
+    expect(script).toContain('collectOrderOnlineParams')
+    expect(script).toContain('_fbp')
+    expect(script).toContain('_fbc')
+    expect(script).toContain('pointerdown')
     expect(script).not.toContain('tailwindcss')
   })
 })

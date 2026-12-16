@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 112 (`0001_extensions.sql` .. `20261217020000_lp_and_cta_product_scope.sql`)
-- **`public.schema_version()` tertinggi:** **116** (`20261217020000_lp_and_cta_product_scope.sql`)
+- **Total file migrasi:** 113 (`0001_extensions.sql` .. `20261217030000_cta_session_orderonline_tracking.sql`)
+- **`public.schema_version()` tertinggi:** **117** (`20261217030000_cta_session_orderonline_tracking.sql`)
 - **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -39,7 +39,7 @@
 | `follow_up_templates` | `20261114095000_follow_up_templates.sql`#L24 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L18 (2x) |
 | `landing_pages` | `20261216100000_landing_pages_and_media.sql`#L74 | `20261217020000_lp_and_cta_product_scope.sql`#L16 (3x) |
 | `lp_cta_batches` | `20261216120000_lp_archive_and_cta_batches.sql`#L15 | `20261217020000_lp_and_cta_product_scope.sql`#L34 (3x) |
-| `lp_cta_sessions` | `20261216120000_lp_archive_and_cta_batches.sql`#L60 | `20261216140000_cta_templates_and_schedule_fields.sql`#L29 (2x) |
+| `lp_cta_sessions` | `20261216120000_lp_archive_and_cta_batches.sql`#L60 | `20261217030000_cta_session_orderonline_tracking.sql`#L13 (3x) |
 | `lp_cta_settings` | `20261216140000_cta_templates_and_schedule_fields.sql`#L40 | `20261216140000_cta_templates_and_schedule_fields.sql`#L63 (1x) |
 | `lp_media_assets` | `20261216100000_landing_pages_and_media.sql`#L37 | `20261216100000_landing_pages_and_media.sql`#L67 (1x) |
 | `order_follow_up_marks` | `20261114095000_follow_up_templates.sql`#L46 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L49 (2x) |
@@ -178,7 +178,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261217020000_lp_and_cta_product_scope.sql` | L10-L11 | 84x | `()` |
+| `schema_version` | `20261217030000_cta_session_orderonline_tracking.sql` | L10-L11 | 85x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

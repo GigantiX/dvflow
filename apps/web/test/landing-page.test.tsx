@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildCtaEmbedScriptSource } from '@dvflow/shared'
 import { canAccessPath } from '../src/lib/roles'
 import { ProductScopeContext, type ProductScope } from '../src/layout/ProductScope'
 import { CtaJadwalPage } from '../src/pages/landing-page/CtaJadwalPage'
@@ -309,6 +310,16 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     expect(screen.getByDisplayValue('10:00 WIB')).toBeTruthy()
     expect(screen.getByDisplayValue('Hotel Aston, Jakarta')).toBeTruthy()
     expect(screen.getByTestId('cta-live-preview-host')).toBeTruthy()
+
+    // Label disederhanakan menjadi "Link Checkout" + checklist Link OrderOnline
+    const checkoutInput = screen.getByLabelText('Link Checkout') as HTMLInputElement
+    const ooCheckbox = screen.getByLabelText(/Link OrderOnline/i) as HTMLInputElement
+    expect(ooCheckbox.checked).toBe(false)
+    fireEvent.change(checkoutInput, { target: { value: 'https://divination.orderonline.id/kelas-shopee' } })
+    expect(ooCheckbox.checked).toBe(true)
+    // User tetap bebas meng-uncheck atau mencentang manual untuk custom domain
+    fireEvent.click(ooCheckbox)
+    expect(ooCheckbox.checked).toBe(false)
   })
 
   it('tetap mengizinkan hapus gambar yang dipakai banyak LP dengan daftar LP scrollable maks 7 baris', async () => {
@@ -625,5 +636,99 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '+ Section CTA Manual' }))
     expect((await screen.findByText('KM — Kuliner Mastery')).id).toBe('cta-manual-product-locked')
+  })
+
+  it('embed.js memasang class oo-link & meneruskan fbclid, fbp, fbc, dan UTM secara real-time di dalam Shadow DOM', async () => {
+    const originalFetch = globalThis.fetch
+    const prevHref = window.location.href
+    window.history.replaceState({}, '', '/01/kelas?fbclid=IwARAbC123=&utm_source=meta&utm_campaign=promo_des')
+    document.cookie = '_fbp=fb.1.1700000000.999; path=/'
+
+    const mockFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          version: 2,
+          batch_key: 'oo-test',
+          status: 'active',
+          template_key: 'card-clean',
+          theme_mode: 'light',
+          heading: 'Pilih Jadwal',
+          subheading: null,
+          accent_color: '#16a34a',
+          updated_at: '2026-12-17T00:00:00Z',
+          sessions: [
+            {
+              id: 's-oo',
+              title: 'Sesi OO',
+              date_label: null,
+              time_label: null,
+              location: null,
+              subtitle: null,
+              badge_text: null,
+              button_text: 'Daftar OO',
+              checkout_url: 'https://checkout.brand.id/daftar?coupon=VIP',
+              is_orderonline: true,
+              status: 'open',
+            },
+            {
+              id: 's-biasa',
+              title: 'Sesi Non-OO',
+              date_label: null,
+              time_label: null,
+              location: null,
+              subtitle: null,
+              badge_text: null,
+              button_text: 'Daftar Biasa',
+              checkout_url: 'https://wa.me/628111',
+              is_orderonline: false,
+              status: 'open',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', mockFetch)
+
+    const host = document.createElement('div')
+    host.setAttribute('data-dv-cta', 'oo-test')
+    document.body.appendChild(host)
+
+    try {
+      const source = buildCtaEmbedScriptSource('https://cdn.divination.my.id')
+      // Jalankan skrip embed persis seperti di browser LP
+      new Function(source)()
+
+      await waitFor(() => {
+        expect(host.shadowRoot?.querySelector('a.oo-link')).toBeTruthy()
+      })
+
+      const ooLink = host.shadowRoot!.querySelector('a.oo-link') as HTMLAnchorElement
+      const nonOoLinks = Array.from(host.shadowRoot!.querySelectorAll('a.dv-btn')).filter(
+        (el) => !el.classList.contains('oo-link'),
+      )
+      expect(ooLink.getAttribute('data-oo-link')).toBe('true')
+      expect(nonOoLinks).toHaveLength(1)
+
+      const url1 = new URL(ooLink.getAttribute('href')!)
+      expect(url1.searchParams.get('coupon')).toBe('VIP')
+      expect(url1.searchParams.get('fbclid')).toBe('IwARAbC123=')
+      expect(url1.searchParams.get('fbp')).toBe('fb.1.1700000000.999')
+      expect(url1.searchParams.get('fbc')).toMatch(/^fb\.1\.\d+\.IwARAbC123=$/)
+      expect(url1.searchParams.get('utm_source')).toBe('meta')
+      expect(url1.searchParams.get('utm_campaign')).toBe('promo_des')
+
+      // Simulasikan Meta Pixel baru selesai menulis cookie _fbc setelah render -> pointerdown wajib menyegarkan href!
+      document.cookie = '_fbc=fb.1.1700000123.IwARAbC123=; path=/'
+      ooLink.dispatchEvent(new Event('pointerdown'))
+      const url2 = new URL(ooLink.getAttribute('href')!)
+      expect(url2.searchParams.get('fbc')).toBe('fb.1.1700000123.IwARAbC123=')
+    } finally {
+      host.remove()
+      document.cookie = '_fbp=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+      document.cookie = '_fbc=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+      window.history.replaceState({}, '', prevHref)
+      vi.stubGlobal('fetch', originalFetch)
+    }
   })
 })

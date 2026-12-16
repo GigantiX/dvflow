@@ -120,6 +120,7 @@ export type CtaSessionDraftInput = {
   badge_text?: string | null
   button_text?: string | null
   checkout_url: string
+  is_orderonline?: boolean
   status: CtaSessionStatus
   source_event_id?: string | null
 }

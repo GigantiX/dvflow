@@ -565,6 +565,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="text-[13px] font-semibold text-ink">{session.title}</p>
+                              {session.is_orderonline ? <Badge tone="primary">OrderOnline</Badge> : null}
                               {!isEditingBadge ? (
                                 batch.can_edit ? (
                                   <button
