@@ -17,7 +17,7 @@
   # ada skrip inline. `style-src 'unsafe-inline'` diperlukan karena beberapa
   # komponen memakai atribut style (mis. ukuran spinner/skeleton).
   # `connect-src` mengizinkan Supabase project (baca langsung dari browser, K41).
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://media.divination.my.id; font-src 'self'; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.divination.my.id; font-src 'self'; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
 
 # Aset aplikasi memakai nama ber-hash (index-xxxx.js/css), jadi aman di-cache lama.
 # Jangan memakai `/assets/*`: Cloudflare MENGGABUNGKAN header dari beberapa rule

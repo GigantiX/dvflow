@@ -73,7 +73,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
           locked_advertiser_code: null,
           can_manage_all: true,
           public_base_url: 'https://lp.divination.my.id',
-          media_base_url: 'https://media.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
         }
       }
       if (path.startsWith('/api/lp/media')) {
@@ -82,7 +82,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
             {
               id: 'm-1',
               r2_key: 'media/sample.webp',
-              url: 'https://media.divination.my.id/media/sample.webp',
+              url: 'https://cdn.divination.my.id/media/sample.webp',
               sha256: 'a'.repeat(64),
               title: 'Banner Shopee',
               original_filename: 'banner.webp',
@@ -103,7 +103,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
           page_size: 50,
           uploaders: [{ id: 'u-1', display_name: 'Zul', username: 'zul', count: 1 }],
           can_manage_all: true,
-          media_base_url: 'https://media.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
         }
       }
       throw new Error(`Unexpected path: ${path}`)
@@ -201,7 +201,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
               status: 'active',
               archived_at: null,
               embed_code: '<div data-dv-cta="shopee-b15"></div>',
-              json_url: 'https://media.divination.my.id/cta/shopee-b15.json',
+              json_url: 'https://cdn.divination.my.id/cta/shopee-b15.json',
               open_count: 1,
               sold_out_count: 0,
               hidden_count: 0,
@@ -237,7 +237,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
           locked_advertiser_code: null,
           can_manage_all: true,
           public_base_url: 'https://lp.divination.my.id',
-          media_base_url: 'https://media.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
         }
       }
       throw new Error(`Unexpected path: ${path}`)

@@ -264,7 +264,7 @@ export const CTA_WIDGET_STATIC_CSS = `
  * yang di-deploy ke `https://lp.divination.my.id/cta/embed.js`.
  * Aman ditempel di Scalev, OrderOnline, Berdu, WordPress, Wix, maupun HTML custom.
  */
-export function buildCtaEmbedScriptSource(mediaBaseUrl = 'https://media.divination.my.id'): string {
+export function buildCtaEmbedScriptSource(mediaBaseUrl = 'https://cdn.divination.my.id'): string {
   const base = mediaBaseUrl.replace(/\/+$/, '')
   return `(() => {
   const MEDIA_BASE = ${JSON.stringify(base)};

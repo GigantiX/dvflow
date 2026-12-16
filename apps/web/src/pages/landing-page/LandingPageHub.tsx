@@ -61,7 +61,7 @@ export function LandingPageHub() {
   const [ctaBatches, setCtaBatches] = useState<LpCtaBatchOption[]>([])
   const [lockedAdvCode, setLockedAdvCode] = useState<string | null>(null)
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://lp.divination.my.id')
-  const [mediaBaseUrl, setMediaBaseUrl] = useState('https://media.divination.my.id')
+  const [mediaBaseUrl, setMediaBaseUrl] = useState('https://cdn.divination.my.id')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)

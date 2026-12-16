@@ -61,9 +61,9 @@ export type Env = {
   WA_SEND_DELAY_MS?: string
   /** Commit deploy Cloudflare Pages; dipakai sebagai versi cache aset skrip QR. */
   CF_PAGES_COMMIT_SHA?: string
-  /** Binding R2 bucket untuk Galeri Media Landing Page (`divination-lp-media`). */
+  /** Binding R2 bucket untuk Galeri Media Landing Page & CTA JSON (`cdn-divination`). */
   LP_MEDIA_BUCKET?: R2BucketLike
-  /** Base URL publik CDN gambar R2, mis. `https://media.divination.my.id`. */
+  /** Base URL publik CDN gambar R2, mis. `https://cdn.divination.my.id`. */
   LP_MEDIA_BASE_URL?: string
   /** Base URL publik Landing Page, mis. `https://lp.divination.my.id`. */
   LP_PUBLIC_BASE_URL?: string

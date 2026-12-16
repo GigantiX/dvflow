@@ -34,8 +34,8 @@ describe('landing-page domain helpers', () => {
     expect(buildLpPublicUrl('https://lp.divination.my.id/', '01', 'shopee-jakarta')).toBe(
       'https://lp.divination.my.id/01/shopee-jakarta',
     )
-    expect(buildLpMediaUrl('https://media.divination.my.id/', '/media/abc.webp')).toBe(
-      'https://media.divination.my.id/media/abc.webp',
+    expect(buildLpMediaUrl('https://cdn.divination.my.id/', '/media/abc.webp')).toBe(
+      'https://cdn.divination.my.id/media/abc.webp',
     )
     expect(buildLpRepoFilePath('01', 'shopee-jakarta')).toBe('public/01/shopee-jakarta/index.html')
   })
@@ -90,7 +90,7 @@ describe('landing-page domain helpers', () => {
           ],
         },
       },
-      'https://media.divination.my.id',
+      'https://cdn.divination.my.id',
     )
 
     expect(html).toContain('<title>Kelas Shopee &lt;Jakarta&gt;</title>')
@@ -98,10 +98,10 @@ describe('landing-page domain helpers', () => {
     expect(html).toContain('background: #111111;')
     expect(html).toContain('fbq("init","123")')
     expect(html).toContain(
-      '<img src="https://media.divination.my.id/media/first.webp" alt="Hero Banner" loading="eager" fetchpriority="high" decoding="async" />',
+      '<img src="https://cdn.divination.my.id/media/first.webp" alt="Hero Banner" loading="eager" fetchpriority="high" decoding="async" />',
     )
     expect(html).toContain(
-      '<img src="https://media.divination.my.id/media/second.png" alt="Testimoni" loading="lazy" decoding="async" />',
+      '<img src="https://cdn.divination.my.id/media/second.png" alt="Testimoni" loading="lazy" decoding="async" />',
     )
     expect(html.indexOf('media/first.webp')).toBeLessThan(html.indexOf('media/second.png'))
   })
@@ -114,7 +114,7 @@ describe('landing-page domain helpers', () => {
         htmlContent: '<html><head></head><body>OK</body></html>',
         pixelCode: '<script>ttq.page()</script>',
       },
-      'https://media.divination.my.id',
+      'https://cdn.divination.my.id',
     )
     expect(htmlOut).toContain('ttq.page()')
     expect(htmlOut).toContain('<body>OK</body>')
@@ -158,7 +158,7 @@ describe('landing-page domain helpers', () => {
         htmlContent: '<html><head></head><body><button>Custom CTA</button></body></html>',
         pixelCode: serializedNoEvents,
       },
-      'https://media.divination.my.id',
+      'https://cdn.divination.my.id',
     )
     expect(htmlNoEvents).toContain("fbq('init', '123456789012345');")
     expect(htmlNoEvents).not.toContain("fbq('track'")

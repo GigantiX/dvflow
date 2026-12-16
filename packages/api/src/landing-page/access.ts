@@ -34,7 +34,7 @@ export function assertCanEditLpResource(actor: UserRow, ownerId: string | null, 
 
 export function lpMediaBaseUrl(env: Env): string {
   const configured = (env.LP_MEDIA_BASE_URL ?? '').trim()
-  return configured !== '' ? configured.replace(/\/+$/, '') : 'https://media.divination.my.id'
+  return configured !== '' ? configured.replace(/\/+$/, '') : 'https://cdn.divination.my.id'
 }
 
 export function lpPublicBaseUrl(env: Env): string {

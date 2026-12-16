@@ -129,7 +129,7 @@ async function setup() {
   const { api } = await createTestApi(state, {
     env: {
       LP_MEDIA_BUCKET: r2.bucket,
-      LP_MEDIA_BASE_URL: 'https://media.divination.my.id',
+      LP_MEDIA_BASE_URL: 'https://cdn.divination.my.id',
       LP_PUBLIC_BASE_URL: 'https://lp.divination.my.id',
       LP_GITHUB_TOKEN: 'ghp_test_token',
       LP_GITHUB_REPO: 'GigantiX/dvflow',
@@ -174,7 +174,7 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(up1.status).toBe(201)
     const body1 = await readBody<{ data: { asset: { id: string; url: string; r2_key: string }; deduplicated: boolean } }>(up1)
     expect(body1.data.deduplicated).toBe(false)
-    expect(body1.data.asset.url).toMatch(/^https:\/\/media\.divination\.my\.id\/media\/[0-9a-f]{64}\.png$/)
+    expect(body1.data.asset.url).toMatch(/^https:\/\/cdn\.divination\.my\.id\/media\/[0-9a-f]{64}\.png$/)
     expect(r2.objects.size).toBe(1)
 
     // Upload gambar identik oleh adv02 -> deduplikasi otomatis (hemat memori R2)
@@ -265,8 +265,8 @@ describe('Landing Page & R2 Media Library API', () => {
 
     // Pastikan HTML hasil rakitan di-commit ke public/01/shopee-jakarta/index.html lengkap dengan <img src> R2 & Pixel
     const committedHtml = gh.files.get('public/01/shopee-jakarta/index.html') ?? ''
-    expect(committedHtml).toContain(`https://media.divination.my.id/${img1.r2_key}`)
-    expect(committedHtml).toContain(`https://media.divination.my.id/${img2.r2_key}`)
+    expect(committedHtml).toContain(`https://cdn.divination.my.id/${img1.r2_key}`)
+    expect(committedHtml).toContain(`https://cdn.divination.my.id/${img2.r2_key}`)
     expect(committedHtml.indexOf(img1.r2_key)).toBeLessThan(committedHtml.indexOf(img2.r2_key))
     expect(committedHtml).toContain('fbq("track","PageView")')
 

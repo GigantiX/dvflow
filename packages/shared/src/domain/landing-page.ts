@@ -1,6 +1,6 @@
 /**
  * Aturan bisnis murni untuk fitur Landing Page (`lp.divination.my.id/<kodepengiklan>/<slug>`)
- * & Galeri Media R2 (`media.divination.my.id`).
+ * & Galeri Media R2 (`cdn.divination.my.id`).
  *
  * Tanpa dependensi runtime / I/O agar dapat dipakai identik di backend API, frontend preview,
  * dan unit test.

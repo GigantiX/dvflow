@@ -155,13 +155,13 @@ describe('CTA Section domain & template helpers', () => {
         ctaStickyEnabled: true,
         publicBaseUrl: 'https://lp.divination.my.id',
       },
-      'https://media.divination.my.id',
+      'https://cdn.divination.my.id',
     )
     expect(imgHtml).toContain('data-dv-cta="shopee-b15"')
     expect(imgHtml).toContain('https://lp.divination.my.id/cta/embed.js')
 
-    const script = buildCtaEmbedScriptSource('https://media.divination.my.id')
-    expect(script).toContain('https://media.divination.my.id')
+    const script = buildCtaEmbedScriptSource('https://cdn.divination.my.id')
+    expect(script).toContain('https://cdn.divination.my.id')
     expect(script).toContain('SOLD OUT')
     expect(script).toContain('dv-tpl-ticket')
     expect(script).toContain('dv-tpl-milestone')
