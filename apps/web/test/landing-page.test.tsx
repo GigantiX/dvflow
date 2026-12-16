@@ -127,11 +127,12 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
     expect(await screen.findByText('Banner Shopee')).toBeTruthy()
 
-    // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> Modal Pilih Metode
+    // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> Dialog 2 pilihan (LP Gambar & LP HTML)
     fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))
     fireEvent.click(screen.getByRole('button', { name: '+ Buat Landing Page' }))
-    expect(await screen.findByText('Buat Landing Page — Pilih Metode')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /LP HTML Code/i }))
+    expect(await screen.findByRole('dialog', { name: 'Buat Landing Page' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /LP Gambar/i })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /LP HTML/i }))
 
     await waitFor(() => {
       expect(screen.getByText('Buat Landing Page Baru')).toBeTruthy()

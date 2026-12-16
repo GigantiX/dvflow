@@ -537,36 +537,65 @@ export function LandingPageHub() {
         </Card>
       )}
 
-      {/* Modal Create Page: Pilih Metode LP Gambar atau LP HTML Code */}
+      {/* Modal Create Page: 1 dialog berisi 2 kartu pilihan berdampingan (LP Gambar & LP HTML) */}
       <Modal
         open={createPickerOpen}
-        title="Buat Landing Page — Pilih Metode"
+        title="Buat Landing Page"
+        size="lg"
         onClose={() => setCreatePickerOpen(false)}
       >
-        <div className="flex flex-col gap-3">
-          <p className="text-[12px] text-ink-soft">
-            Pilih metode pembuatan LP yang ingin digunakan. Keduanya menghasilkan halaman statis cepat di{' '}
-            <code className="font-mono">{publicBaseUrl.replace(/^https?:\/\//, '')}</code> dan mendukung Tracking Pixel serta CTA Section.
-          </p>
+        <div className="grid gap-4 pt-1 sm:grid-cols-2">
           <button
             type="button"
             onClick={() => startCreate('image')}
-            className="rounded-lg border border-line bg-card p-3.5 text-left transition-colors hover:border-primary hover:bg-primary/5"
+            className="group flex flex-col justify-between gap-5 rounded-xl border-2 border-line bg-card p-5 text-left transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/[0.03] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/40"
           >
-            <p className="text-[14px] font-bold text-ink">LP Gambar (Galeri R2)</p>
-            <p className="mt-0.5 text-[12px] text-ink-soft">
-              Pilih & urutkan gambar dari Cloudflare R2. Link CDN gambar dan HTML dirakit otomatis di balik layar.
-            </p>
+            <div className="flex flex-col gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-white">
+                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <circle cx="9" cy="9" r="1.75" />
+                  <path d="m21 15-4.5-4.5a2 2 0 0 0-2.83 0L6 18" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-[16px] font-bold text-ink">LP Gambar</h3>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">
+                  Susun &amp; urutkan gambar dari Galeri R2. Link CDN dan kode HTML dirakit otomatis.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-line/80 pt-3 text-[13px] font-semibold text-primary">
+              <span>Buat LP Gambar</span>
+              <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+            </div>
           </button>
+
           <button
             type="button"
             onClick={() => startCreate('html')}
-            className="rounded-lg border border-line bg-card p-3.5 text-left transition-colors hover:border-primary hover:bg-primary/5"
+            className="group flex flex-col justify-between gap-5 rounded-xl border-2 border-line bg-card p-5 text-left transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/[0.03] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/40"
           >
-            <p className="text-[14px] font-bold text-ink">LP HTML Code</p>
-            <p className="mt-0.5 text-[12px] text-ink-soft">
-              Paste langsung kode HTML custom Anda untuk dipublish ke Cloudflare Pages.
-            </p>
+            <div className="flex flex-col gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-soft text-ink transition-colors group-hover:bg-primary group-hover:text-white">
+                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="16 18 22 12 16 6" />
+                  <polyline points="8 6 2 12 8 18" />
+                  <line x1="14" y1="4" x2="10" y2="20" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-[16px] font-bold text-ink">LP HTML</h3>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">
+                  Paste langsung kode HTML custom Anda untuk dipublish ke{' '}
+                  <span className="font-mono text-[12px] text-ink">{publicBaseUrl.replace(/^https?:\/\//, '')}</span>.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-line/80 pt-3 text-[13px] font-semibold text-primary">
+              <span>Buat LP HTML</span>
+              <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+            </div>
           </button>
         </div>
       </Modal>
