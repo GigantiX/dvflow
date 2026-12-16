@@ -21,9 +21,10 @@ import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 
-function priorityBadge(priority: number) {
+function priorityBadge(priority: number, triggerSource?: string) {
   if (priority <= 10) return <Badge tone="success">Prioritas #1 · Paid</Badge>
   if (priority <= 20) return <Badge tone="warning">Prioritas #2 · Pending</Badge>
+  if (triggerSource === 'broadcast') return <Badge tone="neutral">Prioritas #3 · Broadcast</Badge>
   return <Badge tone="neutral">Prioritas #3 · Massal</Badge>
 }
 
@@ -559,8 +560,14 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[13px] font-bold text-ink">{item.customer_name ?? item.order_id}</span>
                     <Badge tone="primary">{item.product_code}</Badge>
-                    <Badge tone="neutral">F{item.slot}</Badge>
-                    {priorityBadge(item.priority)}
+                    {item.slot === 0 || item.trigger_source === 'broadcast' ? (
+                      <Badge tone="primary">
+                        Broadcast{item.broadcast_title ? ` · ${item.broadcast_title}` : ''}
+                      </Badge>
+                    ) : (
+                      <Badge tone="neutral">F{item.slot}</Badge>
+                    )}
+                    {priorityBadge(item.priority, item.trigger_source)}
                     {statusBadge(item.status)}
                   </div>
                   <p className="mt-1 text-[12px] text-ink-soft">

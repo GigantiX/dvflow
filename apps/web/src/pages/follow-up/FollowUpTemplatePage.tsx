@@ -24,6 +24,7 @@ import { ErrorState } from '../../ui/Feedback'
 import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
+import { BroadcastPanel } from './BroadcastPanel'
 import { FonnteDevicePanel } from './FonnteDevicePanel'
 import { FollowUpQueuePanel } from './FollowUpQueuePanel'
 
@@ -46,7 +47,7 @@ export function FollowUpTemplatePage() {
   const scopedProductCode = productScope !== null && productScope.chosen ? productScope.code : ''
   const isProductLocked = productScope !== null && productScope.chosen && scopedProductCode !== ''
 
-  const [activeTab, setActiveTab] = useState<'templates' | 'fonnte' | 'queue'>('templates')
+  const [activeTab, setActiveTab] = useState<'templates' | 'fonnte' | 'broadcast' | 'queue'>('templates')
   const [products, setProducts] = useState<ProductRow[] | null>(null)
   const [productCode, setProductCode] = useState(() => scopedProductCode)
   const [advertiserCode, setAdvertiserCode] = useState('')
@@ -242,7 +243,7 @@ export function FollowUpTemplatePage() {
     <>
       <PageHeader
         title="WA Gateway"
-        description="Pengiriman WhatsApp Follow-Up khusus pendaftar & peserta order — kelola nomor WA pengirim (Fonnte), 6 template F1–F6, dan antrean otomatis."
+        description="Pengiriman WhatsApp Follow-Up & Broadcast khusus pendaftar/peserta order — kelola nomor WA pengirim (Fonnte), 6 template F1–F6, broadcast manual, dan antrean otomatis."
       />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-soft/60 px-3 py-2 text-[12px] text-ink-soft">
@@ -282,6 +283,17 @@ export function FollowUpTemplatePage() {
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('broadcast')}
+          className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-colors ${
+            activeTab === 'broadcast'
+              ? 'bg-primary text-white'
+              : 'border border-line bg-card text-ink-soft hover:text-ink'
+          }`}
+        >
+          Broadcast Manual
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('queue')}
           className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-colors ${
             activeTab === 'queue'
@@ -295,6 +307,14 @@ export function FollowUpTemplatePage() {
 
       {activeTab === 'fonnte' ? (
         <FonnteDevicePanel />
+      ) : activeTab === 'broadcast' ? (
+        <BroadcastPanel
+          productCode={productCode}
+          isProductLocked={isProductLocked}
+          productOptions={productOptions}
+          onChangeProduct={setProductCode}
+          onOpenQueue={() => setActiveTab('queue')}
+        />
       ) : activeTab === 'queue' ? (
         <FollowUpQueuePanel defaultProductCode={productCode} />
       ) : (

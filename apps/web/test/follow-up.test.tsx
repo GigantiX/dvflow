@@ -529,4 +529,151 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect((screen.getByLabelText('Device Token Fonnte') as HTMLInputElement).type).toBe('password')
     expect(screen.getByLabelText('Nama Nomor WA (Punya Siapa)')).toBeDefined()
   })
+
+  it('WA Gateway -> tab Broadcast Manual mengikuti Product Scope, mendukung banyak batch, sesi/semua sesi, paid/unpaid/both, dry-run & enqueue', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([
+      { code: 'MTIX', name: 'Master Tiktok Indonesia', active: true },
+      { code: 'KMXX', name: 'Kuliner Mastery', active: true },
+    ])
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          templates: [],
+          default_templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          products: [
+            { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+            { code: 'KMXX', name: 'Kuliner Mastery' },
+          ],
+          sessions: [
+            { code: 'S1', name: 'Sesi 1' },
+            { code: 'S2', name: 'Sesi 2' },
+          ],
+          batches: ['60', '59', '58'],
+          summary_by_product: [
+            {
+              product_code: 'MTIX',
+              product_name: 'Master Tiktok Indonesia',
+              min_delay_seconds: 15,
+              max_delay_seconds: 25,
+              is_paused: false,
+              next_allowed_at: null,
+              queued_count: 0,
+              processing_count: 0,
+              sent_today_count: 0,
+              failed_count: 0,
+            },
+          ],
+          auto_rules: [],
+          items: [],
+        }
+      }
+      if (path === '/api/follow-up/broadcast' && options?.method === 'POST') {
+        const body = options.body as { dry_run?: boolean }
+        if (body.dry_run) {
+          return {
+            dry_run: true,
+            product_code: 'MTIX',
+            product_name: 'Master Tiktok Indonesia',
+            matched_count: 14,
+            eligible_count: 12,
+            invalid_phone_count: 1,
+            skipped_duplicate_phone_count: 1,
+            by_batch: [
+              { batch: '60', count: 7 },
+              { batch: '59', count: 5 },
+            ],
+            preview_message: 'Halo Budi Santoso, acara dimulai pukul 09.00 WIB.',
+            sample: [
+              {
+                order_id: 'MTIX-1',
+                name: 'Budi Santoso',
+                phone: '08123456789',
+                product_code: 'MTIX',
+                batch: '60',
+                session: 'Sesi - 1',
+                city: 'Jakarta',
+                app_status: 'Paid',
+              },
+            ],
+          }
+        }
+        return {
+          dry_run: false,
+          broadcast_id: 'bc-123',
+          product_code: 'MTIX',
+          title: 'Info Jam Mulai',
+          enqueued_count: 12,
+          by_batch: [],
+          skipped_duplicate_phone_count: 1,
+          invalid_phone_count: 1,
+        }
+      }
+      return {}
+    })
+
+    const lockedScope: ProductScope = {
+      code: 'MTIX',
+      chosen: true,
+      chosenAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+      options: [{ value: 'MTIX', label: 'MTIX — Master Tiktok Indonesia', name: 'Master Tiktok Indonesia' }],
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+      choose: vi.fn(),
+      selectedLabel: 'Master Tiktok Indonesia',
+      pickerOpen: false,
+      openPicker: vi.fn(),
+      closePicker: vi.fn(),
+      configBypass: false,
+      openConfigBypass: vi.fn(),
+    }
+
+    render(
+      <ProductScopeContext.Provider value={lockedScope}>
+        <FollowUpTemplatePage />
+      </ProductScopeContext.Provider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Broadcast Manual' }))
+
+    expect(await screen.findByText('Broadcast Manual WhatsApp')).toBeDefined()
+    // Produk terkunci ke scope global MTIX.
+    expect((screen.getByLabelText('1. Produk') as HTMLSelectElement).disabled).toBe(true)
+
+    // Pilih banyak batch (60 & 59), pilih sesi S1, dan pilih Keduanya (Paid & Pending).
+    fireEvent.click(await screen.findByRole('button', { name: /Batch 60/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Batch 59/ }))
+    fireEvent.click(screen.getByRole('button', { name: /S1 — Sesi 1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Keduanya \(Paid & Pending\)/ }))
+    fireEvent.change(screen.getByLabelText('Isi Pesan Broadcast'), {
+      target: { value: 'Halo {nama}, acara dimulai pukul 09.00 WIB.' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Penerima' }))
+    const sendBtn = await screen.findByRole('button', { name: 'Masukkan 12 Penerima ke Antrean' })
+    expect(sendBtn).toBeDefined()
+
+    fireEvent.click(sendBtn)
+    expect(await screen.findByText('12 pesan broadcast berhasil masuk antrean MTIX!')).toBeDefined()
+    expect(authorizedRequest).toHaveBeenCalledWith(
+      '/api/follow-up/broadcast',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({
+          product_code: 'MTIX',
+          batches: ['60', '59'],
+          sessions: ['S1'],
+          payment_status: 'both',
+          dry_run: false,
+        }),
+      }),
+    )
+  })
 })

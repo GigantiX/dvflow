@@ -257,7 +257,9 @@ export type FollowUpQueueItem = {
   order_id: string
   slot: number
   priority: number
-  trigger_source: 'auto_paid' | 'auto_pending' | 'bulk' | 'manual'
+  trigger_source: 'auto_paid' | 'auto_pending' | 'bulk' | 'manual' | 'broadcast'
+  broadcast_id?: string | null
+  broadcast_title?: string | null
   expected_order_status: string | null
   status: 'queued' | 'processing' | 'sent' | 'failed' | 'cancelled'
   scheduled_at: string
@@ -276,6 +278,8 @@ export type FollowUpQueueItem = {
 
 export type FollowUpQueueOverview = {
   products: Array<{ code: string; name: string }>
+  sessions?: Array<{ code: string; name: string }>
+  batches?: string[]
   summary_by_product: FollowUpQueueProductSummary[]
   auto_rules: FollowUpAutoRuleItem[]
   items: FollowUpQueueItem[]
@@ -369,5 +373,62 @@ export function cancelProductFollowUpQueue(productCode: string): Promise<{ cance
   return authorizedRequest('/api/follow-up/queue/cancel-product', {
     method: 'POST',
     body: { product_code: productCode },
+  })
+}
+
+export type BroadcastPaymentStatus = 'paid' | 'unpaid' | 'both'
+
+export type BroadcastBatchCount = {
+  batch: string
+  count: number
+}
+
+export type BroadcastDryRunResult = {
+  dry_run: true
+  product_code: string
+  product_name: string
+  matched_count: number
+  eligible_count: number
+  invalid_phone_count: number
+  skipped_duplicate_phone_count: number
+  by_batch: BroadcastBatchCount[]
+  preview_message: string | null
+  sample: Array<{
+    order_id: string
+    name: string | null
+    phone: string | null
+    product_code: string | null
+    batch: string | null
+    session: string
+    city: string | null
+    app_status: string | null
+  }>
+}
+
+export type BroadcastCommitResult = {
+  dry_run: false
+  broadcast_id: string
+  product_code: string
+  title: string | null
+  enqueued_count: number
+  by_batch: BroadcastBatchCount[]
+  skipped_duplicate_phone_count: number
+  invalid_phone_count: number
+}
+
+export function sendFollowUpBroadcast(payload: {
+  product_code: string
+  batches?: string[]
+  sessions?: string[]
+  payment_status: BroadcastPaymentStatus
+  city?: string
+  dedupe_by_phone?: boolean
+  title?: string
+  message: string
+  dry_run?: boolean
+}): Promise<BroadcastDryRunResult | BroadcastCommitResult> {
+  return authorizedRequest('/api/follow-up/broadcast', {
+    method: 'POST',
+    body: payload,
   })
 }

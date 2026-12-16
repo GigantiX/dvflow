@@ -488,4 +488,197 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     expect(cfg?.['max_delay_seconds']).toBe(25)
     expect(typeof cfg?.['next_allowed_at']).toBe('string')
   })
+
+  it('Broadcast Manual: 1 produk + banyak batch, filter sesi & paid/unpaid/both, dedupe nomor WA, masuk queue slot=0 + random-delay tanpa ubah marks F1-F6', async () => {
+    const sentMessages: Array<{ target: string; message: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/device')) {
+          return new Response(
+            JSON.stringify({ status: true, device: '6281111222233', name: 'CS Zul', device_status: 'connect' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        const params = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
+        sentMessages.push({ target: params.get('target') ?? '', message: params.get('message') ?? '' })
+        return new Response(JSON.stringify({ status: true, id: [`fnt-bc-${sentMessages.length}`] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+
+    const ctx = await setup()
+    // Tambah beberapa order pada produk KM lintas batch (100, 101, 102), sesi (S1, S2), & status (Paid, Pending, Cancelled).
+    ctx.state.orders.push(
+      {
+        id: 'ord-bc-dup',
+        order_id: 'KM-DUP-PHONE',
+        source: 'orderonline',
+        name: 'Budi Order 2',
+        phone: '0812-3456-7890', // sama dengan KM-1 (Batch 100) -> harus ter-dedupe
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'KM01WS101 - S1 - Solo',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Hybrid',
+        batch: '101',
+        session: 'S1',
+        city: 'Solo',
+        app_status: 'Paid',
+        quantity: 1,
+      },
+      {
+        id: 'ord-bc-pending',
+        order_id: 'KM-PEND-B101',
+        source: 'orderonline',
+        name: 'Siti Pending',
+        phone: '0819-7777-8888',
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'KM01WS101 - S2 - Bandung',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Hybrid',
+        batch: '101',
+        session: 'S2',
+        city: 'Bandung',
+        app_status: 'Pending',
+        quantity: 1,
+      },
+      {
+        id: 'ord-bc-b102',
+        order_id: 'KM-PAID-B102',
+        source: 'orderonline',
+        name: 'Dewi Batch 102',
+        phone: '0819-5555-6666',
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'KM01WS102 - S1 - Jakarta',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Hybrid',
+        batch: '102',
+        session: 'S1',
+        city: 'Jakarta',
+        app_status: 'Paid',
+        quantity: 1,
+      },
+      {
+        id: 'ord-bc-cancel',
+        order_id: 'KM-CANCEL-1',
+        source: 'orderonline',
+        name: 'Andi Batal',
+        phone: '0819-9999-0000',
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'KM01WS100 - S1 - Bandung',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Hybrid',
+        batch: '100',
+        session: 'S1',
+        city: 'Bandung',
+        app_status: 'Cancelled',
+        quantity: 1,
+      },
+    )
+
+    // Pasang Device Fallback Global
+    expect(
+      (
+        await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+          scope_type: 'global',
+          label: 'WA Global CS',
+          fonnte_token: 'secret-token-global',
+        })
+      ).status,
+    ).toBe(200)
+
+    // 1. Dry-run: pilih produk KM + banyak batch (100 & 101), semua sesi, status "both" (kecualikan Batch 102 & Cancelled).
+    const dryRes = await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'KM',
+      batches: ['100', '101'],
+      sessions: [],
+      payment_status: 'both',
+      dedupe_by_phone: true,
+      title: 'Info Penting Acara',
+      message: 'Halo {nama}, pengumuman Batch {batch} ({sesi}).',
+      dry_run: true,
+    })
+    expect(dryRes.status).toBe(200)
+    const dryBody = await readBody<{
+      ok: true
+      data: {
+        dry_run: true
+        matched_count: number
+        eligible_count: number
+        skipped_duplicate_phone_count: number
+        by_batch: Array<{ batch: string; count: number }>
+        preview_message: string | null
+      }
+    }>(dryRes)
+    expect(dryBody.data.matched_count).toBe(3) // KM-1 (100), KM-DUP-PHONE (101), KM-PEND-B101 (101) — Batch 102 & Cancelled tidak ikut
+    expect(dryBody.data.eligible_count).toBe(2) // 1 nomor duplikat dilewati
+    expect(dryBody.data.skipped_duplicate_phone_count).toBe(1)
+    expect(dryBody.data.preview_message).toContain('pengumuman Batch')
+
+    // 2. Dry-run filter batch 101 + sesi S2 + unpaid saja -> hanya KM-PEND-B101.
+    const s2Res = await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'KM',
+      batches: ['101'],
+      sessions: ['S2'],
+      payment_status: 'unpaid',
+      message: 'Halo {nama}, yuk selesaikan pembayaran Batch {batch}!',
+      dry_run: true,
+    })
+    expect(s2Res.status).toBe(200)
+    const s2Body = await readBody<{ ok: true; data: { eligible_count: number } }>(s2Res)
+    expect(s2Body.data.eligible_count).toBe(1)
+
+    // 3. Commit broadcast untuk Batch 101 S2 unpaid -> masuk follow_up_queue dengan slot=0, priority=30, trigger_source='broadcast'
+    const commitRes = await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'KM',
+      batches: ['101'],
+      sessions: ['S2'],
+      payment_status: 'unpaid',
+      title: 'Reminder Batch 101 S2',
+      message: 'Halo {nama}, yuk selesaikan pembayaran {produk} Batch {batch} ({sesi})!',
+      dry_run: false,
+    })
+    expect(commitRes.status).toBe(200)
+    const commitBody = await readBody<{ ok: true; data: { enqueued_count: number; broadcast_id: string } }>(commitRes)
+    expect(commitBody.data.enqueued_count).toBe(1)
+    expect(ctx.state.followUpQueue[0]).toMatchObject({
+      product_code: 'KM',
+      order_id: 'KM-PEND-B101',
+      slot: 0,
+      priority: 30,
+      trigger_source: 'broadcast',
+      broadcast_title: 'Reminder Batch 101 S2',
+    })
+
+    // 4. Jalankan cron -> pesan broadcast ter-render personal, random-delay tersimpan, dan order_follow_up_marks TIDAK disentuh.
+    const cronRes = await ctx.api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/internal/follow-up-queue/run',
+        headers: { 'x-wa-cron-secret': 'test-cron-secret' },
+      }),
+    )
+    expect(cronRes.status).toBe(200)
+    expect(sentMessages).toEqual([
+      {
+        target: '6281977778888',
+        message: 'Halo Siti Pending, yuk selesaikan pembayaran Kuliner Masteri Batch 101 (Sesi - 2)!',
+      },
+    ])
+    expect(ctx.state.orderFollowUpMarks.filter((m) => m['order_id'] === 'KM-PEND-B101').length).toBe(0)
+    expect(ctx.state.followUpDispatches[0]?.['slot']).toBe(0)
+    const kmCfg = ctx.state.followUpQueueSettings.find((s) => s['product_code'] === 'KM')
+    expect(typeof kmCfg?.['next_allowed_at']).toBe('string')
+  })
 })

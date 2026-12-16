@@ -9,7 +9,7 @@ import {
 import { decrypt } from '../integrations/crypto'
 import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
-import { assertOrderAccess, assertProductAccess, productAccess, requirePermission } from '../permissions'
+import { allowsOrder, assertOrderAccess, assertProductAccess, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
 import { sendWhatsAppMessage } from '../wa-bot/fonnte'
 import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
@@ -48,7 +48,9 @@ type QueueItemRow = {
   order_id: string
   slot: number
   priority: number
-  trigger_source: 'auto_paid' | 'auto_pending' | 'bulk' | 'manual'
+  trigger_source: 'auto_paid' | 'auto_pending' | 'bulk' | 'manual' | 'broadcast'
+  broadcast_id?: string | null
+  broadcast_title?: string | null
   expected_order_status: string | null
   custom_message: string | null
   status: 'queued' | 'processing' | 'sent' | 'failed' | 'cancelled'
@@ -88,7 +90,7 @@ type OrderRow = {
 }
 
 const QUEUE_SELECT =
-  'id,product_code,order_id,slot,priority,trigger_source,expected_order_status,custom_message,status,scheduled_at,attempts,claimed_at,sent_at,device_id,fonnte_message_id,last_error,created_by,created_by_name,created_at,updated_at'
+  'id,product_code,order_id,slot,priority,trigger_source,broadcast_id,broadcast_title,expected_order_status,custom_message,status,scheduled_at,attempts,claimed_at,sent_at,device_id,fonnte_message_id,last_error,created_by,created_by_name,created_at,updated_at'
 const ORDER_SELECT =
   'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity'
 
@@ -125,11 +127,16 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
   const productFilter = normalizeCode((context.url.searchParams.get('product') ?? '').trim())
   const statusFilter = (context.url.searchParams.get('status') ?? '').trim()
 
-  const [products, settingsRows, rulesRows, queueRows] = await Promise.all([
+  const [products, sessionsRows, settingsRows, rulesRows, queueRows] = await Promise.all([
     context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>(
       'products',
       { order: 'code.asc' },
       'id,code,name,active',
+    ),
+    context.db.selectRows<{ code: string; name: string; active: boolean }>(
+      'sessions_config',
+      { order: 'code.asc' },
+      'code,name,active',
     ),
     context.db.selectRows<QueueSettingsRow>(
       'follow_up_queue_settings',
@@ -227,8 +234,37 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
     return true
   })
 
+  // Kumpulkan daftar batch unik untuk produk terpilih (dipakai multi-pilih Batch di Broadcast Manual).
+  let availableBatches: string[] = []
+  if (productFilter !== '' && visibleCodes.has(productFilter)) {
+    const prod = visibleProducts.find((p) => normalizeCode(p.code) === productFilter)
+    if (prod) {
+      const batchOrders = await context.db.selectRows<{
+        product_code: string | null
+        advertiser_code: string | null
+        batch: string | null
+        effective_batch?: string | null
+      }>(
+        'orders',
+        { product_code: `eq.${prod.code}`, order: 'created_at.desc', limit: '2000' },
+        'product_code,advertiser_code,batch,effective_batch',
+      )
+      const batchSet = new Set<string>()
+      for (const row of batchOrders) {
+        if (!allowsOrder(access, row)) continue
+        const normalized = normalizeBatch(row.effective_batch ?? row.batch ?? '')
+        if (normalized !== '') batchSet.add(normalized)
+      }
+      availableBatches = [...batchSet].sort((a, b) => b.localeCompare(a, 'id', { numeric: true }))
+    }
+  }
+
   return ok({
     products: visibleProducts.map((p) => ({ code: p.code, name: p.name })),
+    sessions: sessionsRows
+      .filter((s) => s.active !== false)
+      .map((s) => ({ code: s.code, name: s.name })),
+    batches: availableBatches,
     summary_by_product: summaryByProduct,
     auto_rules: filteredRules,
     items,
@@ -787,19 +823,21 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
             updated_at: finishedIso,
           },
         )
-        // Tandai bubble hijau di order_follow_up_marks.
-        await context.db.deleteRows('order_follow_up_marks', { order_id: `eq.${job.order_id}`, slot: `eq.${job.slot}` })
-        await context.db.insertRow(
-          'order_follow_up_marks',
-          {
-            order_id: job.order_id,
-            slot: job.slot,
-            used_at: finishedIso,
-            used_by: job.created_by,
-            used_by_name: job.created_by_name ?? 'Antrean FU',
-          },
-          'order_id',
-        )
+        // Tandai bubble hijau di order_follow_up_marks khusus slot F1-F6 (Broadcast slot=0 tidak menyentuh tanda FU).
+        if (job.slot > 0) {
+          await context.db.deleteRows('order_follow_up_marks', { order_id: `eq.${job.order_id}`, slot: `eq.${job.slot}` })
+          await context.db.insertRow(
+            'order_follow_up_marks',
+            {
+              order_id: job.order_id,
+              slot: job.slot,
+              used_at: finishedIso,
+              used_by: job.created_by,
+              used_by_name: job.created_by_name ?? 'Antrean FU',
+            },
+            'order_id',
+          )
+        }
         runStats.sent += 1
       } else if (job.attempts < MAX_RETRY_ATTEMPTS) {
         const retryAtIso = new Date(finishedDate.getTime() + 5 * 60 * 1000).toISOString()

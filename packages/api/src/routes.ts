@@ -32,6 +32,7 @@ import {
   saveFollowUpTemplates,
   sendFollowUpViaFonnte,
 } from './follow-up/handlers'
+import { broadcastEnqueueFollowUp } from './follow-up/broadcast-handlers'
 import {
   bulkEnqueueFollowUp,
   cancelFollowUpQueueItem,
@@ -217,6 +218,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', path: '/api/follow-up/queue', handler: getFollowUpQueueOverview, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up/queue/settings', handler: saveFollowUpQueueSettings, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up/auto-rules', handler: saveFollowUpAutoRules, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/broadcast', handler: broadcastEnqueueFollowUp, auth: 'access' },
   { method: 'POST', path: '/api/follow-up/queue/bulk', handler: bulkEnqueueFollowUp, auth: 'access' },
   { method: 'POST', path: '/api/follow-up/queue/cancel-product', handler: cancelProductFollowUpQueue, auth: 'access' },
   { method: 'POST', path: '/api/follow-up/queue/:id/cancel', handler: cancelFollowUpQueueItem, auth: 'access' },

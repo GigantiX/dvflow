@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 108 (`0001_extensions.sql` .. `20261216220000_wa_device_identity_and_error_tracking.sql`)
-- **`public.schema_version()` tertinggi:** **112** (`20261216220000_wa_device_identity_and_error_tracking.sql`)
+- **Total file migrasi:** 109 (`0001_extensions.sql` .. `20261216230000_wa_broadcast_queue.sql`)
+- **`public.schema_version()` tertinggi:** **113** (`20261216230000_wa_broadcast_queue.sql`)
 - **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -33,8 +33,8 @@
 | `event_calendar` | `20261116120000_chat_dan_kalender_event.sql`#L425 | `20261216200000_event_calendar_time_zone.sql`#L11 (3x) |
 | `event_types` | `0006_event_types.sql`#L9 | `20261113120000_session_active_dev_toggle.sql`#L99 (4x) |
 | `follow_up_auto_rules` | `20261216180000_follow_up_priority_queue.sql`#L49 | `20261216180000_follow_up_priority_queue.sql`#L79 (1x) |
-| `follow_up_dispatches` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L359 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L387 (1x) |
-| `follow_up_queue` | `20261216180000_follow_up_priority_queue.sql`#L86 | `20261216180000_follow_up_priority_queue.sql`#L141 (1x) |
+| `follow_up_dispatches` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L359 | `20261216230000_wa_broadcast_queue.sql`#L61 (2x) |
+| `follow_up_queue` | `20261216180000_follow_up_priority_queue.sql`#L86 | `20261216230000_wa_broadcast_queue.sql`#L14 (2x) |
 | `follow_up_queue_settings` | `20261216180000_follow_up_priority_queue.sql`#L21 | `20261216180000_follow_up_priority_queue.sql`#L42 (1x) |
 | `follow_up_templates` | `20261114095000_follow_up_templates.sql`#L24 | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L18 (2x) |
 | `landing_pages` | `20261216100000_landing_pages_and_media.sql`#L74 | `20261216120000_lp_archive_and_cta_batches.sql`#L102 (2x) |
@@ -178,7 +178,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261216220000_wa_device_identity_and_error_tracking.sql` | L6-L7 | 80x | `()` |
+| `schema_version` | `20261216230000_wa_broadcast_queue.sql` | L8-L9 | 81x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

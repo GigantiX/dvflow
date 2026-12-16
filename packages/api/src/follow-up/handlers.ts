@@ -455,10 +455,32 @@ export async function buildRenderedFollowUpForOrder(
   }
   const meta = await resolveOrderMeta(context, order)
   const custom = (customMessage ?? '').trim()
+  const appBase = context.url.origin.replace(/\/+$/, '')
+  const templateValues: FollowUpTemplateValues = {
+    nama: order.name ?? '',
+    order_id: order.order_id,
+    produk: meta.product?.name ?? order.product_name ?? '',
+    pengiklan: meta.advertiserName ?? '',
+    jenis: meta.eventType?.name ?? order.event_type ?? '',
+    batch: meta.effBatch ?? '',
+    sesi: meta.effSessionLabel,
+    kota: meta.effCity ?? '',
+    tanggal: meta.schedule.date_label,
+    jam: meta.schedule.time_label,
+    lokasi: meta.schedule.location,
+    jadwal: meta.schedule.schedule_summary,
+    nominal: meta.nominal,
+    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
+  }
+
   if (custom !== '') {
+    const renderedCustom = slot === 0 ? renderFollowUpTemplate(custom, templateValues).trim() : custom
+    if (renderedCustom === '') {
+      return { ok: false, error: 'Hasil render pesan broadcast kosong.' }
+    }
     return {
       ok: true,
-      message: custom.slice(0, 4000),
+      message: renderedCustom.slice(0, 4000),
       phoneWa,
       productCode: meta.productCode,
       advertiserCode: order.advertiser_code,
@@ -483,24 +505,7 @@ export async function buildRenderedFollowUpForOrder(
       error: `Jadwal ${meta.product.code} Batch ${meta.effBatch ?? '-'} ${meta.effSessionLabel || ''} belum ada di Kalender Event.`.trim(),
     }
   }
-  const appBase = context.url.origin.replace(/\/+$/, '')
-  const values: FollowUpTemplateValues = {
-    nama: order.name ?? '',
-    order_id: order.order_id,
-    produk: meta.product.name ?? order.product_name ?? '',
-    pengiklan: meta.advertiserName ?? '',
-    jenis: meta.eventType?.name ?? order.event_type ?? '',
-    batch: meta.effBatch ?? '',
-    sesi: meta.effSessionLabel,
-    kota: meta.effCity ?? '',
-    tanggal: meta.schedule.date_label,
-    jam: meta.schedule.time_label,
-    lokasi: meta.schedule.location,
-    jadwal: meta.schedule.schedule_summary,
-    nominal: meta.nominal,
-    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
-  }
-  const message = renderFollowUpTemplate(resolved.body, values).trim()
+  const message = renderFollowUpTemplate(resolved.body, templateValues).trim()
   if (message === '') {
     return { ok: false, error: `Hasil render pesan F${slot} kosong.` }
   }
