@@ -5,6 +5,7 @@ import {
   formatFollowUpNominal,
   formatFollowUpScheduleSummary,
   formatFollowUpSessionLabel,
+  formatFollowUpSlotLabel,
   formatIndonesianDate,
   isFollowUpSlot,
   isOrderIdShaped,
@@ -497,7 +498,7 @@ export async function buildRenderedFollowUpForOrder(
   )
   const resolved = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId).find((t) => t.slot === slot)
   if (!resolved) {
-    return { ok: false, error: `Template F${slot} belum diisi untuk produk ${meta.product.code}.` }
+    return { ok: false, error: `Template ${formatFollowUpSlotLabel(slot)} belum diisi untuk produk ${meta.product.code}.` }
   }
   if (templateUsesSchedulePlaceholders(resolved.body) && !meta.schedule.found) {
     return {
@@ -507,7 +508,7 @@ export async function buildRenderedFollowUpForOrder(
   }
   const message = renderFollowUpTemplate(resolved.body, templateValues).trim()
   if (message === '') {
-    return { ok: false, error: `Hasil render pesan F${slot} kosong.` }
+    return { ok: false, error: `Hasil render pesan ${formatFollowUpSlotLabel(slot)} kosong.` }
   }
   return {
     ok: true,
@@ -562,7 +563,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
     )
     const resolved = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId).find((t) => t.slot === slot)
     if (!resolved) {
-      throw new ApiFailure('INVALID_ARGUMENT', undefined, `Template F${slot} belum diisi.`)
+      throw new ApiFailure('INVALID_ARGUMENT', undefined, `Template ${formatFollowUpSlotLabel(slot)} belum diisi.`)
     }
     const appBase = context.url.origin.replace(/\/+$/, '')
     const values: FollowUpTemplateValues = {

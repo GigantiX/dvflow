@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   FOLLOW_UP_SLOTS,
   formatFollowUpNominal,
+  formatFollowUpRuleSchedule,
   formatFollowUpScheduleSummary,
   formatFollowUpSessionLabel,
+  formatFollowUpSlotLabel,
+  formatFollowUpSlotShortBadge,
   isFollowUpSlot,
   renderFollowUpTemplate,
   templateUsesSchedulePlaceholders,
   toWhatsAppNumber,
+  validateFollowUpRuleConfig,
   validateFollowUpTemplate,
   whatsAppSendUrl,
 } from '../src/domain/follow-up'
@@ -113,5 +117,55 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
   it('slot tanpa template membuka chat kosong', () => {
     expect(whatsAppSendUrl('6281234567890', '')).toBe('https://api.whatsapp.com/send?phone=6281234567890')
     expect(whatsAppSendUrl('6281234567890', '   ')).toBe('https://api.whatsapp.com/send?phone=6281234567890')
+  })
+})
+
+describe('Follow Up: 2 Tipe (Welcome/Paid Otomatis vs FU-1..FU-4 Terjadwal)', () => {
+  it('memformat label 6 slot baku dan badge ringkas', () => {
+    expect(formatFollowUpSlotLabel(0)).toBe('Broadcast')
+    expect(formatFollowUpSlotLabel(1)).toBe('Welcome')
+    expect(formatFollowUpSlotLabel(2)).toBe('Paid')
+    expect(formatFollowUpSlotLabel(3)).toBe('FU-1')
+    expect(formatFollowUpSlotLabel(4)).toBe('FU-2')
+    expect(formatFollowUpSlotLabel(5)).toBe('FU-3')
+    expect(formatFollowUpSlotLabel(6)).toBe('FU-4')
+
+    expect(formatFollowUpSlotShortBadge(1)).toBe('W')
+    expect(formatFollowUpSlotShortBadge(2)).toBe('P')
+    expect(formatFollowUpSlotShortBadge(3)).toBe('FU1')
+    expect(formatFollowUpSlotShortBadge(6)).toBe('FU4')
+  })
+
+  it('memvalidasi aturan Tipe 1 (Welcome/Paid instant) & Tipe 2 (Jam 1-47 / Hari 2-30 WIB)', () => {
+    const welcome = validateFollowUpRuleConfig({ slot: 1 })
+    expect(welcome).toEqual({
+      ok: true,
+      value: { slot: 1, trigger_status: 'Pending', schedule_mode: 'instant', schedule_value: 0, send_time: null, delay_minutes: 0 },
+    })
+
+    const paid = validateFollowUpRuleConfig({ slot: 2 })
+    expect(paid).toEqual({
+      ok: true,
+      value: { slot: 2, trigger_status: 'Paid', schedule_mode: 'instant', schedule_value: 0, send_time: null, delay_minutes: 0 },
+    })
+
+    const fu1 = validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 6 })
+    expect(fu1).toEqual({
+      ok: true,
+      value: { slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 6, send_time: null, delay_minutes: 360 },
+    })
+
+    const fu2 = validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Paid', schedule_mode: 'days', schedule_value: 2, send_time: '19:30' })
+    expect(fu2).toEqual({
+      ok: true,
+      value: { slot: 4, trigger_status: 'Paid', schedule_mode: 'days', schedule_value: 2, send_time: '19:30', delay_minutes: 2880 },
+    })
+
+    expect(formatFollowUpRuleSchedule(fu1.ok ? fu1.value : {})).toBe('+6 jam')
+    expect(formatFollowUpRuleSchedule(fu2.ok ? fu2.value : {})).toBe('H+2 · 19:30 WIB')
+
+    // Tolak 48 jam (harus < 48 jam) & 1 hari (harus >= 2 hari)
+    expect(validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 48 }).ok).toBe(false)
+    expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 1, send_time: '09:00' }).ok).toBe(false)
   })
 })

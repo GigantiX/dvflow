@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   FOLLOW_UP_SLOTS,
   formatFollowUpSessionLabel,
+  formatFollowUpSlotLabel,
   renderFollowUpTemplate,
   templateUsesSchedulePlaceholders,
   whatsAppSendUrl,
@@ -315,9 +316,9 @@ export function FollowUpModal({
                     key={slot}
                     type="button"
                     onClick={() => setSelected(slot)}
-                    title={template.label ? `F${slot}: ${template.label}` : used ? 'Sudah pernah dipakai' : 'Belum dipakai'}
+                    title={template.label ? `${formatFollowUpSlotLabel(slot)}: ${template.label}` : used ? 'Sudah pernah dipakai' : 'Belum dipakai'}
                     className={cn(
-                      'flex flex-col items-center justify-center rounded-md border px-2 py-2.5 text-[13px] font-semibold transition-colors',
+                      'flex flex-col items-center justify-center rounded-md border px-2 py-2.5 text-[12px] font-semibold transition-colors',
                       used
                         ? 'border-success/40 bg-success-soft text-success'
                         : 'border-line bg-card text-ink hover:bg-soft',
@@ -325,7 +326,7 @@ export function FollowUpModal({
                     )}
                   >
                     <span>
-                      F{slot}
+                      {formatFollowUpSlotLabel(slot)}
                       {used ? <span aria-hidden="true"> ✓</span> : null}
                     </span>
                     {template.label ? (
@@ -347,12 +348,12 @@ export function FollowUpModal({
           ) : null}
 
           {selectedTemplate === null ? (
-            <p className="text-[12px] text-ink-soft">Pilih F1–F6 untuk melihat preview pesan.</p>
+            <p className="text-[12px] text-ink-soft">Pilih template untuk melihat preview pesan.</p>
           ) : (
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
-                  Preview F{selected}
+                  Preview {formatFollowUpSlotLabel(selected ?? 1)}
                   {selectedTemplate.label ? ` · ${selectedTemplate.label}` : ''}
                 </span>
                 {selectedTemplate.source === 'advertiser' ? (
@@ -369,7 +370,7 @@ export function FollowUpModal({
 
           {slotDispatches.length > 0 ? (
             <div className="flex flex-col gap-1 rounded-md border border-line bg-soft/30 px-3 py-2 text-[11px] text-ink-soft">
-              <span className="font-semibold text-ink">Riwayat Kirim Fonnte (F{selected}):</span>
+              <span className="font-semibold text-ink">Riwayat Kirim ({formatFollowUpSlotLabel(selected ?? 1)}):</span>
               {slotDispatches.map((d) => (
                 <div key={d.id} className="flex flex-wrap items-center justify-between gap-1">
                   <span>

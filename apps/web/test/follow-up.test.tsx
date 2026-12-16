@@ -97,7 +97,7 @@ describe('Follow Up Manual (A76)', () => {
     expect(screen.getByText(/Workshop/)).toBeDefined()
     expect(screen.getByText('6281234567890')).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'F1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Welcome' }))
     const preview = screen.getByText(/Halo Budi Santoso, ini Workshop Master Tiktok Indonesia/)
     expect(preview).toBeDefined()
     expect(preview.textContent).toContain('/access/MTIX/283818331')
@@ -108,7 +108,7 @@ describe('Follow Up Manual (A76)', () => {
     expect(openedUrl.startsWith('https://api.whatsapp.com/send?phone=6281234567890&text=')).toBe(true)
     expect(openedUrl.includes('wa.me')).toBe(false)
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'F1' }).className).toContain('bg-success-soft')
+      expect(screen.getByRole('button', { name: 'Welcome' }).className).toContain('bg-success-soft')
     })
   })
 
@@ -121,7 +121,7 @@ describe('Follow Up Manual (A76)', () => {
     })
     render(<FollowUpModal order={{ ...ORDER, order_id: 'OTS-000009' }} onClose={() => {}} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'F1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Welcome' }))
     const preview = screen.getByText(/Halo Budi Santoso\. Link:/)
     expect(preview.textContent).not.toContain('/access/')
   })
@@ -180,7 +180,7 @@ describe('Follow Up Manual (A76)', () => {
     })
 
     render(<FollowUpModal order={ORDER} onClose={() => {}} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'F2' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Paid' }))
     expect(screen.getByText(/Reminder batch 60 sesi Sesi - 1\./)).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Kirim via Fonnte' }))
@@ -217,7 +217,7 @@ describe('Follow Up Manual (A76)', () => {
     })
 
     render(<FollowUpModal order={ORDER} onClose={() => {}} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'F1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Welcome' }))
     fireEvent.click(screen.getByRole('button', { name: 'Masukkan Antrean' }))
     await waitFor(() => {
       expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith(
@@ -250,11 +250,11 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     render(<FollowUpTemplatePage />)
 
-    expect(await screen.findByLabelText('F1')).toBeDefined()
+    expect(await screen.findByLabelText('Welcome')).toBeDefined()
     fireEvent.change(screen.getByLabelText('Jenis Acara'), { target: { value: 'WS' } })
-    await waitFor(() => expect((screen.getByLabelText('F1') as HTMLTextAreaElement).value).toBe('Halo {nama}'))
+    await waitFor(() => expect((screen.getByLabelText('Welcome') as HTMLTextAreaElement).value).toBe('Halo {nama}'))
 
-    fireEvent.change(screen.getByLabelText('F2'), { target: { value: 'Reminder {batch}' } })
+    fireEvent.change(screen.getByLabelText('Paid'), { target: { value: 'Reminder {batch}' } })
     fireEvent.click(screen.getByRole('button', { name: 'Simpan Template' }))
 
     await waitFor(() => {
@@ -317,7 +317,7 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
       expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith('/api/follow-up-templates?product=MTIX')
     })
     await waitFor(() => {
-      expect((screen.getByLabelText('F1') as HTMLTextAreaElement).value).toBe('Halo {nama} MTIX')
+      expect((screen.getByLabelText('Welcome') as HTMLTextAreaElement).value).toBe('Halo {nama} MTIX')
     })
   })
 
@@ -373,10 +373,10 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     const select = screen.getByLabelText('Produk') as HTMLSelectElement
     expect(select.disabled).toBe(false)
-    await waitFor(() => expect((screen.getByLabelText('F1') as HTMLTextAreaElement).value).toBe('Template KULI'))
+    await waitFor(() => expect((screen.getByLabelText('Welcome') as HTMLTextAreaElement).value).toBe('Template KULI'))
 
     fireEvent.change(select, { target: { value: 'MTIX' } })
-    await waitFor(() => expect((screen.getByLabelText('F1') as HTMLTextAreaElement).value).toBe('Template MTIX'))
+    await waitFor(() => expect((screen.getByLabelText('Welcome') as HTMLTextAreaElement).value).toBe('Template MTIX'))
   })
 
   it('menampilkan tab Antrean & Auto-FU (delay 15-25s, prioritas Paid #1, & dry-run FU massal)', async () => {
@@ -422,10 +422,13 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
               id: 'rule-1',
               product_code: 'MTIX',
               trigger_status: 'Paid',
-              slot: 1,
+              slot: 2,
+              schedule_mode: 'instant',
+              schedule_value: 0,
+              send_time: null,
               delay_minutes: 0,
               is_active: true,
-              cancel_on_paid: true,
+              cancel_on_paid: false,
               updated_at: '2026-12-16T06:00:00.000Z',
             },
           ],
@@ -465,7 +468,9 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect((screen.getByLabelText('Min (detik)') as HTMLInputElement).value).toBe('15')
     expect((screen.getByLabelText('Max (detik)') as HTMLInputElement).value).toBe('25')
     expect(screen.getByText('Prioritas #1 · Paid')).toBeDefined()
-    expect(screen.getByText('Status Paid (#1)')).toBeDefined()
+    expect(screen.getByText('Tipe 1 — Otomatis (Trigger Status Order)')).toBeDefined()
+    expect(screen.getByText('Tipe 2 — Terjadwal (FU-1 s.d. FU-4)')).toBeDefined()
+    expect(screen.getByText('Pembayaran Diterima (Paid)')).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Target' }))
     expect(await screen.findByRole('button', { name: 'Masukkan 3 Peserta ke Antrean' })).toBeDefined()

@@ -129,26 +129,26 @@ describe('Order di HP (A77)', () => {
     expect(screen.queryByText('0812-3456-7890')).toBeNull()
   })
 
-  it('menampilkan F1-F4 dan mewarnai slot yang sudah dipakai', async () => {
+  it('menampilkan Welcome, Paid, FU-1..FU-4 dan mewarnai slot yang sudah dipakai', async () => {
     renderOrder()
 
-    const f1 = await screen.findByRole('button', { name: 'Follow up F1 MTIX-283818331' })
+    const f1 = await screen.findByRole('button', { name: 'Follow up Welcome MTIX-283818331' })
     await waitFor(() => expect(f1.className).toContain('bg-success-soft'))
-    const f2 = screen.getByRole('button', { name: 'Follow up F2 MTIX-283818331' })
+    const f2 = screen.getByRole('button', { name: 'Follow up Paid MTIX-283818331' })
     await waitFor(() => expect(f2.className).toContain('border-dashed'))
-    expect(screen.getByRole('button', { name: 'Follow up F3 MTIX-283818331' })).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Follow up F4 MTIX-283818331' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Follow up FU-1 MTIX-283818331' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Follow up FU-2 MTIX-283818331' })).toBeDefined()
   })
 
   it('bubble yang punya template membuka preview, yang kosong langsung ke WhatsApp kosong', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue({} as Window)
     renderOrder()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Follow up F1 MTIX-283818331' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Follow up Welcome MTIX-283818331' }))
     expect(await screen.findByText(/Halo Budi Santoso, ini Master Tiktok Indonesia/)).toBeDefined()
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Tutup' })[0]!)
-    fireEvent.click(screen.getByRole('button', { name: 'Follow up F2 MTIX-283818331' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Follow up Paid MTIX-283818331' }))
 
     await waitFor(() => expect(vi.mocked(markFollowUpSlot)).toHaveBeenCalledWith('MTIX-283818331', 2))
     expect(String(open.mock.calls[0]?.[0] ?? '')).toBe('https://api.whatsapp.com/send?phone=6281234567890')

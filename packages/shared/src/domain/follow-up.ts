@@ -26,18 +26,185 @@ export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
 export const FOLLOW_UP_SCHEDULE_PLACEHOLDERS = ['tanggal', 'jam', 'lokasi', 'jadwal'] as const
 
 export const FOLLOW_UP_SLOTS = [1, 2, 3, 4, 5, 6] as const
+export const FOLLOW_UP_AUTO_SLOTS = [1, 2] as const
+export const FOLLOW_UP_SCHEDULED_SLOTS = [3, 4, 5, 6] as const
 export const FOLLOW_UP_TEMPLATE_MAX_LENGTH = 2000
 export const FOLLOW_UP_LABEL_MAX_LENGTH = 60
+export const FOLLOW_UP_DEFAULT_SEND_TIME = '09:00'
 
 /** WhatsApp membuka tautan ini sebagai chat baru; pesan belum terkirim. */
 export const WHATSAPP_SEND_BASE = 'https://api.whatsapp.com/send'
 
 export type FollowUpSlot = (typeof FOLLOW_UP_SLOTS)[number]
+export type FollowUpScheduleMode = 'instant' | 'hours' | 'days'
+export type FollowUpTriggerStatus = 'Pending' | 'Paid'
 export type FollowUpPlaceholder = (typeof FOLLOW_UP_TEMPLATE_PLACEHOLDERS)[number]
 export type FollowUpTemplateValues = Partial<Record<FollowUpPlaceholder, string | null | undefined>>
 
+export type FollowUpSlotMeta = {
+  slot: FollowUpSlot
+  label: string
+  shortBadge: string
+  type: 'auto' | 'scheduled'
+  fixedStatus?: FollowUpTriggerStatus
+}
+
+export const FOLLOW_UP_SLOT_META: Record<FollowUpSlot, FollowUpSlotMeta> = {
+  1: { slot: 1, label: 'Welcome', shortBadge: 'W', type: 'auto', fixedStatus: 'Pending' },
+  2: { slot: 2, label: 'Paid', shortBadge: 'P', type: 'auto', fixedStatus: 'Paid' },
+  3: { slot: 3, label: 'FU-1', shortBadge: 'FU1', type: 'scheduled' },
+  4: { slot: 4, label: 'FU-2', shortBadge: 'FU2', type: 'scheduled' },
+  5: { slot: 5, label: 'FU-3', shortBadge: 'FU3', type: 'scheduled' },
+  6: { slot: 6, label: 'FU-4', shortBadge: 'FU4', type: 'scheduled' },
+}
+
 export function isFollowUpSlot(value: unknown): value is FollowUpSlot {
   return typeof value === 'number' && (FOLLOW_UP_SLOTS as readonly number[]).includes(value)
+}
+
+export function formatFollowUpSlotLabel(slot: number): string {
+  if (slot === 0) return 'Broadcast'
+  if (isFollowUpSlot(slot)) return FOLLOW_UP_SLOT_META[slot].label
+  return `F${slot}`
+}
+
+export function formatFollowUpSlotShortBadge(slot: number): string {
+  if (slot === 0) return 'BC'
+  if (isFollowUpSlot(slot)) return FOLLOW_UP_SLOT_META[slot].shortBadge
+  return `F${slot}`
+}
+
+const SEND_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/
+
+export function normalizeFollowUpSendTime(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '') return null
+  const match = SEND_TIME_PATTERN.exec(trimmed)
+  if (!match) return null
+  return `${match[1]}:${match[2]}`
+}
+
+export type ValidatedFollowUpRule = {
+  slot: FollowUpSlot
+  trigger_status: FollowUpTriggerStatus
+  schedule_mode: FollowUpScheduleMode
+  schedule_value: number
+  send_time: string | null
+  delay_minutes: number
+}
+
+export function validateFollowUpRuleConfig(input: {
+  slot: unknown
+  trigger_status?: unknown
+  schedule_mode?: unknown
+  schedule_value?: unknown
+  send_time?: unknown
+}): { ok: true; value: ValidatedFollowUpRule } | { ok: false; message: string } {
+  const slot = Number(input.slot)
+  if (!isFollowUpSlot(slot)) {
+    return { ok: false, message: 'Slot Follow-Up harus antara 1 sampai 6.' }
+  }
+
+  // Tipe 1: Otomatis Instan (Slot 1 = Welcome/Pending, Slot 2 = Paid/Paid)
+  if (slot === 1) {
+    return {
+      ok: true,
+      value: {
+        slot: 1,
+        trigger_status: 'Pending',
+        schedule_mode: 'instant',
+        schedule_value: 0,
+        send_time: null,
+        delay_minutes: 0,
+      },
+    }
+  }
+  if (slot === 2) {
+    return {
+      ok: true,
+      value: {
+        slot: 2,
+        trigger_status: 'Paid',
+        schedule_mode: 'instant',
+        schedule_value: 0,
+        send_time: null,
+        delay_minutes: 0,
+      },
+    }
+  }
+
+  // Tipe 2: Terjadwal (Slot 3-6 = FU-1..FU-4)
+  const triggerStatus = String(input.trigger_status ?? '').trim()
+  if (triggerStatus !== 'Pending' && triggerStatus !== 'Paid') {
+    return { ok: false, message: 'Status target harus Pending atau Paid.' }
+  }
+
+  const mode = String(input.schedule_mode ?? '').trim().toLowerCase()
+  const val = Number(input.schedule_value)
+  if (mode === 'hours') {
+    if (!Number.isInteger(val) || val < 1 || val > 47) {
+      return { ok: false, message: 'Mode Jam wajib diisi antara 1 sampai 47 jam (kurang dari 48 jam).' }
+    }
+    return {
+      ok: true,
+      value: {
+        slot,
+        trigger_status: triggerStatus,
+        schedule_mode: 'hours',
+        schedule_value: val,
+        send_time: null,
+        delay_minutes: val * 60,
+      },
+    }
+  }
+
+  if (mode === 'days') {
+    if (!Number.isInteger(val) || val < 2 || val > 30) {
+      return { ok: false, message: 'Mode Hari wajib diisi antara 2 sampai 30 hari (H+2 s.d. H+30).' }
+    }
+    const rawTime = typeof input.send_time === 'string' && input.send_time.trim() !== ''
+      ? input.send_time
+      : FOLLOW_UP_DEFAULT_SEND_TIME
+    const normalizedTime = normalizeFollowUpSendTime(rawTime)
+    if (!normalizedTime) {
+      return { ok: false, message: 'Jam kirim harus format HH:MM (WIB), mis. 09:00.' }
+    }
+    return {
+      ok: true,
+      value: {
+        slot,
+        trigger_status: triggerStatus,
+        schedule_mode: 'days',
+        schedule_value: val,
+        send_time: normalizedTime,
+        delay_minutes: val * 1440,
+      },
+    }
+  }
+
+  return { ok: false, message: 'Mode waktu untuk FU-1 s.d. FU-4 harus Jam (< 48 jam) atau Hari (≥ 2 hari).' }
+}
+
+export function formatFollowUpRuleSchedule(rule: {
+  schedule_mode?: string | null
+  schedule_value?: number | null
+  send_time?: string | null
+  delay_minutes?: number | null
+}): string {
+  if (rule.schedule_mode === 'instant' || (!rule.schedule_mode && (rule.delay_minutes ?? 0) === 0)) {
+    return 'Kirim segera'
+  }
+  if (rule.schedule_mode === 'hours') {
+    return `+${rule.schedule_value ?? 1} jam`
+  }
+  if (rule.schedule_mode === 'days') {
+    const hhmm = normalizeFollowUpSendTime(rule.send_time) ?? FOLLOW_UP_DEFAULT_SEND_TIME
+    return `H+${rule.schedule_value ?? 2} · ${hhmm} WIB`
+  }
+  const mins = rule.delay_minutes ?? 0
+  if (mins >= 2880) return `H+${Math.round(mins / 1440)}`
+  if (mins >= 60) return `+${Math.round(mins / 60)} jam`
+  return `+${mins} menit`
 }
 
 /**

@@ -681,4 +681,86 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     const kmCfg = ctx.state.followUpQueueSettings.find((s) => s['product_code'] === 'KM')
     expect(typeof kmCfg?.['next_allowed_at']).toBe('string')
   })
+
+  it('PUT /api/follow-up/auto-rules menegakkan 2 tipe FU (Welcome/Paid otomatis vs FU-1..FU-4 Jam <48j / Hari >=2h WIB)', async () => {
+    const ctx = await setup()
+
+    // 1. Slot 1 (Welcome) otomatis terkunci ke Pending + instant
+    const welcomeRes = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 1,
+      is_active: true,
+    })
+    expect(welcomeRes.status).toBe(200)
+    const welcomeBody = await readBody<{
+      ok: true
+      data: { rule: { slot: number; trigger_status: string; schedule_mode: string; schedule_value: number; is_active: boolean } }
+    }>(welcomeRes)
+    expect(welcomeBody.data.rule).toMatchObject({
+      slot: 1,
+      trigger_status: 'Pending',
+      schedule_mode: 'instant',
+      schedule_value: 0,
+      is_active: true,
+    })
+
+    // 2. Slot 2 (Paid) otomatis terkunci ke Paid + instant
+    const paidRes = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 2,
+      is_active: true,
+    })
+    expect(paidRes.status).toBe(200)
+    const paidBody = await readBody<{ ok: true; data: { rule: { trigger_status: string; schedule_mode: string } } }>(paidRes)
+    expect(paidBody.data.rule).toMatchObject({ trigger_status: 'Paid', schedule_mode: 'instant' })
+
+    // 3. Slot 3 (FU-1) mode hours (< 48 jam) -> valid
+    const fu1Res = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 3,
+      trigger_status: 'Pending',
+      schedule_mode: 'hours',
+      schedule_value: 6,
+      is_active: true,
+    })
+    expect(fu1Res.status).toBe(200)
+    const fu1Body = await readBody<{ ok: true; data: { rule: { schedule_mode: string; schedule_value: number; delay_minutes: number } } }>(fu1Res)
+    expect(fu1Body.data.rule).toMatchObject({ schedule_mode: 'hours', schedule_value: 6, delay_minutes: 360 })
+
+    // 4. Slot 4 (FU-2) mode days (>= 2 hari + jam WIB) -> valid
+    const fu2Res = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 4,
+      trigger_status: 'Paid',
+      schedule_mode: 'days',
+      schedule_value: 2,
+      send_time: '09:00',
+      is_active: true,
+    })
+    expect(fu2Res.status).toBe(200)
+    const fu2Body = await readBody<{ ok: true; data: { rule: { schedule_mode: string; schedule_value: number; send_time: string } } }>(fu2Res)
+    expect(fu2Body.data.rule).toMatchObject({ schedule_mode: 'days', schedule_value: 2, send_time: '09:00' })
+
+    // 5. Tolak 48 jam pada mode hours dan 1 hari pada mode days
+    const badHours = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 3,
+      trigger_status: 'Pending',
+      schedule_mode: 'hours',
+      schedule_value: 48,
+      is_active: true,
+    })
+    expect(badHours.status).toBe(400)
+
+    const badDays = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 4,
+      trigger_status: 'Pending',
+      schedule_mode: 'days',
+      schedule_value: 1,
+      send_time: '09:00',
+      is_active: true,
+    })
+    expect(badDays.status).toBe(400)
+  })
 })

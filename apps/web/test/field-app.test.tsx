@@ -166,7 +166,7 @@ describe('Presensi di mode lapangan', () => {
     expect(within(cards).getByText('Sesi 1')).toBeDefined()
     expect(within(cards).getByText('Solo')).toBeDefined()
     expect(within(cards).getByText('Hadir')).toBeDefined()
-    expect(within(cards).getByRole('button', { name: 'Follow up F1 OTS-000001' })).toBeDefined()
+    expect(within(cards).getByRole('button', { name: 'Follow up Welcome OTS-000001' })).toBeDefined()
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByTestId('standard-filter-bar')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))

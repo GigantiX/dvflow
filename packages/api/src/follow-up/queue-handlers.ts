@@ -1,10 +1,13 @@
 import {
   formatFollowUpSessionLabel,
+  formatFollowUpSlotLabel,
   isFollowUpSlot,
   isOrderIdShaped,
   normalizeBatch,
   normalizeCode,
   toWhatsAppNumber,
+  validateFollowUpRuleConfig,
+  type FollowUpScheduleMode,
 } from '@dvflow/shared'
 import { decrypt } from '../integrations/crypto'
 import { ApiFailure } from '../http/errors'
@@ -36,11 +39,17 @@ type AutoRuleRow = {
   product_code: string
   trigger_status: 'Pending' | 'Paid'
   slot: number
+  schedule_mode: FollowUpScheduleMode
+  schedule_value: number
+  send_time: string | null
   delay_minutes: number
   is_active: boolean
   cancel_on_paid: boolean
   updated_at: string
 }
+
+const AUTO_RULE_SELECT =
+  'id,product_code,trigger_status,slot,schedule_mode,schedule_value,send_time,delay_minutes,is_active,cancel_on_paid,updated_at'
 
 type QueueItemRow = {
   id: string
@@ -145,8 +154,8 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
     ),
     context.db.selectRows<AutoRuleRow>(
       'follow_up_auto_rules',
-      { order: 'product_code.asc,trigger_status.asc,slot.asc' },
-      'id,product_code,trigger_status,slot,delay_minutes,is_active,cancel_on_paid,updated_at',
+      { order: 'product_code.asc,slot.asc' },
+      AUTO_RULE_SELECT,
     ),
     context.db.selectRows<QueueItemRow>(
       'follow_up_queue',
@@ -314,7 +323,7 @@ export async function saveFollowUpQueueSettings(context: RouteContext): Promise<
   return ok({ settings: { product_code: productCode, ...patch } })
 }
 
-/** PUT /api/follow-up/auto-rules — ON/OFF Auto-Trigger perubahan status (Paid / Pending) per produk × slot */
+/** PUT /api/follow-up/auto-rules — Atur 2 tipe FU (Welcome/Paid otomatis vs FU-1..FU-4 terjadwal Jam/Hari) per produk × slot */
 export async function saveFollowUpAutoRules(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
   const access = await productAccess(context, actor)
@@ -324,61 +333,77 @@ export async function saveFollowUpAutoRules(context: RouteContext): Promise<Resp
   if (productCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kode produk wajib diisi.')
   assertProductAccess(access, productCode)
 
-  const triggerStatus = (readString(body, 'trigger_status') ?? '').trim()
-  if (triggerStatus !== 'Pending' && triggerStatus !== 'Paid') {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Status trigger harus Pending atau Paid.')
-  }
-  const slot = Number(body['slot'])
-  if (!isFollowUpSlot(slot)) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Slot harus 1 sampai 6.')
-  }
-  const delayMinutes = Number(body['delay_minutes'] ?? 0)
-  if (!Number.isFinite(delayMinutes) || delayMinutes < 0 || delayMinutes > 10080) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Delay harus antara 0 sampai 10.080 menit (7 hari).')
-  }
-  const isActive = Boolean(body['is_active'])
+  const rawSlot = Number(body['slot'])
+  const rawMode = readString(body, 'schedule_mode')
+  let scheduleMode: unknown = rawMode
+  let scheduleValue: unknown = body['schedule_value']
+  let sendTime: unknown = readString(body, 'send_time')
 
+  // Kompatibilitas bila klien lama hanya mengirim delay_minutes tanpa schedule_mode.
+  if (rawMode === null && rawSlot >= 3 && rawSlot <= 6) {
+    const legacyDelay = Number(body['delay_minutes'] ?? 0)
+    if (Number.isFinite(legacyDelay) && legacyDelay >= 2880) {
+      scheduleMode = 'days'
+      scheduleValue = Math.min(30, Math.max(2, Math.round(legacyDelay / 1440)))
+      sendTime = sendTime ?? '09:00'
+    } else {
+      scheduleMode = 'hours'
+      scheduleValue = Math.min(47, Math.max(1, Math.round((Number.isFinite(legacyDelay) ? legacyDelay : 60) / 60)))
+      sendTime = null
+    }
+  }
+
+  const validation = validateFollowUpRuleConfig({
+    slot: rawSlot,
+    trigger_status: readString(body, 'trigger_status'),
+    schedule_mode: scheduleMode,
+    schedule_value: scheduleValue,
+    send_time: sendTime,
+  })
+  if (!validation.ok) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, validation.message)
+  }
+
+  const ruleCfg = validation.value
+  const isActive = Boolean(body['is_active'])
   const nowIso = context.now.toISOString()
+
   const existing = await context.db.selectRows<AutoRuleRow>(
     'follow_up_auto_rules',
-    { product_code: `eq.${productCode}`, trigger_status: `eq.${triggerStatus}`, slot: `eq.${slot}` },
-    'id,product_code,trigger_status,slot,delay_minutes,is_active,cancel_on_paid,updated_at',
+    { product_code: `eq.${productCode}`, slot: `eq.${ruleCfg.slot}` },
+    AUTO_RULE_SELECT,
   )
+
+  const rowValues = {
+    trigger_status: ruleCfg.trigger_status,
+    schedule_mode: ruleCfg.schedule_mode,
+    schedule_value: ruleCfg.schedule_value,
+    send_time: ruleCfg.send_time,
+    delay_minutes: ruleCfg.delay_minutes,
+    is_active: isActive,
+    cancel_on_paid: ruleCfg.trigger_status === 'Pending',
+    updated_by: actor.id,
+    updated_at: nowIso,
+  }
 
   if (existing.length === 0) {
     const created = await context.db.insertRow<AutoRuleRow>(
       'follow_up_auto_rules',
       {
         product_code: productCode,
-        trigger_status: triggerStatus,
-        slot,
-        delay_minutes: Math.round(delayMinutes),
-        is_active: isActive,
-        cancel_on_paid: triggerStatus === 'Pending',
-        updated_by: actor.id,
-        updated_at: nowIso,
+        slot: ruleCfg.slot,
+        ...rowValues,
       },
-      'id,product_code,trigger_status,slot,delay_minutes,is_active,cancel_on_paid,updated_at',
+      AUTO_RULE_SELECT,
     )
     return ok({ rule: created })
   }
 
-  await context.db.updateRows(
-    'follow_up_auto_rules',
-    { id: `eq.${existing[0]!.id}` },
-    {
-      delay_minutes: Math.round(delayMinutes),
-      is_active: isActive,
-      updated_by: actor.id,
-      updated_at: nowIso,
-    },
-  )
+  await context.db.updateRows('follow_up_auto_rules', { id: `eq.${existing[0]!.id}` }, rowValues)
   return ok({
     rule: {
       ...existing[0]!,
-      delay_minutes: Math.round(delayMinutes),
-      is_active: isActive,
-      updated_at: nowIso,
+      ...rowValues,
     },
   })
 }
@@ -411,7 +436,7 @@ export async function enqueueSingleFollowUp(context: RouteContext): Promise<Resp
     return ok({ queued: false, already_queued: true, job_id: activeExisting[0]!.id })
   }
 
-  const priority = order.app_status === 'Paid' ? 10 : order.app_status === 'Pending' ? 20 : 30
+  const priority = slot === 2 || order.app_status === 'Paid' ? 10 : slot === 1 || order.app_status === 'Pending' ? 20 : 30
   const inserted = await context.db.insertRow<QueueItemRow>(
     'follow_up_queue',
     {
@@ -425,7 +450,7 @@ export async function enqueueSingleFollowUp(context: RouteContext): Promise<Resp
       status: 'queued',
       scheduled_at: context.now.toISOString(),
       created_by: actor.id,
-      created_by_name: actor.display_name,
+      created_by_name: `${actor.display_name} (${formatFollowUpSlotLabel(slot)})`,
     },
     QUEUE_SELECT,
   )

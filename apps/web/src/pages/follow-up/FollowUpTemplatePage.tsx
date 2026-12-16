@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  FOLLOW_UP_AUTO_SLOTS,
   FOLLOW_UP_LABEL_MAX_LENGTH,
-  FOLLOW_UP_SLOTS,
+  FOLLOW_UP_SCHEDULED_SLOTS,
+  FOLLOW_UP_SLOT_META,
   FOLLOW_UP_TEMPLATE_MAX_LENGTH,
   FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
+  formatFollowUpSlotLabel,
   renderFollowUpTemplate,
+  type FollowUpSlot,
   type FollowUpTemplateValues,
 } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
@@ -231,7 +235,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
       })
       const refreshed = await fetchFollowUpTemplates(productCode, activeAdvCode)
       setMatrix(refreshed)
-      toast.show('Template Follow Up (F1–F6) disimpan.', 'success')
+      toast.show('Template Follow Up disimpan.', 'success')
     } catch (failure) {
       toast.show(failure instanceof ApiError ? failure.message : 'Gagal menyimpan template.', 'danger')
     } finally {
@@ -254,7 +258,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
               : 'border border-line bg-card text-ink-soft hover:text-ink'
           }`}
         >
-          Template Pesan (F1–F6)
+          Template Pesan
         </button>
         <button
           type="button"
@@ -362,7 +366,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-[15px] font-bold text-ink">
-                      F1–F6 · {selectedEventType?.name ?? '-'}
+                      Template · {selectedEventType?.name ?? '-'}
                     </h2>
                     {activeAdvCode ? (
                       <Badge tone="primary">Khusus Pengiklan {activeAdvCode}</Badge>
@@ -384,35 +388,59 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   </p>
                 ) : null}
 
-                <div className="flex flex-col gap-4">
-                  {FOLLOW_UP_SLOTS.map((slot) => (
-                    <div
-                      key={slot}
-                      onFocus={() => setPreviewSlot(slot)}
-                      className="flex flex-col gap-2 rounded-lg border border-line bg-soft/20 p-3"
-                    >
-                      <div className="grid gap-2 sm:grid-cols-[120px_1fr] sm:items-end">
-                        <div className="flex items-center gap-1.5 pb-1">
-                          <Badge tone={previewSlot === slot ? 'primary' : 'neutral'}>F{slot}</Badge>
-                        </div>
-                        <TextInput
-                          id={`follow-up-label-f${slot}`}
-                          label={`Label Singkat F${slot} (opsional)`}
-                          value={labels[String(slot)] ?? ''}
-                          maxLength={FOLLOW_UP_LABEL_MAX_LENGTH}
-                          placeholder={`mis. ${slot === 1 ? 'FU Pending 1' : slot === 2 ? 'Kirim Tiket Paid' : slot === 3 ? 'Reminder H-1' : `Template F${slot}`}`}
-                          onChange={(value) => setLabels((current) => ({ ...current, [String(slot)]: value }))}
-                        />
-                      </div>
-                      <Textarea
-                        id={`follow-up-f${slot}`}
-                        label={`F${slot}`}
-                        value={slots[String(slot)] ?? ''}
-                        rows={4}
-                        maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
-                        placeholder={`Isi pesan F${slot}…`}
-                        onChange={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
-                      />
+                <div className="flex flex-col gap-5">
+                  {([
+                    { title: 'Tipe 1 — Otomatis (Trigger Status Order)', slots: FOLLOW_UP_AUTO_SLOTS },
+                    { title: 'Tipe 2 — Terjadwal (FU-1 s.d. FU-4)', slots: FOLLOW_UP_SCHEDULED_SLOTS },
+                  ] as ReadonlyArray<{ title: string; slots: readonly FollowUpSlot[] }>).map((group) => (
+                    <div key={group.title} className="flex flex-col gap-3">
+                      <h3 className="text-[12px] font-bold uppercase tracking-wide text-ink-soft">
+                        {group.title}
+                      </h3>
+                      {group.slots.map((slot) => {
+                        const meta = FOLLOW_UP_SLOT_META[slot]
+                        return (
+                          <div
+                            key={slot}
+                            onFocus={() => setPreviewSlot(slot)}
+                            className="flex flex-col gap-2 rounded-lg border border-line bg-soft/20 p-3"
+                          >
+                            <div className="grid gap-2 sm:grid-cols-[170px_1fr] sm:items-end">
+                              <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                                <Badge tone={previewSlot === slot ? 'primary' : 'neutral'}>{meta.label}</Badge>
+                                {meta.fixedStatus ? (
+                                  <Badge tone={meta.fixedStatus === 'Paid' ? 'success' : 'warning'}>
+                                    {meta.fixedStatus}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <TextInput
+                                id={`follow-up-label-f${slot}`}
+                                label={`Label Singkat ${meta.label} (opsional)`}
+                                value={labels[String(slot)] ?? ''}
+                                maxLength={FOLLOW_UP_LABEL_MAX_LENGTH}
+                                placeholder={
+                                  slot === 1
+                                    ? 'mis. Sambutan & Info Bayar'
+                                    : slot === 2
+                                      ? 'mis. Konfirmasi Lunas & Tiket'
+                                      : `mis. Reminder ${meta.label}`
+                                }
+                                onChange={(value) => setLabels((current) => ({ ...current, [String(slot)]: value }))}
+                              />
+                            </div>
+                            <Textarea
+                              id={`follow-up-f${slot}`}
+                              label={meta.label}
+                              value={slots[String(slot)] ?? ''}
+                              rows={4}
+                              maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
+                              placeholder={`Isi pesan ${meta.label}…`}
+                              onChange={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
+                            />
+                          </div>
+                        )
+                      })}
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -428,15 +456,14 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
 
               <Card className="xl:sticky xl:top-4 xl:self-start">
                 <CardHeader
-                  title={`Preview F${previewSlot}${labels[String(previewSlot)] ? ` — ${labels[String(previewSlot)]}` : ''}`}
-                  description="Nilai {sesi} otomatis diformat jelas (Sesi - 1, Sesi - 2) dan tanggal/jam/lokasi ditarik dari Kalender Event."
+                  title={`Preview ${formatFollowUpSlotLabel(previewSlot)}${labels[String(previewSlot)] ? ` — ${labels[String(previewSlot)]}` : ''}`}
                 />
                 <pre className="whitespace-pre-wrap break-words rounded-md border border-line bg-page p-3 font-sans text-[13px] text-ink">
-                  {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `F${previewSlot} masih kosong.`}
+                  {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `${formatFollowUpSlotLabel(previewSlot)} masih kosong.`}
                 </pre>
                 <div className="mt-3">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
-                    Klik Placeholder untuk Sisipkan ke F{previewSlot}
+                    Klik Placeholder untuk Sisipkan ke {formatFollowUpSlotLabel(previewSlot)}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {FOLLOW_UP_TEMPLATE_PLACEHOLDERS.map((name) => (

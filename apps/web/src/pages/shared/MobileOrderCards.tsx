@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react'
-import { FOLLOW_UP_SLOTS, toWhatsAppNumber } from '@dvflow/shared'
+import {
+  FOLLOW_UP_SLOTS,
+  formatFollowUpSlotLabel,
+  formatFollowUpSlotShortBadge,
+  toWhatsAppNumber,
+} from '@dvflow/shared'
 import { formatSession, formatText } from '../../lib/format'
 import type { FollowUpSummaryView, FollowUpTarget } from '../../lib/useFollowUpActions'
 import { cn } from '../../ui/cn'
@@ -96,19 +101,19 @@ export function MobileOrderCards({
                     key={slot}
                     type="button"
                     disabled={disabled}
-                    aria-label={`Follow up F${slot} ${item.key}`}
+                    aria-label={`Follow up ${formatFollowUpSlotLabel(slot)} ${item.key}`}
                     title={
                       !phoneValid
                         ? 'Nomor WA tidak valid'
                         : used
-                          ? 'Sudah dipakai untuk order ini'
+                          ? `${formatFollowUpSlotLabel(slot)} — Sudah dipakai untuk order ini`
                           : hasTemplate
-                            ? 'Buka preview template'
-                            : 'Belum ada template — buka WhatsApp kosong'
+                            ? `${formatFollowUpSlotLabel(slot)} — Buka preview template`
+                            : `${formatFollowUpSlotLabel(slot)} — Belum ada template`
                     }
                     onClick={() => onBubble(item, slot)}
                     className={cn(
-                      'rounded-md border py-2 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      'rounded-md border py-2 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
                       used
                         ? 'border-success/40 bg-success-soft text-success'
                         : hasTemplate
@@ -116,7 +121,7 @@ export function MobileOrderCards({
                           : 'border-dashed border-line bg-soft text-ink-muted hover:bg-page',
                     )}
                   >
-                    F{slot}
+                    {formatFollowUpSlotShortBadge(slot)}
                     {used ? <span aria-hidden="true"> ✓</span> : null}
                   </button>
                 )

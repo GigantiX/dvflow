@@ -245,6 +245,9 @@ export type FollowUpAutoRuleItem = {
   product_code: string
   trigger_status: 'Pending' | 'Paid'
   slot: number
+  schedule_mode?: 'instant' | 'hours' | 'days'
+  schedule_value?: number
+  send_time?: string | null
   delay_minutes: number
   is_active: boolean
   cancel_on_paid: boolean
@@ -304,9 +307,12 @@ export function saveFollowUpQueueSettings(payload: {
 
 export function saveFollowUpAutoRule(payload: {
   product_code: string
-  trigger_status: 'Pending' | 'Paid'
   slot: number
-  delay_minutes: number
+  trigger_status?: 'Pending' | 'Paid'
+  schedule_mode?: 'instant' | 'hours' | 'days'
+  schedule_value?: number
+  send_time?: string | null
+  delay_minutes?: number
   is_active: boolean
 }): Promise<{ rule: FollowUpAutoRuleItem }> {
   return authorizedRequest('/api/follow-up/auto-rules', { method: 'PUT', body: payload })

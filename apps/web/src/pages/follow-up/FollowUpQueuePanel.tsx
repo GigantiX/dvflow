@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FOLLOW_UP_SLOTS } from '@dvflow/shared'
+import { FOLLOW_UP_SLOTS, formatFollowUpSlotLabel } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -8,7 +8,6 @@ import {
   cancelProductFollowUpQueue,
   fetchFollowUpQueue,
   retryFollowUpQueueItem,
-  saveFollowUpAutoRule,
   saveFollowUpQueueSettings,
   type BulkFollowUpDryRunResult,
   type FollowUpQueueOverview,
@@ -20,6 +19,7 @@ import { Card, CardHeader } from '../../ui/Card'
 import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
+import { FollowUpRulesPanel } from './FollowUpRulesPanel'
 
 function priorityBadge(priority: number, triggerSource?: string) {
   if (priority <= 10) return <Badge tone="success">Prioritas #1 · Paid</Badge>
@@ -51,13 +51,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   // Draft delay per produk
   const [delayDrafts, setDelayDrafts] = useState<Record<string, { min: string; max: string }>>({})
 
-  // Form Auto-Rule
-  const [ruleProduct, setRuleProduct] = useState(defaultProductCode)
-  const [ruleStatus, setRuleStatus] = useState<'Paid' | 'Pending'>('Paid')
-  const [ruleSlot, setRuleSlot] = useState('1')
-  const [ruleDelayMin, setRuleDelayMin] = useState('0')
-  const [savingRule, setSavingRule] = useState(false)
-
   // Form FU Massal (Bulk Enqueue)
   const [bulkProduct, setBulkProduct] = useState(defaultProductCode)
   const [bulkSlot, setBulkSlot] = useState('1')
@@ -86,7 +79,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         }
         setDelayDrafts(nextDrafts)
         const firstProd = res.products[0]?.code ?? ''
-        setRuleProduct((prev) => prev || defaultProductCode || firstProd)
         setBulkProduct((prev) => prev || defaultProductCode || firstProd)
       })
       .catch((err: unknown) => {
@@ -134,28 +126,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
       toast.show(err instanceof ApiError ? err.message : 'Gagal menyimpan setelan antrean.', 'danger')
     } finally {
       setBusyKey(null)
-    }
-  }
-
-  async function handleAddOrToggleRule(input: {
-    product_code: string
-    trigger_status: 'Pending' | 'Paid'
-    slot: number
-    delay_minutes: number
-    is_active: boolean
-  }) {
-    setSavingRule(true)
-    try {
-      await saveFollowUpAutoRule(input)
-      toast.show(
-        `Auto-FU ${input.product_code} (${input.trigger_status} → F${input.slot}) ${input.is_active ? 'diaktifkan' : 'dinonaktifkan'}.`,
-        'success',
-      )
-      setReloadTick((t) => t + 1)
-    } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal menyimpan aturan auto-FU.', 'danger')
-    } finally {
-      setSavingRule(false)
     }
   }
 
@@ -253,7 +223,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   }
 
   const productOptions = data.products.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))
-  const slotOptions = FOLLOW_UP_SLOTS.map((s) => ({ value: String(s), label: `F${s}` }))
+  const slotOptions = FOLLOW_UP_SLOTS.map((s) => ({ value: String(s), label: formatFollowUpSlotLabel(s) }))
 
   return (
     <div className="flex flex-col gap-4">
@@ -343,99 +313,13 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         </div>
       </Card>
 
-      {/* 2. Aturan Auto-Trigger Perubahan Status Order */}
-      <Card className="flex flex-col gap-3">
-        <CardHeader
-          title="Auto-Trigger Perubahan Status Order (Paid & Pending)"
-          description="Saat order masuk atau berubah status menjadi Paid, langsung antre di Prioritas #1 (menyalip FU massal). Antrean Pending otomatis batal jika order sudah Paid/Cancelled."
-        />
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
-          <Select
-            id="fu-rule-prod"
-            label="Produk"
-            value={ruleProduct}
-            options={productOptions}
-            onChange={setRuleProduct}
-          />
-          <Select
-            id="fu-rule-status"
-            label="Saat Status Order Menjadi"
-            value={ruleStatus}
-            options={[
-              { value: 'Paid', label: 'Paid (Prioritas #1 — VIP)' },
-              { value: 'Pending', label: 'Pending (Prioritas #2)' },
-            ]}
-            onChange={(v) => setRuleStatus(v as 'Paid' | 'Pending')}
-          />
-          <Select id="fu-rule-slot" label="Kirim Template" value={ruleSlot} options={slotOptions} onChange={setRuleSlot} />
-          <TextInput
-            id="fu-rule-delay"
-            label="Delay (menit, 0 = segera)"
-            value={ruleDelayMin}
-            onChange={setRuleDelayMin}
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            loading={savingRule}
-            onClick={() =>
-              void handleAddOrToggleRule({
-                product_code: ruleProduct,
-                trigger_status: ruleStatus,
-                slot: Number(ruleSlot),
-                delay_minutes: Math.max(0, Number(ruleDelayMin) || 0),
-                is_active: true,
-              })
-            }
-          >
-            + Aktifkan Auto-FU
-          </Button>
-        </div>
-
-        {data.auto_rules.length === 0 ? (
-          <p className="text-[12px] text-ink-soft">
-            Belum ada aturan Auto-Trigger aktif. Aktifkan di atas saat Anda siap menyalakan pengiriman otomatis dari Apps.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {data.auto_rules.map((rule) => (
-              <div
-                key={rule.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-soft/20 px-3 py-2 text-[12px]"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="primary">{rule.product_code}</Badge>
-                  {rule.trigger_status === 'Paid' ? (
-                    <Badge tone="success">Status Paid (#1)</Badge>
-                  ) : (
-                    <Badge tone="warning">Status Pending (#2)</Badge>
-                  )}
-                  <span className="font-semibold text-ink">
-                    → Template F{rule.slot} ({rule.delay_minutes === 0 ? 'segera' : `+${rule.delay_minutes} menit`})
-                  </span>
-                </div>
-                <Button
-                  variant={rule.is_active ? 'secondary' : 'primary'}
-                  size="sm"
-                  disabled={savingRule}
-                  onClick={() =>
-                    void handleAddOrToggleRule({
-                      product_code: rule.product_code,
-                      trigger_status: rule.trigger_status,
-                      slot: rule.slot,
-                      delay_minutes: rule.delay_minutes,
-                      is_active: !rule.is_active,
-                    })
-                  }
-                >
-                  {rule.is_active ? 'Aktif (Matikan)' : 'Nonaktif (Nyalakan)'}
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+      {/* 2. Pengaturan Aturan Follow-Up (Tipe 1 Otomatis & Tipe 2 Terjadwal) */}
+      <FollowUpRulesPanel
+        products={data.products}
+        rules={data.auto_rules}
+        defaultProductCode={defaultProductCode}
+        onSaved={() => setReloadTick((t) => t + 1)}
+      />
 
       {/* 3. Kirim FU Massal (Bulk Enqueue) */}
       <Card className="flex flex-col gap-3">
@@ -474,7 +358,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
               }}
               className="h-4 w-4 accent-primary"
             />
-            Lewati peserta yang sudah pernah menerima F{bulkSlot}
+            Lewati peserta yang sudah pernah menerima {formatFollowUpSlotLabel(Number(bulkSlot))}
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" loading={bulkBusy} onClick={() => void runBulk(true)}>
@@ -565,7 +449,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
                         Broadcast{item.broadcast_title ? ` · ${item.broadcast_title}` : ''}
                       </Badge>
                     ) : (
-                      <Badge tone="neutral">F{item.slot}</Badge>
+                      <Badge tone="neutral">{formatFollowUpSlotLabel(item.slot)}</Badge>
                     )}
                     {priorityBadge(item.priority, item.trigger_source)}
                     {statusBadge(item.status)}
