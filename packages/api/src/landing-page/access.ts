@@ -1,6 +1,7 @@
-import { isMasterAdminRole } from '@dvflow/shared'
+import { isMasterAdminRole, normalizeCode } from '@dvflow/shared'
 import type { Env } from '../env'
 import { ApiFailure } from '../http/errors'
+import { allowsProduct, assertProductAccess, type ProductAccess } from '../permissions'
 import type { RouteContext } from '../router'
 import type { UserRow } from '../users'
 
@@ -9,6 +10,13 @@ export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 export const ADVERTISER_CODE_PATTERN = /^[0-9]{2}$/
 
 export type AdvertiserMasterRow = {
+  id: string
+  code: string
+  name: string
+  active: boolean
+}
+
+export type ProductMasterRow = {
   id: string
   code: string
   name: string
@@ -59,6 +67,81 @@ export async function loadAdvertisersMap(context: RouteContext): Promise<{
     byId.set(row.id, row)
   }
   return { list, byCode, byId }
+}
+
+export async function loadProductsMap(context: RouteContext): Promise<{
+  list: ProductMasterRow[]
+  byCode: Map<string, ProductMasterRow>
+  byId: Map<string, ProductMasterRow>
+}> {
+  const list = await context.db.selectRows<ProductMasterRow>(
+    'products',
+    { order: 'code.asc' },
+    'id,code,name,active',
+  )
+  const byCode = new Map<string, ProductMasterRow>()
+  const byId = new Map<string, ProductMasterRow>()
+  for (const row of list) {
+    const key = normalizeCode(row.code) ?? row.code.trim().toUpperCase()
+    byCode.set(key, row)
+    byId.set(row.id, row)
+  }
+  return { list, byCode, byId }
+}
+
+export function allowedActiveProducts(products: ProductMasterRow[], access: ProductAccess): ProductMasterRow[] {
+  return products.filter((p) => p.active !== false && allowsProduct(access, p.code))
+}
+
+export function normalizeLpProductCode(raw: string | null | undefined): string | null {
+  const normalized = normalizeCode(raw ?? '')
+  return normalized && normalized !== '' ? normalized : null
+}
+
+/**
+ * Cek hak lihat baris LP / CTA Section berdasarkan `product_code` + RBAC akses produk.
+ * Baris legacy (`product_code = null`) tetap dapat dilihat di mode "Semua Produk"
+ * (mutasi tetap dibatasi `assertCanEditLpResource`), sedangkan baris ber-produk
+ * wajib cocok dengan akses produk aktor.
+ */
+export function canViewLpScopedRow(
+  access: ProductAccess,
+  productCode: string | null | undefined,
+): boolean {
+  const normalized = normalizeLpProductCode(productCode)
+  if (normalized === null) return true
+  return allowsProduct(access, normalized)
+}
+
+export function assertCanAccessLpScopedRow(
+  access: ProductAccess,
+  productCode: string | null | undefined,
+): void {
+  const normalized = normalizeLpProductCode(productCode)
+  if (normalized === null) return
+  assertProductAccess(access, normalized)
+}
+
+export function parseProductScopeFilter(raw: string | null, access: ProductAccess): string {
+  const normalized = normalizeLpProductCode(raw)
+  if (normalized === null) return ''
+  assertProductAccess(access, normalized)
+  return normalized
+}
+
+export function resolveAndAssertLpProductCode(
+  productsByCode: Map<string, ProductMasterRow>,
+  access: ProductAccess,
+  requestedCode: string | null | undefined,
+): string | null {
+  const normalized = normalizeLpProductCode(requestedCode)
+  if (normalized === null) return null
+  const matched = productsByCode.get(normalized)
+  if (!matched) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Kode produk ${normalized} tidak ditemukan di konfigurasi produk.`)
+  }
+  assertProductAccess(access, matched.code)
+  return matched.code
 }
 
 /**

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canAccessPath } from '../src/lib/roles'
+import { ProductScopeContext, type ProductScope } from '../src/layout/ProductScope'
 import { CtaJadwalPage } from '../src/pages/landing-page/CtaJadwalPage'
 import { LandingPageHub } from '../src/pages/landing-page/LandingPageHub'
 import { ToastProvider } from '../src/ui/Toast'
@@ -118,10 +119,33 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     )
 
     expect(await screen.findByText('Kelas Shopee Jakarta')).toBeTruthy()
-    expect(screen.getByText('/01/shopee-jakarta')).toBeTruthy()
-    expect(screen.getByText('CTA: shopee-b15')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Duplikat' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Arsipkan' })).toBeTruthy()
+    const table = screen.getByRole('table')
+    expect(within(table).queryByText('/01/shopee-jakarta')).toBeNull()
+    expect(within(table).getByText('CTA: shopee-b15')).toBeTruthy()
+    // Kolom Pembuat hanya nama pengiklan tanpa kode dan tidak double
+    expect(within(table).queryByText(/01\s*—\s*Zul/)).toBeNull()
+    expect(within(table).getAllByText('Zul')).toHaveLength(1)
+    // Kolom Aksi memakai tombol ikon tanpa teks dengan urutan yang benar
+    const actionButtons = [
+      screen.getByRole('button', { name: 'Salin URL' }),
+      screen.getByRole('button', { name: 'Edit' }),
+      screen.getByRole('button', { name: 'Duplikat' }),
+      screen.getByRole('button', { name: 'Unpublish' }),
+      screen.getByRole('button', { name: 'Arsipkan' }),
+      screen.getByRole('button', { name: 'Hapus' }),
+    ]
+    for (const btn of actionButtons) {
+      expect(btn.textContent?.trim()).toBe('')
+    }
+    const actionContainer = actionButtons[0]!.parentElement!
+    expect(Array.from(actionContainer.querySelectorAll('button')).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Salin URL',
+      'Edit',
+      'Duplikat',
+      'Unpublish',
+      'Arsipkan',
+      'Hapus',
+    ])
 
     // Pindah ke tab Galeri Media R2
     fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
@@ -375,5 +399,126 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     await waitFor(() => {
       expect(deleteCalled).toBe(true)
     })
+  })
+
+  it('mengikuti Global Product Scope di Landing Page & CTA Section, tetapi Galeri Media R2 tetap lintas produk', async () => {
+    const requestedPaths: string[] = []
+    mockAuthorizedRequest.mockImplementation(async (path: string) => {
+      requestedPaths.push(path)
+      if (path.startsWith('/api/lp/pages')) {
+        return {
+          pages: [],
+          counts: { active: 0, archived: 0 },
+          categories: [],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
+          products: [
+            { id: 'p-1', code: 'KM', name: 'Kuliner Mastery', active: true },
+            { id: 'p-2', code: 'SO', name: 'Seminar Online', active: true },
+          ],
+          cta_batches: [],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+          public_base_url: 'https://lp.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
+        }
+      }
+      if (path.startsWith('/api/lp/media')) {
+        return {
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 40,
+          uploaders: [],
+          can_manage_all: true,
+          media_base_url: 'https://cdn.divination.my.id',
+        }
+      }
+      if (path.startsWith('/api/lp/cta-batches')) {
+        return {
+          defaults: { template_key: 'card-clean', theme_mode: 'light' },
+          batches: [],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
+          products: [
+            { id: 'p-1', code: 'KM', name: 'Kuliner Mastery', active: true },
+            { id: 'p-2', code: 'SO', name: 'Seminar Online', active: true },
+          ],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+          public_base_url: 'https://lp.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
+        }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    const scopedValue: ProductScope = {
+      code: 'KM',
+      chosen: true,
+      chosenAt: Date.now(),
+      expiresAt: Date.now() + 86_400_000,
+      options: [
+        { value: 'KM', label: 'KM — Kuliner Mastery', name: 'Kuliner Mastery' },
+        { value: 'SO', label: 'SO — Seminar Online', name: 'Seminar Online' },
+      ],
+      loading: false,
+      error: null,
+      reload: () => {},
+      choose: () => {},
+      selectedLabel: 'KM — Kuliner Mastery',
+      pickerOpen: false,
+      openPicker: () => {},
+      closePicker: () => {},
+      configBypass: false,
+      openConfigBypass: () => {},
+    }
+
+    render(
+      <MemoryRouter>
+        <ProductScopeContext.Provider value={scopedValue}>
+          <ToastProvider>
+            <LandingPageHub />
+          </ToastProvider>
+        </ProductScopeContext.Provider>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(requestedPaths.some((p) => p.startsWith('/api/lp/pages') && p.includes('product_code=KM'))).toBe(true)
+    })
+
+    // Tab Galeri Media R2 tidak mengirim product_code (lintas produk)
+    fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
+    await waitFor(() => {
+      const mediaCalls = requestedPaths.filter((p) => p.startsWith('/api/lp/media'))
+      expect(mediaCalls.length).toBeGreaterThan(0)
+      expect(mediaCalls.every((p) => !p.includes('product_code'))).toBe(true)
+    })
+
+    // Buka editor LP -> Produk terkunci ke KM — Kuliner Mastery
+    fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Buat Landing Page' }))
+    fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
+    expect((await screen.findByText('KM — Kuliner Mastery')).id).toBe('lp-product-locked')
+
+    cleanup()
+    requestedPaths.length = 0
+
+    // CTA Section mengirim product_code=KM & mengunci Produk di modal + Section CTA Manual
+    render(
+      <MemoryRouter>
+        <ProductScopeContext.Provider value={scopedValue}>
+          <ToastProvider>
+            <CtaJadwalPage />
+          </ToastProvider>
+        </ProductScopeContext.Provider>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(requestedPaths.some((p) => p.startsWith('/api/lp/cta-batches') && p.includes('product_code=KM'))).toBe(true)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Section CTA Manual' }))
+    expect((await screen.findByText('KM — Kuliner Mastery')).id).toBe('cta-manual-product-locked')
   })
 })

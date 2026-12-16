@@ -10,12 +10,14 @@ import { checkCtaCalendarEvents } from './api'
 export function CtaCalendarModal({
   open,
   advertiserCode,
+  productCode,
   existingEventIds,
   onClose,
   onImport,
 }: {
   open: boolean
   advertiserCode: string
+  productCode?: string
   existingEventIds: Set<string>
   onClose: () => void
   onImport: (events: CalendarEventCandidate[]) => void
@@ -34,7 +36,7 @@ export function CtaCalendarModal({
     setLoading(true)
     setError(null)
     setSelectedIds(new Set())
-    checkCtaCalendarEvents(advertiserCode)
+    checkCtaCalendarEvents(advertiserCode, productCode || undefined)
       .then((res) => {
         if (cancelled) return
         setMatched(res.matched_events)
@@ -52,7 +54,7 @@ export function CtaCalendarModal({
     return () => {
       cancelled = true
     }
-  }, [open, advertiserCode])
+  }, [open, advertiserCode, productCode])
 
   const visibleList = showOthers ? [...matched, ...others] : matched
 
@@ -91,9 +93,11 @@ export function CtaCalendarModal({
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-soft">
           <span>
-            {assignedProducts.length > 0
-              ? `Menampilkan jadwal mendatang untuk produk pengiklan (${assignedProducts.join(', ')}).`
-              : 'Menampilkan seluruh jadwal mendatang dari Kalender Event.'}
+            {productCode
+              ? `Menampilkan jadwal mendatang untuk produk ${productCode}.`
+              : assignedProducts.length > 0
+                ? `Menampilkan jadwal mendatang untuk produk pengiklan (${assignedProducts.join(', ')}).`
+                : 'Menampilkan seluruh jadwal mendatang dari Kalender Event.'}
           </span>
           {others.length > 0 ? (
             <button

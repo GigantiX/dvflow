@@ -26,6 +26,7 @@ import {
   updateCtaBatch,
   type CtaSessionDraftInput,
   type LpAdvertiserOption,
+  type LpProductOption,
 } from './api'
 import { CtaCalendarModal } from './CtaCalendarModal'
 import { CtaLivePreview } from './CtaLivePreview'
@@ -77,6 +78,7 @@ function fromCalendarEvent(ev: CalendarEventCandidate): EditableSession {
 export type CtaBatchPrefill = {
   name: string
   advertiserCode: string
+  productCode?: string
   calendarEvents: CalendarEventCandidate[]
 }
 
@@ -85,6 +87,8 @@ export function CtaBatchEditor({
   prefill,
   defaults,
   advertisers,
+  products = [],
+  scopedProductCode = '',
   lockedAdvertiserCode,
   publicBaseUrl,
   onSaved,
@@ -94,6 +98,8 @@ export function CtaBatchEditor({
   prefill?: CtaBatchPrefill | null
   defaults: CtaGlobalDefaults
   advertisers: LpAdvertiserOption[]
+  products?: LpProductOption[]
+  scopedProductCode?: string
   lockedAdvertiserCode: string | null
   publicBaseUrl: string
   onSaved: (batch: CtaBatchSummary) => void
@@ -101,12 +107,17 @@ export function CtaBatchEditor({
 }) {
   const toast = useToast()
   const isEditing = initialBatch !== null
+  const isProductLocked = scopedProductCode !== ''
   const defaultAdv =
     initialBatch?.advertiser_code ?? prefill?.advertiserCode ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
+  const defaultProduct = isProductLocked
+    ? scopedProductCode
+    : (initialBatch?.product_code ?? prefill?.productCode ?? (products.length === 1 ? (products[0]?.code ?? '') : ''))
   const defaultName = initialBatch?.name ?? prefill?.name ?? ''
   const defaultKey = initialBatch?.batch_key ?? (prefill?.name ? normalizeCtaBatchKey(prefill.name) : '')
 
   const [advertiserCode, setAdvertiserCode] = useState(defaultAdv)
+  const [productCode, setProductCode] = useState(defaultProduct)
   const [name, setName] = useState(defaultName)
   const [batchKey, setBatchKey] = useState(defaultKey)
   const [keyTouched, setKeyTouched] = useState(isEditing)
@@ -181,10 +192,29 @@ export function CtaBatchEditor({
     setSessions((prev) => prev.filter((_, idx) => idx !== index))
   }
 
+  const productOptions = (() => {
+    const mapped = products.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))
+    if (productCode !== '' && !mapped.some((opt) => opt.value.toUpperCase() === productCode.toUpperCase())) {
+      const fallbackName = initialBatch?.product_name
+      return [
+        {
+          value: productCode,
+          label: fallbackName && fallbackName !== productCode ? `${productCode} — ${fallbackName}` : productCode,
+        },
+        ...mapped,
+      ]
+    }
+    return mapped
+  })()
+
+  const lockedProductLabel =
+    productOptions.find((opt) => opt.value.toUpperCase() === productCode.toUpperCase())?.label ?? productCode
+
   async function submit() {
     if (saving) return
     setFormError(null)
     if (!advertiserCode) return setFormError('Kode pengiklan wajib dipilih.')
+    if (productOptions.length > 0 && !productCode) return setFormError('Produk wajib dipilih.')
     if (!name.trim()) return setFormError('Nama CTA Section wajib diisi.')
     if (!validKey) return setFormError('Kode Embed CTA Section harus 2–60 karakter (huruf kecil, angka, tanda hubung).')
 
@@ -200,6 +230,7 @@ export function CtaBatchEditor({
     try {
       const payload = {
         advertiser_code: advertiserCode,
+        product_code: productCode || null,
         name: name.trim(),
         batch_key: validKey,
         heading: heading.trim() || CTA_DEFAULT_HEADING,
@@ -374,6 +405,28 @@ export function CtaBatchEditor({
                 onChange={setAdvertiserCode}
               />
             )}
+
+            {isProductLocked ? (
+              <div>
+                <FieldLabel htmlFor="cta-product-locked">Produk</FieldLabel>
+                <div
+                  id="cta-product-locked"
+                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+                >
+                  {lockedProductLabel}
+                </div>
+              </div>
+            ) : productOptions.length > 0 ? (
+              <Select
+                id="cta-product-code"
+                label="Produk"
+                value={productCode}
+                options={productOptions}
+                placeholder="Pilih produk"
+                disabled={saving}
+                onChange={setProductCode}
+              />
+            ) : null}
 
             <TextInput
               id="cta-name"
@@ -635,6 +688,7 @@ export function CtaBatchEditor({
       <CtaCalendarModal
         open={calendarOpen}
         advertiserCode={advertiserCode}
+        productCode={productCode || scopedProductCode || undefined}
         existingEventIds={existingEventIds}
         onClose={() => setCalendarOpen(false)}
         onImport={importCalendarEvents}

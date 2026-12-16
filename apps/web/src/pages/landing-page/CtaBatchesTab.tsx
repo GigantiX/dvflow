@@ -30,6 +30,7 @@ import {
   updateCtaBatchAppearance,
   updateCtaSessionBadge,
   type LpAdvertiserOption,
+  type LpProductOption,
 } from './api'
 import { CtaBatchEditor, type CtaBatchPrefill } from './CtaBatchEditor'
 import { CtaBatchPreviewModal } from './CtaBatchPreviewModal'
@@ -58,6 +59,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     theme_mode: CTA_DEFAULT_THEME_MODE,
   })
   const [advertisers, setAdvertisers] = useState<LpAdvertiserOption[]>([])
+  const [products, setProducts] = useState<LpProductOption[]>([])
   const [lockedAdvCode, setLockedAdvCode] = useState<string | null>(null)
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://lp.divination.my.id')
   const [loading, setLoading] = useState(true)
@@ -76,6 +78,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
   const [createMode, setCreateMode] = useState<'closed' | 'auto' | 'manual'>('closed')
   const [newSectionName, setNewSectionName] = useState('')
   const [newSectionAdvCode, setNewSectionAdvCode] = useState('')
+  const [newSectionProductCode, setNewSectionProductCode] = useState('')
 
   // State hasil Cek Kalender Event otomatis di dalam modal "+ Section CTA Otomatis"
   const [calendarLoading, setCalendarLoading] = useState(false)
@@ -106,6 +109,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     fetchCtaBatches({
       status: statusFilter,
       advertiser_code: advertiserFilter,
+      product_code: scopeCode || undefined,
       search: debouncedSearch,
     })
       .then((res) => {
@@ -113,6 +117,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         setBatches(res.batches)
         if (res.defaults) setDefaults(res.defaults)
         setAdvertisers(res.advertisers)
+        setProducts(res.products ?? [])
         setLockedAdvCode(res.locked_advertiser_code)
         setPublicBaseUrl(res.public_base_url)
       })
@@ -126,7 +131,17 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     return () => {
       cancelled = true
     }
-  }, [statusFilter, advertiserFilter, debouncedSearch, reloadTick])
+  }, [statusFilter, advertiserFilter, scopeCode, debouncedSearch, reloadTick])
+
+  const effectiveProducts: LpProductOption[] =
+    products.length > 0
+      ? products
+      : (productScope?.options ?? []).map((opt) => ({
+          code: opt.value,
+          name: opt.name ?? opt.label,
+        }))
+
+  const activeCreateProductCode = scopeCode || newSectionProductCode
 
   useEffect(() => {
     if (createMode !== 'auto') return
@@ -134,7 +149,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     setCalendarLoading(true)
     setCalendarError(null)
     setSelectedEventIds(new Set())
-    checkCtaCalendarEvents(newSectionAdvCode || lockedAdvCode || undefined, scopeCode || undefined)
+    checkCtaCalendarEvents(newSectionAdvCode || lockedAdvCode || undefined, activeCreateProductCode || undefined)
       .then((res) => {
         if (cancelled) return
         setMatchedEvents(res.matched_events)
@@ -152,17 +167,19 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     return () => {
       cancelled = true
     }
-  }, [createMode, newSectionAdvCode, lockedAdvCode, scopeCode])
+  }, [createMode, newSectionAdvCode, lockedAdvCode, activeCreateProductCode])
 
   function openAutoModal() {
     setNewSectionName('')
     setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
+    setNewSectionProductCode(scopeCode || (effectiveProducts.length === 1 ? (effectiveProducts[0]?.code ?? '') : ''))
     setCreateMode('auto')
   }
 
   function openManualModal() {
     setNewSectionName('')
     setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
+    setNewSectionProductCode(scopeCode || (effectiveProducts.length === 1 ? (effectiveProducts[0]?.code ?? '') : ''))
     setCreateMode('manual')
   }
 
@@ -182,9 +199,14 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     const pickedEvents = createMode === 'auto' ? allVisible.filter((ev) => selectedEventIds.has(ev.id)) : []
     if (createMode === 'auto' && pickedEvents.length === 0) return
 
+    const pickedProductCodes = Array.from(new Set(pickedEvents.map((ev) => ev.product_code.toUpperCase())))
+    const resolvedProductCode =
+      activeCreateProductCode || (pickedProductCodes.length === 1 ? (pickedEvents[0]?.product_code ?? '') : '')
+
     setCreatePrefill({
       name: trimmedName,
       advertiserCode: newSectionAdvCode || lockedAdvCode || advertisers[0]?.code || '',
+      productCode: resolvedProductCode,
       calendarEvents: pickedEvents,
     })
     setEditingBatch(null)
@@ -285,6 +307,8 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         prefill={editorState === 'create' ? createPrefill : null}
         defaults={defaults}
         advertisers={advertisers}
+        products={effectiveProducts}
+        scopedProductCode={scopeCode}
         lockedAdvertiserCode={lockedAdvCode}
         publicBaseUrl={publicBaseUrl}
         onCancel={() => {
@@ -405,6 +429,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                       <Badge tone="neutral">
                         <span className="font-mono">{batch.batch_key}</span>
                       </Badge>
+                      {batch.product_code ? <Badge tone="webinar">{batch.product_code}</Badge> : null}
                       <Badge tone="primary">
                         {batch.advertiser_code}
                         {batch.advertiser_name ? ` — ${batch.advertiser_name}` : ''}
@@ -662,7 +687,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
         }
       >
         <div className="flex flex-col gap-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <TextInput
               id="cta-auto-section-name"
               label="Nama CTA Section (Grup)"
@@ -691,12 +716,34 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
                 onChange={setNewSectionAdvCode}
               />
             )}
+            {scopeCode !== '' ? (
+              <div>
+                <FieldLabel htmlFor="cta-auto-product-locked">Produk</FieldLabel>
+                <div
+                  id="cta-auto-product-locked"
+                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+                >
+                  {effectiveProducts.find((p) => p.code.toUpperCase() === scopeCode.toUpperCase())
+                    ? `${scopeCode} — ${effectiveProducts.find((p) => p.code.toUpperCase() === scopeCode.toUpperCase())?.name}`
+                    : scopeCode}
+                </div>
+              </div>
+            ) : effectiveProducts.length > 0 ? (
+              <Select
+                id="cta-auto-product-select"
+                label="Produk"
+                value={newSectionProductCode}
+                options={effectiveProducts.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))}
+                placeholder="Semua Produk"
+                onChange={setNewSectionProductCode}
+              />
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12px] text-ink-soft">
             <span>
-              {scopeCode !== ''
-                ? `Jadwal mendatang produk ${scopeCode} dari Kalender Event:`
+              {activeCreateProductCode !== ''
+                ? `Jadwal mendatang produk ${activeCreateProductCode} dari Kalender Event:`
                 : assignedProducts.length > 0
                   ? `Jadwal mendatang (WIB/WITA/WIT) untuk produk pengiklan (${assignedProducts.join(', ')}):`
                   : 'Jadwal mendatang (WIB/WITA/WIT) dari Kalender Event:'}
@@ -769,7 +816,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             <Button
               variant="primary"
               size="sm"
-              disabled={!newSectionName.trim()}
+              disabled={!newSectionName.trim() || (scopeCode === '' && effectiveProducts.length > 0 && !newSectionProductCode)}
               onClick={confirmCreateSection}
             >
               Lanjut Isi Jadwal Manual →
@@ -790,6 +837,28 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             maxLength={160}
             onChange={setNewSectionName}
           />
+          {scopeCode !== '' ? (
+            <div>
+              <FieldLabel htmlFor="cta-manual-product-locked">Produk</FieldLabel>
+              <div
+                id="cta-manual-product-locked"
+                className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+              >
+                {effectiveProducts.find((p) => p.code.toUpperCase() === scopeCode.toUpperCase())
+                  ? `${scopeCode} — ${effectiveProducts.find((p) => p.code.toUpperCase() === scopeCode.toUpperCase())?.name}`
+                  : scopeCode}
+              </div>
+            </div>
+          ) : effectiveProducts.length > 0 ? (
+            <Select
+              id="cta-manual-product-select"
+              label="Produk"
+              value={newSectionProductCode}
+              options={effectiveProducts.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))}
+              placeholder="Pilih produk"
+              onChange={setNewSectionProductCode}
+            />
+          ) : null}
           {lockedAdvCode ? (
             <div>
               <FieldLabel htmlFor="cta-manual-adv-locked">Kode Pengiklan</FieldLabel>

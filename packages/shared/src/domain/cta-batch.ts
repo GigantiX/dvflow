@@ -53,6 +53,8 @@ export type CtaBatchSummary = {
   batch_key: string
   advertiser_code: string
   advertiser_name: string | null
+  product_code: string | null
+  product_name: string | null
   name: string
   heading: string
   subheading: string | null

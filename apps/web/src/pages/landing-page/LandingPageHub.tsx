@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { LandingPageDetail, LandingPageSummary, LpMode } from '@dvflow/shared'
 import { PageHeader } from '../../layout/PageHeader'
+import { useProductScope } from '../../layout/ProductScope'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -22,12 +23,15 @@ import {
   unpublishLp,
   type LpAdvertiserOption,
   type LpCtaBatchOption,
+  type LpProductOption,
 } from './api'
+import { LpActionIcons } from './LpActionIcons'
 import { LpEditorView } from './LpEditorView'
 import { MediaLibraryPanel } from './MediaLibraryPanel'
 
 const columns = [
-  { key: 'lp', header: 'Landing Page & URL' },
+  { key: 'lp', header: 'Judul' },
+  { key: 'product', header: 'Produk' },
   { key: 'category', header: 'Kategori' },
   { key: 'mode', header: 'Metode & CTA' },
   { key: 'status', header: 'Status' },
@@ -37,6 +41,8 @@ const columns = [
 
 export function LandingPageHub() {
   const toast = useToast()
+  const productScope = useProductScope()
+  const scopeCode = productScope !== null && productScope.chosen ? productScope.code : ''
 
   const [tab, setTab] = useState<'pages' | 'media'>('pages')
   const [createPickerOpen, setCreatePickerOpen] = useState(false)
@@ -58,6 +64,7 @@ export function LandingPageHub() {
   const [counts, setCounts] = useState<{ active: number; archived: number }>({ active: 0, archived: 0 })
   const [categories, setCategories] = useState<string[]>([])
   const [advertisers, setAdvertisers] = useState<LpAdvertiserOption[]>([])
+  const [products, setProducts] = useState<LpProductOption[]>([])
   const [ctaBatches, setCtaBatches] = useState<LpCtaBatchOption[]>([])
   const [lockedAdvCode, setLockedAdvCode] = useState<string | null>(null)
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://lp.divination.my.id')
@@ -82,6 +89,7 @@ export function LandingPageHub() {
       search: debouncedSearch,
       category: categoryFilter,
       advertiser_code: advertiserFilter,
+      product_code: scopeCode || undefined,
       mode: modeFilter,
       status: statusFilter,
     })
@@ -91,6 +99,7 @@ export function LandingPageHub() {
         setCounts(res.counts ?? { active: res.pages.length, archived: 0 })
         setCategories(res.categories)
         setAdvertisers(res.advertisers)
+        setProducts(res.products ?? [])
         setCtaBatches(res.cta_batches ?? [])
         setLockedAdvCode(res.locked_advertiser_code)
         setPublicBaseUrl(res.public_base_url)
@@ -106,7 +115,15 @@ export function LandingPageHub() {
     return () => {
       cancelled = true
     }
-  }, [debouncedSearch, categoryFilter, advertiserFilter, modeFilter, statusFilter, reloadTick])
+  }, [debouncedSearch, categoryFilter, advertiserFilter, scopeCode, modeFilter, statusFilter, reloadTick])
+
+  const effectiveProducts: LpProductOption[] =
+    products.length > 0
+      ? products
+      : (productScope?.options ?? []).map((opt) => ({
+          code: opt.value,
+          name: opt.name ?? opt.label,
+        }))
 
   function startCreate(mode: LpMode) {
     setCreatePickerOpen(false)
@@ -120,6 +137,7 @@ export function LandingPageHub() {
     try {
       const res = await fetchLpDetail(page.id)
       setEditingDetail(res.page)
+      if (res.products && res.products.length > 0) setProducts(res.products)
       setCtaBatches(res.cta_batches ?? ctaBatches)
       setEditorMode('edit')
     } catch (err: unknown) {
@@ -249,6 +267,8 @@ export function LandingPageHub() {
           initialPage={editorMode === 'edit' ? editingDetail : null}
           initialMode={createMode}
           advertisers={advertisers}
+          products={effectiveProducts}
+          scopedProductCode={scopeCode}
           ctaBatches={ctaBatches}
           lockedAdvertiserCode={lockedAdvCode}
           existingCategories={categories}
@@ -380,26 +400,13 @@ export function LandingPageHub() {
                 <TableRow key={page.id}>
                   <TableCell>
                     <p className="font-semibold text-ink">{page.title}</p>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                      <a
-                        href={page.public_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-mono text-[12px] text-primary hover:underline"
-                      >
-                        /{page.advertiser_code}/{page.slug}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(page.public_url)
-                          toast.show(`Link ${page.public_url} disalin.`, 'success')
-                        }}
-                        className="text-[11px] font-medium text-ink-soft hover:text-ink"
-                      >
-                        Salin Link
-                      </button>
-                    </div>
+                  </TableCell>
+                  <TableCell>
+                    {page.product_code ? (
+                      <Badge tone="primary">{page.product_code}</Badge>
+                    ) : (
+                      <span className="text-[12px] text-ink-muted">—</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     {page.category ? (
@@ -435,100 +442,24 @@ export function LandingPageHub() {
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <p className="text-[12px] font-medium text-ink">
-                      {page.advertiser_code}
-                      {page.advertiser_name ? ` — ${page.advertiser_name}` : ''}
-                    </p>
-                    <p className="text-[11px] text-ink-soft">{page.creator_name ?? '-'}</p>
+                    <span className="text-[13px] font-medium text-ink">
+                      {page.advertiser_name ?? page.creator_name ?? page.advertiser_code}
+                    </span>
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {page.status === 'archived' ? (
-                        <>
-                          {page.can_edit ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={busyId === page.id}
-                              onClick={() => void handleArchiveOrRestore(page)}
-                            >
-                              Pulihkan
-                            </Button>
-                          ) : null}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyId === page.id}
-                            onClick={() => void handleDuplicate(page)}
-                          >
-                            Duplikat
-                          </Button>
-                          {page.can_edit ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={busyId === page.id}
-                              onClick={() => setDeletingPage(page)}
-                            >
-                              Hapus
-                            </Button>
-                          ) : null}
-                        </>
-                      ) : (
-                        <>
-                          {page.can_edit ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={busyId === page.id}
-                              onClick={() => void openEdit(page)}
-                            >
-                              Edit
-                            </Button>
-                          ) : null}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyId === page.id}
-                            onClick={() => void handleDuplicate(page)}
-                          >
-                            Duplikat
-                          </Button>
-                          {page.can_edit ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busyId === page.id}
-                                onClick={() => void handleTogglePublish(page)}
-                              >
-                                {busyId === page.id
-                                  ? '…'
-                                  : page.status === 'published'
-                                    ? 'Unpublish'
-                                    : 'Publish'}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busyId === page.id}
-                                onClick={() => void handleArchiveOrRestore(page)}
-                              >
-                                Arsipkan
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busyId === page.id}
-                                onClick={() => setDeletingPage(page)}
-                              >
-                                Hapus
-                              </Button>
-                            </>
-                          ) : null}
-                        </>
-                      )}
-                    </div>
+                    <LpActionIcons
+                      page={page}
+                      busy={busyId === page.id}
+                      onCopyUrl={() => {
+                        void navigator.clipboard?.writeText(page.public_url)
+                        toast.show(`Link ${page.public_url} disalin.`, 'success')
+                      }}
+                      onEdit={() => void openEdit(page)}
+                      onDuplicate={() => void handleDuplicate(page)}
+                      onTogglePublish={() => void handleTogglePublish(page)}
+                      onArchiveOrRestore={() => void handleArchiveOrRestore(page)}
+                      onDelete={() => setDeletingPage(page)}
+                    />
                   </TableCell>
                 </TableRow>
               ))}

@@ -29,20 +29,28 @@ import {
 import type { Env } from '../env'
 import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
-import { requirePermission } from '../permissions'
+import { allowsProduct, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
 import {
   LP_PERMISSION,
   UUID_PATTERN,
+  allowedActiveProducts,
+  assertCanAccessLpScopedRow,
   assertCanEditLpResource,
   assertUuidParam,
   canManageAllLp,
+  canViewLpScopedRow,
   loadAdvertisersMap,
+  loadProductsMap,
   loadUsersLookup,
   lpMediaBaseUrl,
   lpPublicBaseUrl,
+  normalizeLpProductCode,
+  parseProductScopeFilter,
   resolveAndAssertAdvertiserCode,
+  resolveAndAssertLpProductCode,
   type AdvertiserMasterRow,
+  type ProductMasterRow,
   type UserLookupRow,
 } from './access'
 
@@ -50,6 +58,7 @@ type CtaBatchRow = {
   id: string
   batch_key: string
   advertiser_code: string
+  product_code?: string | null
   name: string
   heading: string
   subheading: string | null
@@ -90,7 +99,7 @@ type ProductRow = { id: string; code: string; name: string; active: boolean }
 type ProductAdvertiserRow = { product_id: string; advertiser_id: string }
 
 const BATCH_SELECT =
-  'id,batch_key,advertiser_code,name,heading,subheading,default_button_text,accent_color,template_key,theme_mode,status,archived_at,created_by,updated_by,created_at,updated_at'
+  'id,batch_key,advertiser_code,product_code,name,heading,subheading,default_button_text,accent_color,template_key,theme_mode,status,archived_at,created_by,updated_by,created_at,updated_at'
 const SESSION_SELECT =
   'id,batch_id,sort_order,title,event_date_label,event_time_label,event_location,subtitle,price_label,original_price_label,badge_text,button_text,checkout_url,status,source_event_id,created_at,updated_at'
 const SETTINGS_SELECT = 'id,default_template_key,default_theme_mode,updated_by,updated_at'
@@ -136,17 +145,22 @@ function formatBatchSummary(
   publicBase: string,
   mediaBase: string,
   advertisersByCode: Map<string, AdvertiserMasterRow>,
+  productsByCode: Map<string, ProductMasterRow>,
   users: Map<string, UserLookupRow>,
   canEdit: boolean,
 ): CtaBatchSummary {
   const ordered = [...sessions].sort((a, b) => a.sort_order - b.sort_order)
   const adv = advertisersByCode.get(row.advertiser_code)
+  const productCode = normalizeLpProductCode(row.product_code)
+  const prod = productCode ? productsByCode.get(productCode) : undefined
   const creator = row.created_by ? users.get(row.created_by) : undefined
   return {
     id: row.id,
     batch_key: row.batch_key,
     advertiser_code: row.advertiser_code,
     advertiser_name: adv?.name ?? null,
+    product_code: prod?.code ?? productCode,
+    product_name: prod?.name ?? null,
     name: row.name,
     heading: row.heading,
     subheading: row.subheading,
@@ -283,15 +297,18 @@ async function assertBatchKeyAvailable(context: RouteContext, batchKey: string, 
 /** GET /api/lp/cta-batches?status=active|archived|all&advertiser_code=&search= */
 export async function listCtaBatches(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const params = context.url.searchParams
+  const productScope = parseProductScopeFilter(params.get('product_code'), access)
   const statusFilter = (params.get('status') ?? 'active').trim()
   const advFilter = (params.get('advertiser_code') ?? '').trim()
   const search = (params.get('search') ?? '').trim().toLowerCase()
 
-  const [batches, allSessions, advertisersData, users, defaults] = await Promise.all([
+  const [batches, allSessions, advertisersData, productsData, users, defaults] = await Promise.all([
     context.db.selectRows<CtaBatchRow>('lp_cta_batches', { order: 'updated_at.desc', limit: '1000' }, BATCH_SELECT),
     context.db.selectRows<CtaSessionRow>('lp_cta_sessions', { order: 'sort_order.asc', limit: '5000' }, SESSION_SELECT),
     loadAdvertisersMap(context),
+    loadProductsMap(context),
     loadUsersLookup(context),
     loadCtaDefaults(context),
   ])
@@ -310,12 +327,16 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
 
   const filtered = batches
     .filter((row) => {
+      if (!canViewLpScopedRow(access, row.product_code ?? null)) return false
+      if (productScope !== '' && normalizeLpProductCode(row.product_code) !== productScope) return false
       if (statusFilter === 'active' && row.status !== 'active') return false
       if (statusFilter === 'archived' && row.status !== 'archived') return false
       if (advFilter !== '' && row.advertiser_code !== advFilter) return false
       if (search !== '') {
         const advName = advertisersData.byCode.get(row.advertiser_code)?.name ?? ''
-        const haystack = `${row.name} ${row.batch_key} ${row.heading} ${advName}`.toLowerCase()
+        const prodCode = normalizeLpProductCode(row.product_code)
+        const prodName = prodCode ? (productsData.byCode.get(prodCode)?.name ?? '') : ''
+        const haystack = `${row.name} ${row.batch_key} ${row.heading} ${advName} ${prodCode ?? ''} ${prodName}`.toLowerCase()
         if (!haystack.includes(search)) return false
       }
       return true
@@ -327,6 +348,7 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
         publicBase,
         mediaBase,
         advertisersData.byCode,
+        productsData.byCode,
         users,
         manageAll || row.created_by === actor.id,
       ),
@@ -336,6 +358,7 @@ export async function listCtaBatches(context: RouteContext): Promise<Response> {
     batches: filtered,
     defaults,
     advertisers: advertisersData.list.filter((a) => a.active !== false),
+    products: allowedActiveProducts(productsData.list, access),
     locked_advertiser_code: lockedAdvCode,
     can_manage_all: manageAll,
     public_base_url: publicBase,
@@ -403,6 +426,7 @@ export async function saveCtaSettings(context: RouteContext): Promise<Response> 
  */
 export async function checkCalendarEventsForCta(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const reqCode = (context.url.searchParams.get('advertiser_code') ?? '').trim()
   const reqProductCode = (context.url.searchParams.get('product_code') ?? '').trim().toUpperCase()
   const [advertisersData, products, links, events] = await Promise.all([
@@ -481,7 +505,7 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
   // scan HANYA jadwal milik produk tersebut tanpa mencampur produk lain.
   if (reqProductCode !== '') {
     const allowedByScope =
-      actor.has_all_product_access || assignedCodes.size === 0 || assignedCodes.has(reqProductCode)
+      access.all || allowsProduct(access, reqProductCode) || (access.codes.length === 0 && assignedCodes.has(reqProductCode))
     if (allowedByScope) {
       for (const ev of upcoming) {
         if (ev.product_code.toUpperCase() === reqProductCode) {
@@ -491,6 +515,7 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
     }
   } else {
     for (const ev of upcoming) {
+      if (!access.all && access.codes.length > 0 && !allowsProduct(access, ev.product_code)) continue
       const candidate = toCandidate(ev)
       if (assignedCodes.size === 0 || assignedCodes.has(ev.product_code.toUpperCase())) {
         matchedEvents.push(candidate)
@@ -512,9 +537,14 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
 /** POST /api/lp/cta-batches */
 export async function createCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const body = await readJsonObject(context.request)
-  const adv = await resolveAndAssertAdvertiserCode(context, actor, readString(body, 'advertiser_code'))
-  const defaults = await loadCtaDefaults(context)
+  const [adv, productsData, defaults] = await Promise.all([
+    resolveAndAssertAdvertiserCode(context, actor, readString(body, 'advertiser_code')),
+    loadProductsMap(context),
+    loadCtaDefaults(context),
+  ])
+  const productCode = resolveAndAssertLpProductCode(productsData.byCode, access, readString(body, 'product_code'))
   const input = parseBatchFields(body, defaults)
   await assertBatchKeyAvailable(context, input.batchKey)
 
@@ -523,6 +553,7 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
     {
       batch_key: input.batchKey,
       advertiser_code: adv.code,
+      product_code: productCode,
       name: input.name,
       heading: input.heading,
       subheading: input.subheading,
@@ -574,6 +605,7 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
         lpPublicBaseUrl(context.env),
         lpMediaBaseUrl(context.env),
         advertisersData.byCode,
+        productsData.byCode,
         users,
         true,
       ),
@@ -586,19 +618,24 @@ export async function createCtaBatch(context: RouteContext): Promise<Response> {
 /** PATCH /api/lp/cta-batches/:id */
 export async function updateCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) {
     throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   }
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   const body = await readJsonObject(context.request)
-  const adv = await resolveAndAssertAdvertiserCode(
-    context,
-    actor,
-    readString(body, 'advertiser_code') ?? existing.advertiser_code,
-  )
+  const [adv, productsData] = await Promise.all([
+    resolveAndAssertAdvertiserCode(context, actor, readString(body, 'advertiser_code') ?? existing.advertiser_code),
+    loadProductsMap(context),
+  ])
+  const nextProductCode =
+    'product_code' in body
+      ? resolveAndAssertLpProductCode(productsData.byCode, access, readString(body, 'product_code'))
+      : (existing.product_code ?? null)
   const input = parseBatchFields(body, {
     template_key: normalizeCtaTemplateKey(existing.template_key, CTA_DEFAULT_TEMPLATE_KEY),
     theme_mode: normalizeCtaThemeMode(existing.theme_mode, CTA_DEFAULT_THEME_MODE),
@@ -609,6 +646,7 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
   const patch = {
     batch_key: input.batchKey,
     advertiser_code: adv.code,
+    product_code: nextProductCode,
     name: input.name,
     heading: input.heading,
     subheading: input.subheading,
@@ -659,6 +697,7 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
       lpPublicBaseUrl(context.env),
       lpMediaBaseUrl(context.env),
       advertisersData.byCode,
+      productsData.byCode,
       users,
       true,
     ),
@@ -669,12 +708,14 @@ export async function updateCtaBatch(context: RouteContext): Promise<Response> {
 /** PATCH /api/lp/cta-batches/:id/appearance — Ubah Template / Light-Dark / Warna per CTA Section secara instan */
 export async function updateCtaBatchAppearance(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) {
     throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   }
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   const body = await readJsonObject(context.request)
   const nextTemplate =
@@ -721,7 +762,11 @@ export async function updateCtaBatchAppearance(context: RouteContext): Promise<R
   )
   const updated: CtaBatchRow = { ...existing, ...patch }
   const synced = await syncCtaBatchToR2(context.env, updated, sessions, nowIso)
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, productsData, users] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadProductsMap(context),
+    loadUsersLookup(context),
+  ])
 
   return ok({
     batch: formatBatchSummary(
@@ -730,6 +775,7 @@ export async function updateCtaBatchAppearance(context: RouteContext): Promise<R
       lpPublicBaseUrl(context.env),
       lpMediaBaseUrl(context.env),
       advertisersData.byCode,
+      productsData.byCode,
       users,
       true,
     ),
@@ -743,6 +789,7 @@ export async function updateCtaBatchAppearance(context: RouteContext): Promise<R
  */
 export async function toggleCtaSessionStatus(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const sessionId = assertUuidParam(context.params['sessionId'], 'sesi CTA')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
@@ -750,6 +797,7 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
     throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   }
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   const body = await readJsonObject(context.request)
   const hasStatus = body['status'] !== undefined
@@ -803,7 +851,11 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
   )
   const updatedBatch: CtaBatchRow = { ...existing, updated_by: actor.id, updated_at: nowIso }
   const synced = await syncCtaBatchToR2(context.env, updatedBatch, nextSessions, nowIso)
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, productsData, users] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadProductsMap(context),
+    loadUsersLookup(context),
+  ])
 
   return ok({
     batch: formatBatchSummary(
@@ -812,6 +864,7 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
       lpPublicBaseUrl(context.env),
       lpMediaBaseUrl(context.env),
       advertisersData.byCode,
+      productsData.byCode,
       users,
       true,
     ),
@@ -822,10 +875,12 @@ export async function toggleCtaSessionStatus(context: RouteContext): Promise<Res
 /** POST /api/lp/cta-batches/:id/archive */
 export async function archiveCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   const nowIso = context.now.toISOString()
   const patch = { status: 'archived' as const, archived_at: nowIso, updated_by: actor.id, updated_at: nowIso }
@@ -838,7 +893,11 @@ export async function archiveCtaBatch(context: RouteContext): Promise<Response> 
   )
   const updated: CtaBatchRow = { ...existing, ...patch }
   const synced = await syncCtaBatchToR2(context.env, updated, sessions, nowIso)
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, productsData, users] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadProductsMap(context),
+    loadUsersLookup(context),
+  ])
 
   return ok({
     batch: formatBatchSummary(
@@ -847,6 +906,7 @@ export async function archiveCtaBatch(context: RouteContext): Promise<Response> 
       lpPublicBaseUrl(context.env),
       lpMediaBaseUrl(context.env),
       advertisersData.byCode,
+      productsData.byCode,
       users,
       true,
     ),
@@ -857,10 +917,12 @@ export async function archiveCtaBatch(context: RouteContext): Promise<Response> 
 /** POST /api/lp/cta-batches/:id/restore */
 export async function restoreCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   const nowIso = context.now.toISOString()
   const patch = { status: 'active' as const, archived_at: null, updated_by: actor.id, updated_at: nowIso }
@@ -873,7 +935,11 @@ export async function restoreCtaBatch(context: RouteContext): Promise<Response> 
   )
   const updated: CtaBatchRow = { ...existing, ...patch }
   const synced = await syncCtaBatchToR2(context.env, updated, sessions, nowIso)
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, productsData, users] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadProductsMap(context),
+    loadUsersLookup(context),
+  ])
 
   return ok({
     batch: formatBatchSummary(
@@ -882,6 +948,7 @@ export async function restoreCtaBatch(context: RouteContext): Promise<Response> 
       lpPublicBaseUrl(context.env),
       lpMediaBaseUrl(context.env),
       advertisersData.byCode,
+      productsData.byCode,
       users,
       true,
     ),
@@ -892,10 +959,12 @@ export async function restoreCtaBatch(context: RouteContext): Promise<Response> 
 /** DELETE /api/lp/cta-batches/:id */
 export async function deleteCtaBatch(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
+  const access = await productAccess(context, actor)
   const id = assertUuidParam(context.params['id'], 'CTA Section')
   const existing = (await context.db.selectRows<CtaBatchRow>('lp_cta_batches', { id: `eq.${id}` }, BATCH_SELECT))[0]
   if (!existing) throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'CTA Section tidak ditemukan.')
   assertCanEditLpResource(actor, existing.created_by, 'CTA Section')
+  assertCanAccessLpScopedRow(access, existing.product_code ?? null)
 
   await context.db.updateRows('landing_pages', { cta_batch_id: `eq.${id}` }, { cta_batch_id: null })
   await context.db.deleteRows('lp_cta_sessions', { batch_id: `eq.${id}` })

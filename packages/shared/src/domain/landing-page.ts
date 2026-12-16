@@ -239,6 +239,8 @@ export type LandingPageSummary = {
   id: string
   advertiser_code: string
   advertiser_name: string | null
+  product_code: string | null
+  product_name: string | null
   slug: string
   public_url: string
   title: string

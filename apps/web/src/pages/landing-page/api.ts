@@ -29,10 +29,18 @@ export type LpAdvertiserOption = {
   active: boolean
 }
 
+export type LpProductOption = {
+  id?: string
+  code: string
+  name: string
+  active?: boolean
+}
+
 export type LpCtaBatchOption = {
   id: string
   batch_key: string
   advertiser_code: string
+  product_code?: string | null
   name: string
   status: 'active' | 'archived'
 }
@@ -42,6 +50,7 @@ export type LpPagesResponse = {
   counts: { active: number; archived: number }
   categories: string[]
   advertisers: LpAdvertiserOption[]
+  products?: LpProductOption[]
   cta_batches: LpCtaBatchOption[]
   locked_advertiser_code: string | null
   can_manage_all: boolean
@@ -53,6 +62,7 @@ export type LpPageDetailResponse = {
   page: LandingPageDetail
   media_assets: LpMediaAsset[]
   advertisers: LpAdvertiserOption[]
+  products?: LpProductOption[]
   cta_batches: LpCtaBatchOption[]
   locked_advertiser_code: string | null
 }
@@ -69,6 +79,7 @@ export type LpMediaListResponse = {
 
 export type LpSavePayload = {
   advertiser_code: string
+  product_code?: string | null
   slug: string
   title: string
   category: string | null
@@ -85,6 +96,7 @@ export type CtaBatchesResponse = {
   batches: CtaBatchSummary[]
   defaults: CtaGlobalDefaults
   advertisers: LpAdvertiserOption[]
+  products?: LpProductOption[]
   locked_advertiser_code: string | null
   can_manage_all: boolean
   public_base_url: string
@@ -114,6 +126,7 @@ export type CtaSessionDraftInput = {
 
 export type CtaBatchSavePayload = {
   advertiser_code: string
+  product_code?: string | null
   name: string
   batch_key: string
   heading: string
@@ -129,6 +142,7 @@ export function fetchLpPages(filters: {
   search?: string
   category?: string
   advertiser_code?: string
+  product_code?: string
   mode?: string
   status?: string
   created_by?: string
@@ -137,6 +151,7 @@ export function fetchLpPages(filters: {
   if (filters.search) params.set('search', filters.search)
   if (filters.category) params.set('category', filters.category)
   if (filters.advertiser_code) params.set('advertiser_code', filters.advertiser_code)
+  if (filters.product_code) params.set('product_code', filters.product_code)
   if (filters.mode) params.set('mode', filters.mode)
   if (filters.status) params.set('status', filters.status)
   if (filters.created_by && filters.created_by !== 'all') params.set('created_by', filters.created_by)
@@ -183,11 +198,13 @@ export function deleteLp(id: string): Promise<{ deleted: boolean; id: string }> 
 export function fetchCtaBatches(filters: {
   status?: string
   advertiser_code?: string
+  product_code?: string
   search?: string
 }): Promise<CtaBatchesResponse> {
   const params = new URLSearchParams()
   if (filters.status) params.set('status', filters.status)
   if (filters.advertiser_code) params.set('advertiser_code', filters.advertiser_code)
+  if (filters.product_code) params.set('product_code', filters.product_code)
   if (filters.search) params.set('search', filters.search)
   const qs = params.toString()
   return authorizedRequest<CtaBatchesResponse>(`/api/lp/cta-batches${qs ? `?${qs}` : ''}`)

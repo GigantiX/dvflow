@@ -622,4 +622,134 @@ describe('Landing Page & R2 Media Library API', () => {
     )
     expect(restored.data.page.status).toBe('draft')
   })
+
+  it('menegakkan filter & akses product scope pada Landing Page dan CTA Section, sedangkan Galeri Media tetap lintas produk', async () => {
+    const { state, api, call, manajerToken, adv01Token, adv02Token } = await setup()
+    for (const p of state.config.products) p.active = true
+    // Beri akses produk terpisah: adv01 -> KM, adv02 -> BM
+    state.userProductAccess.push(
+      { user_id: 'u-adv01', product_code: 'KM' },
+      { user_id: 'u-adv02', product_code: 'BM' },
+    )
+
+    // Upload media oleh adv01 -> harus tetap terlihat oleh adv02 & manajer (lintas produk)
+    const uploadRes = await api(makeUploadRequest(adv01Token, SAMPLE_PNG_1, 'shared-banner.png', 'Banner Lintas Produk'))
+    expect(uploadRes.status).toBe(201)
+
+    const mediaForAdv02 = await readBody<{ data: { items: Array<{ title: string }> } }>(
+      await call(adv02Token, 'GET', '/api/lp/media'),
+    )
+    expect(mediaForAdv02.data.items.some((m) => m.title === 'Banner Lintas Produk')).toBe(true)
+
+    // Buat 2 CTA Section beda produk (KM oleh adv01, BM oleh adv02)
+    const ctaKmRes = await call(adv01Token, 'POST', '/api/lp/cta-batches', {
+      advertiser_code: '01',
+      product_code: 'KM',
+      name: 'CTA Kuliner',
+      batch_key: 'cta-km-1',
+      sessions: [{ title: 'Sesi KM', checkout_url: 'https://orderonline.id/km', status: 'open' }],
+    })
+    expect(ctaKmRes.status).toBe(201)
+    const ctaKm = (await readBody<{ data: { batch: { id: string; product_code: string } } }>(ctaKmRes)).data.batch
+    expect(ctaKm.product_code).toBe('KM')
+
+    // adv01 tidak boleh membuat CTA Section untuk produk BM yang bukan aksesnya
+    const forbiddenCta = await call(adv01Token, 'POST', '/api/lp/cta-batches', {
+      advertiser_code: '01',
+      product_code: 'BM',
+      name: 'CTA Terlarang',
+      batch_key: 'cta-bm-forbidden',
+      sessions: [{ title: 'Sesi BM', checkout_url: 'https://orderonline.id/bm', status: 'open' }],
+    })
+    expect(forbiddenCta.status).toBe(403)
+
+    const ctaBmRes = await call(adv02Token, 'POST', '/api/lp/cta-batches', {
+      advertiser_code: '02',
+      product_code: 'BM',
+      name: 'CTA Bisnis Masteri',
+      batch_key: 'cta-bm-1',
+      sessions: [{ title: 'Sesi BM', checkout_url: 'https://orderonline.id/bm', status: 'open' }],
+    })
+    expect(ctaBmRes.status).toBe(201)
+    const ctaBm = (await readBody<{ data: { batch: { id: string; product_code: string } } }>(ctaBmRes)).data.batch
+
+    // Buat 2 Landing Page beda produk
+    const lpKmRes = await call(adv01Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '01',
+      product_code: 'KM',
+      slug: 'lp-km',
+      title: 'LP Kuliner',
+      category: 'kuliner',
+      mode: 'html',
+      html_content: '<h1>KM</h1>',
+      cta_batch_id: ctaKm.id,
+      publish: false,
+    })
+    expect(lpKmRes.status).toBe(201)
+    const lpKm = (await readBody<{ data: { page: { id: string; product_code: string } } }>(lpKmRes)).data.page
+    expect(lpKm.product_code).toBe('KM')
+
+    // Tolak LP KM yang mencoba menempelkan CTA Section milik BM
+    const mismatchRes = await call(manajerToken, 'POST', '/api/lp/pages', {
+      advertiser_code: '01',
+      product_code: 'KM',
+      slug: 'lp-mismatch',
+      title: 'LP Mismatch',
+      category: null,
+      mode: 'html',
+      html_content: '<h1>X</h1>',
+      cta_batch_id: ctaBm.id,
+      publish: false,
+    })
+    expect(mismatchRes.status).toBe(400)
+
+    const lpBmRes = await call(adv02Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '02',
+      product_code: 'BM',
+      slug: 'lp-bm',
+      title: 'LP Bisnis',
+      category: 'bisnis',
+      mode: 'html',
+      html_content: '<h1>BM</h1>',
+      cta_batch_id: ctaBm.id,
+      publish: false,
+    })
+    expect(lpBmRes.status).toBe(201)
+    const lpBm = (await readBody<{ data: { page: { id: string; product_code: string } } }>(lpBmRes)).data.page
+
+    // Manajer (akses semua produk) memfilter ?product_code=KM -> hanya LP & CTA KM yang muncul
+    const manajerKmPages = await readBody<{
+      data: {
+        pages: Array<{ id: string; product_code: string }>
+        counts: { active: number; archived: number }
+        cta_batches: Array<{ id: string }>
+        products: Array<{ code: string }>
+      }
+    }>(await call(manajerToken, 'GET', '/api/lp/pages?product_code=KM'))
+    expect(manajerKmPages.data.pages.map((p) => p.id)).toEqual([lpKm.id])
+    expect(manajerKmPages.data.counts.active).toBe(1)
+    expect(manajerKmPages.data.cta_batches.map((b) => b.id)).toEqual([ctaKm.id])
+    expect(manajerKmPages.data.products.length).toBeGreaterThanOrEqual(2)
+
+    const manajerKmCta = await readBody<{ data: { batches: Array<{ id: string; product_code: string }> } }>(
+      await call(manajerToken, 'GET', '/api/lp/cta-batches?product_code=KM'),
+    )
+    expect(manajerKmCta.data.batches.map((b) => b.id)).toEqual([ctaKm.id])
+
+    // adv01 (hanya punya KM) hanya melihat LP & CTA KM meski tanpa query product_code
+    const adv01Pages = await readBody<{ data: { pages: Array<{ id: string }> } }>(
+      await call(adv01Token, 'GET', '/api/lp/pages'),
+    )
+    expect(adv01Pages.data.pages.map((p) => p.id)).toEqual([lpKm.id])
+
+    const adv01Ctas = await readBody<{ data: { batches: Array<{ id: string }> } }>(
+      await call(adv01Token, 'GET', '/api/lp/cta-batches'),
+    )
+    expect(adv01Ctas.data.batches.map((b) => b.id)).toEqual([ctaKm.id])
+
+    // adv01 ditolak saat mencoba query atau membuka detail produk BM
+    expect((await call(adv01Token, 'GET', '/api/lp/pages?product_code=BM')).status).toBe(403)
+    expect((await call(adv01Token, 'GET', `/api/lp/pages/${lpBm.id}`)).status).toBe(403)
+    expect((await call(adv01Token, 'GET', '/api/lp/cta-batches?product_code=BM')).status).toBe(403)
+  })
 })

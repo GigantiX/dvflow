@@ -22,7 +22,7 @@ import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
 import { FieldLabel, Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
-import { createLp, updateLp, type LpAdvertiserOption, type LpCtaBatchOption } from './api'
+import { createLp, updateLp, type LpAdvertiserOption, type LpCtaBatchOption, type LpProductOption } from './api'
 import { HtmlLpEditor } from './HtmlLpEditor'
 import { ImageLpBuilder } from './ImageLpBuilder'
 
@@ -30,6 +30,8 @@ export function LpEditorView({
   initialPage,
   initialMode = 'image',
   advertisers,
+  products = [],
+  scopedProductCode = '',
   ctaBatches,
   lockedAdvertiserCode,
   existingCategories,
@@ -41,6 +43,8 @@ export function LpEditorView({
   initialPage: LandingPageDetail | null
   initialMode?: LpMode
   advertisers: LpAdvertiserOption[]
+  products?: LpProductOption[]
+  scopedProductCode?: string
   ctaBatches: LpCtaBatchOption[]
   lockedAdvertiserCode: string | null
   existingCategories: string[]
@@ -51,15 +55,20 @@ export function LpEditorView({
 }) {
   const toast = useToast()
   const isEditing = initialPage !== null
+  const isProductLocked = scopedProductCode !== ''
 
   const defaultAdv =
     initialPage?.advertiser_code ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
+  const defaultProduct = isProductLocked
+    ? scopedProductCode
+    : (initialPage?.product_code ?? (products.length === 1 ? (products[0]?.code ?? '') : ''))
 
   const initialPixelParsed = parseLpMetaPixelConfig(initialPage?.pixel_code)
   const initialLegacyPixel =
     initialPage?.pixel_code && !initialPixelParsed ? initialPage.pixel_code : null
 
   const [advertiserCode, setAdvertiserCode] = useState(defaultAdv)
+  const [productCode, setProductCode] = useState(defaultProduct)
   const [title, setTitle] = useState(initialPage?.title ?? '')
   const [slug, setSlug] = useState(initialPage?.slug ?? '')
   const [slugTouched, setSlugTouched] = useState(isEditing)
@@ -125,6 +134,10 @@ export function LpEditorView({
       setFormError('Kode pengiklan wajib dipilih.')
       return
     }
+    if (productOptions.length > 0 && !productCode) {
+      setFormError('Produk wajib dipilih.')
+      return
+    }
     if (!title.trim()) {
       setFormError('Judul Landing Page wajib diisi.')
       return
@@ -154,6 +167,7 @@ export function LpEditorView({
     try {
       const payload = {
         advertiser_code: advertiserCode,
+        product_code: productCode || null,
         slug: validSlug,
         title: title.trim(),
         category: category.trim() || null,
@@ -188,7 +202,35 @@ export function LpEditorView({
     label: `${adv.code} — ${adv.name}`,
   }))
 
-  const ctaOptions = ctaBatches.map((b) => ({
+  const productOptions = (() => {
+    const mapped = products.map((p) => ({
+      value: p.code,
+      label: `${p.code} — ${p.name}`,
+    }))
+    if (productCode !== '' && !mapped.some((opt) => opt.value.toUpperCase() === productCode.toUpperCase())) {
+      const fallbackName = initialPage?.product_name
+      return [
+        {
+          value: productCode,
+          label: fallbackName && fallbackName !== productCode ? `${productCode} — ${fallbackName}` : productCode,
+        },
+        ...mapped,
+      ]
+    }
+    return mapped
+  })()
+
+  const lockedProductLabel =
+    productOptions.find((opt) => opt.value.toUpperCase() === productCode.toUpperCase())?.label ?? productCode
+
+  const filteredCtaBatches = ctaBatches.filter((b) => {
+    if (b.id === ctaBatchId) return true
+    if (productCode === '') return true
+    if (!b.product_code) return true
+    return b.product_code.toUpperCase() === productCode.toUpperCase()
+  })
+
+  const ctaOptions = filteredCtaBatches.map((b) => ({
     value: b.id,
     label: `${b.name} (${b.batch_key})`,
   }))
@@ -245,7 +287,7 @@ export function LpEditorView({
       ) : null}
 
       {/* Metadata Utama */}
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
         {lockedAdvertiserCode ? (
           <div>
             <FieldLabel htmlFor="lp-adv-locked">Kode Pengiklan</FieldLabel>
@@ -268,6 +310,36 @@ export function LpEditorView({
             placeholder="Pilih pengiklan"
             disabled={saving}
             onChange={setAdvertiserCode}
+          />
+        )}
+
+        {isProductLocked ? (
+          <div>
+            <FieldLabel htmlFor="lp-product-locked">Produk</FieldLabel>
+            <div
+              id="lp-product-locked"
+              className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+            >
+              {lockedProductLabel}
+            </div>
+          </div>
+        ) : (
+          <Select
+            id="lp-product-code"
+            label="Produk"
+            value={productCode}
+            options={productOptions}
+            placeholder={productOptions.length > 0 ? 'Pilih produk' : 'Belum ada produk aktif'}
+            disabled={saving || productOptions.length === 0}
+            onChange={(next) => {
+              setProductCode(next)
+              if (ctaBatchId !== '') {
+                const chosen = ctaBatches.find((b) => b.id === ctaBatchId)
+                if (chosen?.product_code && next !== '' && chosen.product_code.toUpperCase() !== next.toUpperCase()) {
+                  setCtaBatchId('')
+                }
+              }
+            }}
           />
         )}
 
