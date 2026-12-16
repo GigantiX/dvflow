@@ -741,13 +741,34 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     const fu2Body = await readBody<{ ok: true; data: { rule: { schedule_mode: string; schedule_value: number; send_time: string } } }>(fu2Res)
     expect(fu2Body.data.rule).toMatchObject({ schedule_mode: 'days', schedule_value: 2, send_time: '09:00' })
 
-    // 5. Tolak 48 jam pada mode hours dan 1 hari pada mode days
-    const badHours = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+    // 5. Terima 48 jam & H+1, tolak 49 jam pada mode hours dan 15 hari pada mode days
+    const ok48h = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
       product_code: 'KM',
       slot: 3,
       trigger_status: 'Pending',
       schedule_mode: 'hours',
       schedule_value: 48,
+      is_active: true,
+    })
+    expect(ok48h.status).toBe(200)
+
+    const ok1d = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 4,
+      trigger_status: 'Pending',
+      schedule_mode: 'days',
+      schedule_value: 1,
+      send_time: '09:00',
+      is_active: true,
+    })
+    expect(ok1d.status).toBe(200)
+
+    const badHours = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/auto-rules', {
+      product_code: 'KM',
+      slot: 3,
+      trigger_status: 'Pending',
+      schedule_mode: 'hours',
+      schedule_value: 49,
       is_active: true,
     })
     expect(badHours.status).toBe(400)
@@ -757,7 +778,7 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       slot: 4,
       trigger_status: 'Pending',
       schedule_mode: 'days',
-      schedule_value: 1,
+      schedule_value: 15,
       send_time: '09:00',
       is_active: true,
     })

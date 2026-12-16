@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   FOLLOW_UP_AUTO_SLOTS,
-  FOLLOW_UP_LABEL_MAX_LENGTH,
+  FOLLOW_UP_DEFAULT_SEND_TIME,
   FOLLOW_UP_SCHEDULED_SLOTS,
-  FOLLOW_UP_SLOT_META,
-  FOLLOW_UP_TEMPLATE_MAX_LENGTH,
+  FOLLOW_UP_SLOTS,
   FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
   formatFollowUpSlotLabel,
+  normalizeFollowUpSendTime,
   renderFollowUpTemplate,
   type FollowUpSlot,
   type FollowUpTemplateValues,
@@ -14,8 +14,11 @@ import {
 import { ApiError } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import {
+  fetchFollowUpQueue,
   fetchFollowUpTemplates,
+  saveFollowUpAutoRule,
   saveFollowUpTemplates,
+  type FollowUpAutoRuleItem,
   type FollowUpTemplateMatrix,
 } from '../../lib/follow-up'
 import { supabaseSelect } from '../../lib/supabase-rest'
@@ -25,12 +28,13 @@ import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card, CardHeader } from '../../ui/Card'
 import { ErrorState } from '../../ui/Feedback'
-import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
+import { FieldLabel, Select } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
 import { BroadcastPanel } from './BroadcastPanel'
 import { FonnteDevicePanel } from './FonnteDevicePanel'
 import { FollowUpQueuePanel } from './FollowUpQueuePanel'
+import { defaultRuleDraftForSlot, FollowUpSlotCard, type FollowUpRuleDraft } from './FollowUpSlotCard'
 
 /**
  * Halaman Template Follow Up (6 slot F1–F6) & Koneksi Fonnte.
@@ -43,6 +47,40 @@ type ProductRow = { code: string; name: string; active: boolean }
 
 function makeEmptySlotMap(): Record<string, string> {
   return { '1': '', '2': '', '3': '', '4': '', '5': '', '6': '' }
+}
+
+function makeDefaultRuleDrafts(): Record<FollowUpSlot, FollowUpRuleDraft> {
+  return {
+    1: defaultRuleDraftForSlot(1),
+    2: defaultRuleDraftForSlot(2),
+    3: defaultRuleDraftForSlot(3),
+    4: defaultRuleDraftForSlot(4),
+    5: defaultRuleDraftForSlot(5),
+    6: defaultRuleDraftForSlot(6),
+  }
+}
+
+function ruleItemToDraft(slot: FollowUpSlot, existing?: FollowUpAutoRuleItem): FollowUpRuleDraft {
+  if (!existing) return defaultRuleDraftForSlot(slot)
+  if (slot === 1) return { ...defaultRuleDraftForSlot(1), is_active: existing.is_active }
+  if (slot === 2) return { ...defaultRuleDraftForSlot(2), is_active: existing.is_active }
+  const mode: 'hours' | 'days' =
+    existing.schedule_mode === 'days' || (!existing.schedule_mode && existing.delay_minutes > 2880)
+      ? 'days'
+      : 'hours'
+  const val =
+    existing.schedule_value && existing.schedule_value > 0
+      ? existing.schedule_value
+      : mode === 'days'
+        ? Math.min(14, Math.max(1, Math.round(existing.delay_minutes / 1440)))
+        : Math.min(48, Math.max(1, Math.round((existing.delay_minutes || 60) / 60)))
+  return {
+    trigger_status: existing.trigger_status,
+    schedule_mode: mode,
+    schedule_value: val,
+    send_time: normalizeFollowUpSendTime(existing.send_time) ?? FOLLOW_UP_DEFAULT_SEND_TIME,
+    is_active: existing.is_active,
+  }
 }
 
 export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean }) {
@@ -59,6 +97,8 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   const [eventTypeCode, setEventTypeCode] = useState('')
   const [slots, setSlots] = useState<Record<string, string>>(makeEmptySlotMap)
   const [labels, setLabels] = useState<Record<string, string>>(makeEmptySlotMap)
+  const [ruleDrafts, setRuleDrafts] = useState<Record<FollowUpSlot, FollowUpRuleDraft>>(makeDefaultRuleDrafts)
+  const [dirtyRules, setDirtyRules] = useState<Set<FollowUpSlot>>(() => new Set())
   const [previewSlot, setPreviewSlot] = useState<number>(1)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -115,6 +155,36 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
       cancelled = true
     }
   }, [productCode, advertiserCode])
+
+  useEffect(() => {
+    if (productCode === '') return
+    let cancelled = false
+    fetchFollowUpQueue({ product: productCode })
+      .then((res) => {
+        if (cancelled) return
+        const bySlot = new Map<number, FollowUpAutoRuleItem>()
+        for (const r of res?.auto_rules ?? []) {
+          if (r.product_code.toUpperCase() === productCode.toUpperCase()) {
+            bySlot.set(r.slot, r)
+          }
+        }
+        const next = makeDefaultRuleDrafts()
+        for (const slot of FOLLOW_UP_SLOTS) {
+          next[slot] = ruleItemToDraft(slot, bySlot.get(slot))
+        }
+        setRuleDrafts(next)
+        setDirtyRules(new Set())
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRuleDrafts(makeDefaultRuleDrafts())
+          setDirtyRules(new Set())
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [productCode])
 
   const selectedEventType = matrix?.event_types.find((item) => item.code === eventTypeCode) ?? null
   const lockedAdvCode = matrix?.locked_advertiser_code ?? null
@@ -222,6 +292,15 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     })
   }
 
+  function updateRuleDraft(slot: FollowUpSlot, patch: Partial<FollowUpRuleDraft>) {
+    setRuleDrafts((prev) => ({ ...prev, [slot]: { ...prev[slot], ...patch } }))
+    setDirtyRules((prev) => {
+      const next = new Set(prev)
+      next.add(slot)
+      return next
+    })
+  }
+
   async function save(): Promise<void> {
     if (productCode === '' || eventTypeCode === '') return
     setSaving(true)
@@ -233,9 +312,32 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
         slots,
         labels,
       })
+
+      const slotsToSave = [...dirtyRules]
+      if (slotsToSave.length > 0) {
+        await Promise.all(
+          slotsToSave.map((slot) => {
+            const draft = ruleDrafts[slot]
+            return saveFollowUpAutoRule({
+              product_code: productCode,
+              slot,
+              trigger_status: draft.trigger_status,
+              schedule_mode: draft.schedule_mode,
+              schedule_value: draft.schedule_value,
+              send_time: draft.schedule_mode === 'days' ? draft.send_time : null,
+              is_active: draft.is_active,
+            })
+          }),
+        )
+        setDirtyRules(new Set())
+      }
+
       const refreshed = await fetchFollowUpTemplates(productCode, activeAdvCode)
       setMatrix(refreshed)
-      toast.show('Template Follow Up disimpan.', 'success')
+      toast.show(
+        slotsToSave.length > 0 ? 'Template & jadwal pengiriman disimpan.' : 'Template Follow Up disimpan.',
+        'success',
+      )
     } catch (failure) {
       toast.show(failure instanceof ApiError ? failure.message : 'Gagal menyimpan template.', 'danger')
     } finally {
@@ -258,7 +360,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
               : 'border border-line bg-card text-ink-soft hover:text-ink'
           }`}
         >
-          Template Pesan
+          Template &amp; Jadwal
         </button>
         <button
           type="button"
@@ -390,57 +492,26 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
 
                 <div className="flex flex-col gap-5">
                   {([
-                    { title: 'Tipe 1 — Otomatis (Trigger Status Order)', slots: FOLLOW_UP_AUTO_SLOTS },
-                    { title: 'Tipe 2 — Terjadwal (FU-1 s.d. FU-4)', slots: FOLLOW_UP_SCHEDULED_SLOTS },
+                    { title: 'Otomatis', slots: FOLLOW_UP_AUTO_SLOTS },
+                    { title: 'Terjadwal', slots: FOLLOW_UP_SCHEDULED_SLOTS },
                   ] as ReadonlyArray<{ title: string; slots: readonly FollowUpSlot[] }>).map((group) => (
                     <div key={group.title} className="flex flex-col gap-3">
                       <h3 className="text-[12px] font-bold uppercase tracking-wide text-ink-soft">
                         {group.title}
                       </h3>
-                      {group.slots.map((slot) => {
-                        const meta = FOLLOW_UP_SLOT_META[slot]
-                        return (
-                          <div
-                            key={slot}
-                            onFocus={() => setPreviewSlot(slot)}
-                            className="flex flex-col gap-2 rounded-lg border border-line bg-soft/20 p-3"
-                          >
-                            <div className="grid gap-2 sm:grid-cols-[170px_1fr] sm:items-end">
-                              <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                                <Badge tone={previewSlot === slot ? 'primary' : 'neutral'}>{meta.label}</Badge>
-                                {meta.fixedStatus ? (
-                                  <Badge tone={meta.fixedStatus === 'Paid' ? 'success' : 'warning'}>
-                                    {meta.fixedStatus}
-                                  </Badge>
-                                ) : null}
-                              </div>
-                              <TextInput
-                                id={`follow-up-label-f${slot}`}
-                                label={`Label Singkat ${meta.label} (opsional)`}
-                                value={labels[String(slot)] ?? ''}
-                                maxLength={FOLLOW_UP_LABEL_MAX_LENGTH}
-                                placeholder={
-                                  slot === 1
-                                    ? 'mis. Sambutan & Info Bayar'
-                                    : slot === 2
-                                      ? 'mis. Konfirmasi Lunas & Tiket'
-                                      : `mis. Reminder ${meta.label}`
-                                }
-                                onChange={(value) => setLabels((current) => ({ ...current, [String(slot)]: value }))}
-                              />
-                            </div>
-                            <Textarea
-                              id={`follow-up-f${slot}`}
-                              label={meta.label}
-                              value={slots[String(slot)] ?? ''}
-                              rows={4}
-                              maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
-                              placeholder={`Isi pesan ${meta.label}…`}
-                              onChange={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
-                            />
-                          </div>
-                        )
-                      })}
+                      {group.slots.map((slot) => (
+                        <FollowUpSlotCard
+                          key={slot}
+                          slot={slot}
+                          body={slots[String(slot)] ?? ''}
+                          rule={ruleDrafts[slot]}
+                          isPreview={previewSlot === slot}
+                          disabled={saving}
+                          onFocus={() => setPreviewSlot(slot)}
+                          onChangeBody={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
+                          onChangeRule={(patch) => updateRuleDraft(slot, patch)}
+                        />
+                      ))}
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center gap-2 pt-1">

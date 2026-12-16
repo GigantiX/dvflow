@@ -142,8 +142,8 @@ export function validateFollowUpRuleConfig(input: {
   const mode = String(input.schedule_mode ?? '').trim().toLowerCase()
   const val = Number(input.schedule_value)
   if (mode === 'hours') {
-    if (!Number.isInteger(val) || val < 1 || val > 47) {
-      return { ok: false, message: 'Mode Jam wajib diisi antara 1 sampai 47 jam (kurang dari 48 jam).' }
+    if (!Number.isInteger(val) || val < 1 || val > 48) {
+      return { ok: false, message: 'Mode Jam wajib dipilih antara 1 sampai 48 jam.' }
     }
     return {
       ok: true,
@@ -159,8 +159,8 @@ export function validateFollowUpRuleConfig(input: {
   }
 
   if (mode === 'days') {
-    if (!Number.isInteger(val) || val < 2 || val > 30) {
-      return { ok: false, message: 'Mode Hari wajib diisi antara 2 sampai 30 hari (H+2 s.d. H+30).' }
+    if (!Number.isInteger(val) || val < 1 || val > 14) {
+      return { ok: false, message: 'Mode Hari wajib dipilih antara 1 sampai 14 hari (H+1 s.d. H+14).' }
     }
     const rawTime = typeof input.send_time === 'string' && input.send_time.trim() !== ''
       ? input.send_time
@@ -182,7 +182,7 @@ export function validateFollowUpRuleConfig(input: {
     }
   }
 
-  return { ok: false, message: 'Mode waktu untuk FU-1 s.d. FU-4 harus Jam (< 48 jam) atau Hari (≥ 2 hari).' }
+  return { ok: false, message: 'Mode waktu untuk FU-1 s.d. FU-4 harus Jam (1–48) atau Hari (1–14).' }
 }
 
 export function formatFollowUpRuleSchedule(rule: {

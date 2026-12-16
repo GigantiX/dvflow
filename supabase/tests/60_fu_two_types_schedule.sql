@@ -32,26 +32,26 @@ select throws_ok(
   'slot 1 Welcome wajib trigger_status Pending'
 );
 
--- Invalid: mode hours dengan 48 jam ditolak (harus < 48 jam -> 1..47)
+-- Invalid: mode hours > 48 jam ditolak (harus 1..48)
 select throws_ok(
   $$
     insert into public.follow_up_auto_rules (product_code, trigger_status, slot, schedule_mode, schedule_value, send_time, delay_minutes, is_active)
-    values ('TEST114B', 'Pending', 3, 'hours', 48, null, 2880, true)
+    values ('TEST114B', 'Pending', 3, 'hours', 49, null, 2940, true)
   $$,
   '23514',
   null,
-  'mode hours >= 48 jam ditolak'
+  'mode hours > 48 jam ditolak'
 );
 
--- Invalid: mode days dengan 1 hari ditolak (harus >= 2 hari -> 2..30)
+-- Invalid: mode days > 14 hari ditolak (harus 1..14)
 select throws_ok(
   $$
     insert into public.follow_up_auto_rules (product_code, trigger_status, slot, schedule_mode, schedule_value, send_time, delay_minutes, is_active)
-    values ('TEST114B', 'Pending', 4, 'days', 1, time '09:00', 1440, true)
+    values ('TEST114B', 'Pending', 4, 'days', 15, time '09:00', 21600, true)
   $$,
   '23514',
   null,
-  'mode days < 2 hari ditolak'
+  'mode days > 14 hari ditolak'
 );
 
 -- Trigger test: insert order Pending -> enqueue slot 1 (priority 20), slot 3 (priority 30), slot 4 (priority 30)

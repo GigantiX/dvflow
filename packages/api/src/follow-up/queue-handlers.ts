@@ -342,13 +342,13 @@ export async function saveFollowUpAutoRules(context: RouteContext): Promise<Resp
   // Kompatibilitas bila klien lama hanya mengirim delay_minutes tanpa schedule_mode.
   if (rawMode === null && rawSlot >= 3 && rawSlot <= 6) {
     const legacyDelay = Number(body['delay_minutes'] ?? 0)
-    if (Number.isFinite(legacyDelay) && legacyDelay >= 2880) {
+    if (Number.isFinite(legacyDelay) && legacyDelay > 2880) {
       scheduleMode = 'days'
-      scheduleValue = Math.min(30, Math.max(2, Math.round(legacyDelay / 1440)))
+      scheduleValue = Math.min(14, Math.max(1, Math.round(legacyDelay / 1440)))
       sendTime = sendTime ?? '09:00'
     } else {
       scheduleMode = 'hours'
-      scheduleValue = Math.min(47, Math.max(1, Math.round((Number.isFinite(legacyDelay) ? legacyDelay : 60) / 60)))
+      scheduleValue = Math.min(48, Math.max(1, Math.round((Number.isFinite(legacyDelay) ? legacyDelay : 60) / 60)))
       sendTime = null
     }
   }

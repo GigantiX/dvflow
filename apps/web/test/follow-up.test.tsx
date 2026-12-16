@@ -255,12 +255,35 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     await waitFor(() => expect((screen.getByLabelText('Welcome') as HTMLTextAreaElement).value).toBe('Halo {nama}'))
 
     fireEvent.change(screen.getByLabelText('Paid'), { target: { value: 'Reminder {batch}' } })
+
+    // Uji kontrol jadwal langsung di dalam kartu FU-1 (tanpa pindah tab):
+    // dropdown Jam (1-48) -> pindah ke Hari (1-14) + aktifkan toggle lalu klik Simpan Template.
+    const satuanFu1 = screen.getByLabelText('Satuan waktu FU-1') as HTMLSelectElement
+    expect(satuanFu1.value).toBe('hours')
+    expect((screen.getByLabelText('Jumlah jam FU-1') as HTMLSelectElement).options.length).toBe(48)
+
+    fireEvent.change(satuanFu1, { target: { value: 'days' } })
+    const hariFu1 = screen.getByLabelText('Jumlah hari FU-1') as HTMLSelectElement
+    expect(hariFu1.options.length).toBe(14)
+    fireEvent.change(hariFu1, { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('switch', { name: 'Aktifkan FU-1' }))
+
     fireEvent.click(screen.getByRole('button', { name: 'Simpan Template' }))
 
     await waitFor(() => {
       expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith('/api/follow-up-templates', expect.objectContaining({
         method: 'PUT',
         body: expect.objectContaining({ productCode: 'MTIX', eventTypeCode: 'WS' }),
+      }))
+      expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith('/api/follow-up/auto-rules', expect.objectContaining({
+        method: 'PUT',
+        body: expect.objectContaining({
+          product_code: 'MTIX',
+          slot: 3,
+          schedule_mode: 'days',
+          schedule_value: 2,
+          is_active: true,
+        }),
       }))
     })
   })
@@ -468,9 +491,7 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect((screen.getByLabelText('Min (detik)') as HTMLInputElement).value).toBe('15')
     expect((screen.getByLabelText('Max (detik)') as HTMLInputElement).value).toBe('25')
     expect(screen.getByText('Prioritas #1 · Paid')).toBeDefined()
-    expect(screen.getByText('Tipe 1 — Otomatis (Trigger Status Order)')).toBeDefined()
-    expect(screen.getByText('Tipe 2 — Terjadwal (FU-1 s.d. FU-4)')).toBeDefined()
-    expect(screen.getByText('Pembayaran Diterima (Paid)')).toBeDefined()
+    expect(screen.getByText('Monitor Antrean (1)')).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Target' }))
     expect(await screen.findByRole('button', { name: 'Masukkan 3 Peserta ke Antrean' })).toBeDefined()

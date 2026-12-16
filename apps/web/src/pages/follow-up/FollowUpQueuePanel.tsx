@@ -19,7 +19,6 @@ import { Card, CardHeader } from '../../ui/Card'
 import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
-import { FollowUpRulesPanel } from './FollowUpRulesPanel'
 
 function priorityBadge(priority: number, triggerSource?: string) {
   if (priority <= 10) return <Badge tone="success">Prioritas #1 · Paid</Badge>
@@ -313,15 +312,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         </div>
       </Card>
 
-      {/* 2. Pengaturan Aturan Follow-Up (Tipe 1 Otomatis & Tipe 2 Terjadwal) */}
-      <FollowUpRulesPanel
-        products={data.products}
-        rules={data.auto_rules}
-        defaultProductCode={defaultProductCode}
-        onSaved={() => setReloadTick((t) => t + 1)}
-      />
-
-      {/* 3. Kirim FU Massal (Bulk Enqueue) */}
+      {/* 2. Kirim FU Massal (Bulk Enqueue) */}
       <Card className="flex flex-col gap-3">
         <CardHeader
           title="Pengiriman FU Massal ke Antrean Produk"

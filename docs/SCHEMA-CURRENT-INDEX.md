@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 110 (`0001_extensions.sql` .. `20261217000000_fu_two_types_schedule.sql`)
-- **`public.schema_version()` tertinggi:** **114** (`20261217000000_fu_two_types_schedule.sql`)
+- **Total file migrasi:** 111 (`0001_extensions.sql` .. `20261217010000_fu_schedule_range_1_48h_1_14d.sql`)
+- **`public.schema_version()` tertinggi:** **115** (`20261217010000_fu_schedule_range_1_48h_1_14d.sql`)
 - **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -32,7 +32,7 @@
 | `chat_threads` | `20261116120000_chat_dan_kalender_event.sql`#L73 | `20261116120000_chat_dan_kalender_event.sql`#L99 (1x) |
 | `event_calendar` | `20261116120000_chat_dan_kalender_event.sql`#L425 | `20261216200000_event_calendar_time_zone.sql`#L11 (3x) |
 | `event_types` | `0006_event_types.sql`#L9 | `20261113120000_session_active_dev_toggle.sql`#L99 (4x) |
-| `follow_up_auto_rules` | `20261216180000_follow_up_priority_queue.sql`#L49 | `20261217000000_fu_two_types_schedule.sql`#L13 (2x) |
+| `follow_up_auto_rules` | `20261216180000_follow_up_priority_queue.sql`#L49 | `20261217010000_fu_schedule_range_1_48h_1_14d.sql`#L5 (3x) |
 | `follow_up_dispatches` | `20261216160000_fonnte_fu_6_slots_per_advertiser.sql`#L359 | `20261216230000_wa_broadcast_queue.sql`#L61 (2x) |
 | `follow_up_queue` | `20261216180000_follow_up_priority_queue.sql`#L86 | `20261216230000_wa_broadcast_queue.sql`#L14 (2x) |
 | `follow_up_queue_settings` | `20261216180000_follow_up_priority_queue.sql`#L21 | `20261216180000_follow_up_priority_queue.sql`#L42 (1x) |
@@ -178,7 +178,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261217000000_fu_two_types_schedule.sql` | L7-L8 | 82x | `()` |
+| `schema_version` | `20261217010000_fu_schedule_range_1_48h_1_14d.sql` | L2-L3 | 83x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

@@ -164,8 +164,10 @@ describe('Follow Up: 2 Tipe (Welcome/Paid Otomatis vs FU-1..FU-4 Terjadwal)', ()
     expect(formatFollowUpRuleSchedule(fu1.ok ? fu1.value : {})).toBe('+6 jam')
     expect(formatFollowUpRuleSchedule(fu2.ok ? fu2.value : {})).toBe('H+2 · 19:30 WIB')
 
-    // Tolak 48 jam (harus < 48 jam) & 1 hari (harus >= 2 hari)
-    expect(validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 48 }).ok).toBe(false)
-    expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 1, send_time: '09:00' }).ok).toBe(false)
+    // Terima batas atas 48 jam & batas bawah 1 hari (H+1), tolak 49 jam & 15 hari
+    expect(validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 48 }).ok).toBe(true)
+    expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 1, send_time: '09:00' }).ok).toBe(true)
+    expect(validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 49 }).ok).toBe(false)
+    expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 15, send_time: '09:00' }).ok).toBe(false)
   })
 })
