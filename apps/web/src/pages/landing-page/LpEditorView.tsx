@@ -68,8 +68,11 @@ export function LpEditorView({
   const [metaPixelIdsInput, setMetaPixelIdsInput] = useState(
     initialPixelParsed ? initialPixelParsed.pixel_ids.join(', ') : '',
   )
-  const [metaPixelEvents, setMetaPixelEvents] = useState<LpMetaPixelEvent[]>(
-    initialPixelParsed ? initialPixelParsed.events : [],
+  const [pagePixelEvents, setPagePixelEvents] = useState<LpMetaPixelEvent[]>(
+    initialPixelParsed ? initialPixelParsed.page_events : [],
+  )
+  const [ctaPixelEvents, setCtaPixelEvents] = useState<LpMetaPixelEvent[]>(
+    initialPixelParsed ? initialPixelParsed.cta_events : [],
   )
   const [useCtaSection, setUseCtaSection] = useState(Boolean(initialPage?.cta_batch_id))
   const [ctaBatchId, setCtaBatchId] = useState(initialPage?.cta_batch_id ?? '')
@@ -89,7 +92,7 @@ export function LpEditorView({
   const parsedPixelIds = parseMetaPixelIdsInput(metaPixelIdsInput)
   const serializedPixelCode =
     parsedPixelIds.ids.length > 0
-      ? serializeLpMetaPixelConfig(parsedPixelIds.ids, metaPixelEvents)
+      ? serializeLpMetaPixelConfig(parsedPixelIds.ids, pagePixelEvents, ctaPixelEvents)
       : initialLegacyPixel
 
   const validSlug = validateLpSlug(slug)
@@ -106,8 +109,12 @@ export function LpEditorView({
     }
   }
 
-  function toggleMetaEvent(ev: LpMetaPixelEvent) {
-    setMetaPixelEvents((prev) => (prev.includes(ev) ? prev.filter((item) => item !== ev) : [...prev, ev]))
+  function togglePageEvent(ev: LpMetaPixelEvent) {
+    setPagePixelEvents((prev) => (prev.includes(ev) ? prev.filter((item) => item !== ev) : [...prev, ev]))
+  }
+
+  function toggleCtaEvent(ev: LpMetaPixelEvent) {
+    setCtaPixelEvents((prev) => (prev.includes(ev) ? prev.filter((item) => item !== ev) : [...prev, ev]))
   }
 
   async function submit(publish: boolean) {
@@ -451,56 +458,97 @@ export function LpEditorView({
           onChange={setMetaPixelIdsInput}
         />
 
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold text-ink-soft">
-              Event Meta Pixel Otomatis di LP (opsional — boleh dikosongkan semua)
-            </span>
-            {metaPixelEvents.length > 0 ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setMetaPixelEvents([])}
-                className="text-[11px] font-semibold text-ink-soft hover:text-ink hover:underline"
-              >
-                Kosongkan Event
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {LP_META_PIXEL_EVENTS.map((ev) => {
-              const active = metaPixelEvents.includes(ev.key)
-              return (
+        <div className="grid gap-3 md:grid-cols-2">
+          {/* 1. Event Pixel di Halaman (saat LP dibuka) */}
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] font-bold text-ink">1. Event di Halaman (Page)</span>
+              {pagePixelEvents.length > 0 ? (
                 <button
-                  key={ev.key}
                   type="button"
-                  aria-pressed={active}
                   disabled={saving}
-                  onClick={() => toggleMetaEvent(ev.key)}
-                  className={`rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors ${
-                    active
-                      ? 'border-primary bg-primary text-white'
-                      : 'border-line bg-card text-ink-soft hover:border-ink-muted hover:text-ink'
-                  }`}
+                  onClick={() => setPagePixelEvents([])}
+                  className="text-[11px] font-semibold text-ink-soft hover:text-ink hover:underline"
                 >
-                  {active ? '✓ ' : ''}
-                  {ev.label}
+                  Kosongkan
                 </button>
-              )
-            })}
+              ) : null}
+            </div>
+            <p className="text-[11px] text-ink-soft">Dipicu otomatis saat pengunjung membuka halaman LP (boleh dikosongkan).</p>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Event Pixel di Halaman">
+              {LP_META_PIXEL_EVENTS.map((ev) => {
+                const active = pagePixelEvents.includes(ev.key)
+                return (
+                  <button
+                    key={`page-${ev.key}`}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={saving}
+                    onClick={() => togglePageEvent(ev.key)}
+                    className={`rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-white'
+                        : 'border-line bg-soft/40 text-ink-soft hover:border-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {active ? '✓ ' : ''}
+                    {ev.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
-          {parsedPixelIds.ids.length > 0 ? (
+          {/* 2. Event Pixel di Button CTA (saat tombol CTA diklik) */}
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] font-bold text-ink">2. Event di Tombol CTA (Button)</span>
+              {ctaPixelEvents.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setCtaPixelEvents([])}
+                  className="text-[11px] font-semibold text-ink-soft hover:text-ink hover:underline"
+                >
+                  Kosongkan
+                </button>
+              ) : null}
+            </div>
             <p className="text-[11px] text-ink-soft">
-              Siap pasang <strong>{parsedPixelIds.ids.length}</strong> Meta Pixel ID
-              {metaPixelEvents.length > 0
-                ? ` • Event aktif: ${metaPixelEvents.join(', ')}`
-                : ' • Tanpa event otomatis (hanya base code init)'}
-              .
+              Dipicu saat tombol daftar di CTA Section maupun link/tombol CTA di LP HTML diklik (boleh dikosongkan).
             </p>
-          ) : null}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Event Pixel di Tombol CTA">
+              {LP_META_PIXEL_EVENTS.map((ev) => {
+                const active = ctaPixelEvents.includes(ev.key)
+                return (
+                  <button
+                    key={`cta-${ev.key}`}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={saving}
+                    onClick={() => toggleCtaEvent(ev.key)}
+                    className={`rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-white'
+                        : 'border-line bg-soft/40 text-ink-soft hover:border-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {active ? '✓ ' : ''}
+                    {ev.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </div>
+
+        {parsedPixelIds.ids.length > 0 ? (
+          <p className="text-[11px] text-ink-soft">
+            Siap pasang <strong>{parsedPixelIds.ids.length}</strong> Meta Pixel ID •{' '}
+            <strong>Page:</strong> {pagePixelEvents.length > 0 ? pagePixelEvents.join(', ') : 'kosong'} •{' '}
+            <strong>Button CTA:</strong> {ctaPixelEvents.length > 0 ? ctaPixelEvents.join(', ') : 'kosong'}.
+          </p>
+        ) : null}
       </div>
 
       {/* Tombol Aksi */}

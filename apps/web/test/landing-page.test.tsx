@@ -147,13 +147,13 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     fireEvent.click(ctaSwitch)
     expect(screen.getByLabelText('Pilih CTA Section')).toBeTruthy()
 
-    // Meta Pixel cukup input ID + 5 opsi event opsional
+    // Meta Pixel cukup input ID + 2 grup event terpisah (Page & Button CTA), masing-masing 5 opsi
     expect(screen.getByLabelText(/Meta Pixel ID/i)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'PageView' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add to Cart' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Initiate Checkout' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add Payment Info' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Purchase' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Event Pixel di Halaman' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Event Pixel di Tombol CTA' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'PageView' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Initiate Checkout' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Purchase' })).toHaveLength(2)
   })
 
   it('halaman khusus CTA Section menjalankan alur + Section CTA Otomatis (auto cek kalender) & + Section CTA Manual', async () => {

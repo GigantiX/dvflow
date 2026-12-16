@@ -120,7 +120,7 @@ describe('landing-page domain helpers', () => {
     expect(htmlOut).toContain('<body>OK</body>')
   })
 
-  it('merakit base code Meta Facebook Pixel otomatis dari ID saja + pilihan event opsional (boleh kosong)', () => {
+  it('merakit base code Meta Facebook Pixel otomatis dari ID saja + 2 grup event terpisah (Page & Button CTA)', () => {
     expect(parseMetaPixelIdsInput('123456789012345, 987654321098765, abc')).toEqual({
       ids: ['123456789012345', '987654321098765'],
       invalid: ['abc'],
@@ -128,14 +128,16 @@ describe('landing-page domain helpers', () => {
 
     const serializedWithEvents = serializeLpMetaPixelConfig(
       ['123456789012345', '987654321098765'],
-      ['PageView', 'InitiateCheckout', 'Purchase'],
+      ['PageView'],
+      ['InitiateCheckout', 'AddToCart'],
     )
     expect(serializedWithEvents).toBeTruthy()
     const parsed = parseLpMetaPixelConfig(serializedWithEvents)
     expect(parsed).toEqual({
       provider: 'meta',
       pixel_ids: ['123456789012345', '987654321098765'],
-      events: ['PageView', 'InitiateCheckout', 'Purchase'],
+      page_events: ['PageView'],
+      cta_events: ['InitiateCheckout', 'AddToCart'],
     })
 
     const snippet = buildMetaPixelHeadSnippet(parsed!)
@@ -143,12 +145,12 @@ describe('landing-page domain helpers', () => {
     expect(snippet).toContain("fbq('init', '123456789012345');")
     expect(snippet).toContain("fbq('init', '987654321098765');")
     expect(snippet).toContain("fbq('track', 'PageView');")
-    expect(snippet).toContain("fbq('track', 'InitiateCheckout');")
-    expect(snippet).toContain("fbq('track', 'Purchase');")
     expect(snippet).toContain('ev=PageView&noscript=1')
+    expect(snippet).toContain('dv-cta-click')
+    expect(snippet).toContain('["InitiateCheckout","AddToCart"]')
 
-    // Event dikosongi -> tetap init base code tanpa fbq('track', ...)
-    const serializedNoEvents = serializeLpMetaPixelConfig(['123456789012345'], [])
+    // Kedua grup event dikosongi -> tetap init base code tanpa fbq('track', ...) dan tanpa listener CTA
+    const serializedNoEvents = serializeLpMetaPixelConfig(['123456789012345'], [], [])
     const htmlNoEvents = buildFinalLandingPageHtml(
       {
         mode: 'html',
@@ -160,6 +162,7 @@ describe('landing-page domain helpers', () => {
     )
     expect(htmlNoEvents).toContain("fbq('init', '123456789012345');")
     expect(htmlNoEvents).not.toContain("fbq('track'")
+    expect(htmlNoEvents).not.toContain('dv-cta-click')
     expect(htmlNoEvents).not.toContain('data-dv-cta')
     expect(htmlNoEvents).toContain('<button>Custom CTA</button>')
   })

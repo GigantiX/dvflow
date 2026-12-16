@@ -40,7 +40,10 @@ export type LpMetaPixelEvent = (typeof LP_META_PIXEL_EVENTS)[number]['key']
 export type LpMetaPixelConfig = {
   provider: 'meta'
   pixel_ids: string[]
-  events: LpMetaPixelEvent[]
+  /** Event yang langsung dipicu saat halaman LP dibuka (mis. PageView). */
+  page_events: LpMetaPixelEvent[]
+  /** Event yang dipicu saat tombol CTA di LP diklik (mis. InitiateCheckout / AddToCart). */
+  cta_events: LpMetaPixelEvent[]
 }
 
 const META_PIXEL_ID_PATTERN = /^\d{5,25}$/
@@ -71,6 +74,15 @@ export function parseMetaPixelIdsInput(raw: string): { ids: string[]; invalid: s
   return { ids, invalid }
 }
 
+function sanitizeMetaEvents(raw: unknown): LpMetaPixelEvent[] {
+  if (!Array.isArray(raw)) return []
+  return Array.from(
+    new Set(
+      raw.filter((ev): ev is LpMetaPixelEvent => typeof ev === 'string' && VALID_META_EVENTS.has(ev)),
+    ),
+  )
+}
+
 /** Parsing string `pixel_code` tersimpan menjadi konfigurasi Meta Pixel terstruktur (jika cocok). */
 export function parseLpMetaPixelConfig(raw: string | null | undefined): LpMetaPixelConfig | null {
   const trimmed = (raw ?? '').trim()
@@ -85,15 +97,10 @@ export function parseLpMetaPixelConfig(raw: string | null | undefined): LpMetaPi
           .filter((id) => META_PIXEL_ID_PATTERN.test(id))
         const uniqueIds = Array.from(new Set(ids))
         if (uniqueIds.length === 0) return null
-        const rawEvents = Array.isArray(parsed['events']) ? parsed['events'] : []
-        const events = Array.from(
-          new Set(
-            rawEvents.filter(
-              (ev): ev is LpMetaPixelEvent => typeof ev === 'string' && VALID_META_EVENTS.has(ev),
-            ),
-          ),
-        )
-        return { provider: 'meta', pixel_ids: uniqueIds, events }
+        // Kompatibel mundur dengan format lama yang memakai key `events`
+        const pageEvents = sanitizeMetaEvents(parsed['page_events'] ?? parsed['events'])
+        const ctaEvents = sanitizeMetaEvents(parsed['cta_events'])
+        return { provider: 'meta', pixel_ids: uniqueIds, page_events: pageEvents, cta_events: ctaEvents }
       }
     } catch {
       return null
@@ -103,7 +110,7 @@ export function parseLpMetaPixelConfig(raw: string | null | undefined): LpMetaPi
   // Dukungan bila tersimpan langsung sebagai ID angka (mis. "123456789012345")
   const { ids, invalid } = parseMetaPixelIdsInput(trimmed)
   if (ids.length > 0 && invalid.length === 0) {
-    return { provider: 'meta', pixel_ids: ids, events: [] }
+    return { provider: 'meta', pixel_ids: ids, page_events: [], cta_events: [] }
   }
   return null
 }
@@ -111,27 +118,29 @@ export function parseLpMetaPixelConfig(raw: string | null | undefined): LpMetaPi
 /** Serialisasi konfigurasi Meta Pixel ke string JSON untuk kolom `landing_pages.pixel_code`. */
 export function serializeLpMetaPixelConfig(
   pixelIds: string[],
-  events: LpMetaPixelEvent[],
+  pageEvents: LpMetaPixelEvent[],
+  ctaEvents: LpMetaPixelEvent[] = [],
 ): string | null {
   const cleanIds = Array.from(new Set(pixelIds.map((id) => id.trim()).filter((id) => META_PIXEL_ID_PATTERN.test(id))))
   if (cleanIds.length === 0) return null
-  const cleanEvents = Array.from(new Set(events.filter((ev) => VALID_META_EVENTS.has(ev))))
   return JSON.stringify({
     provider: 'meta',
     pixel_ids: cleanIds,
-    events: cleanEvents,
+    page_events: sanitizeMetaEvents(pageEvents),
+    cta_events: sanitizeMetaEvents(ctaEvents),
   } satisfies LpMetaPixelConfig)
 }
 
-/** Merakit base code resmi Meta (Facebook) Pixel dari daftar Pixel ID & event terpilih. */
+/** Merakit base code resmi Meta (Facebook) Pixel dari daftar Pixel ID, event halaman, & event klik tombol CTA. */
 export function buildMetaPixelHeadSnippet(config: LpMetaPixelConfig): string {
   const ids = Array.from(new Set(config.pixel_ids.filter((id) => META_PIXEL_ID_PATTERN.test(id))))
   if (ids.length === 0) return ''
-  const events = Array.from(new Set(config.events.filter((ev) => VALID_META_EVENTS.has(ev))))
+  const pageEvents = sanitizeMetaEvents(config.page_events)
+  const ctaEvents = sanitizeMetaEvents(config.cta_events)
 
   const initLines = ids.map((id) => `fbq('init', '${id}');`).join('\n')
-  const trackLines = events.map((ev) => `fbq('track', '${ev}');`).join('\n')
-  const noscriptBlock = events.includes('PageView')
+  const pageTrackLines = pageEvents.map((ev) => `fbq('track', '${ev}');`).join('\n')
+  const noscriptBlock = pageEvents.includes('PageView')
     ? '\n' +
       ids
         .map(
@@ -140,6 +149,26 @@ export function buildMetaPixelHeadSnippet(config: LpMetaPixelConfig): string {
         )
         .join('\n')
     : ''
+
+  const ctaListenerLines =
+    ctaEvents.length > 0
+      ? [
+          `(function(){`,
+          `  var evs=${JSON.stringify(ctaEvents)};`,
+          `  function fireCta(){if(typeof window.fbq!=='function')return;for(var i=0;i<evs.length;i++)window.fbq('track',evs[i]);}`,
+          `  window.addEventListener('dv-cta-click',fireCta);`,
+          `  document.addEventListener('click',function(e){`,
+          `    var t=e.target&&e.target.closest?e.target.closest('a[href],button,[data-dv-cta-btn]'):null;`,
+          `    if(!t||t.hasAttribute('data-dv-no-pixel'))return;`,
+          `    if(t.hasAttribute('data-dv-cta-btn')){fireCta();return;}`,
+          `    if(t.tagName==='A'){`,
+          `      var h=(t.getAttribute('href')||'').trim();`,
+          `      if(/^https?:\\/\\//i.test(h))fireCta();`,
+          `    }`,
+          `  });`,
+          `})();`,
+        ]
+      : []
 
   return [
     '<!-- Meta Pixel Code -->',
@@ -150,7 +179,8 @@ export function buildMetaPixelHeadSnippet(config: LpMetaPixelConfig): string {
     "t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,",
     "document,'script','https://connect.facebook.net/en_US/fbevents.js');",
     initLines,
-    ...(trackLines ? [trackLines] : []),
+    ...(pageTrackLines ? [pageTrackLines] : []),
+    ...ctaListenerLines,
     '</script>' + noscriptBlock,
     '<!-- End Meta Pixel Code -->',
   ].join('\n')
