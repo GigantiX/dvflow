@@ -287,10 +287,7 @@ export function BroadcastPanel({
 
       {/* 1. Target Penerima Broadcast */}
       <Card className="flex flex-col gap-4">
-        <CardHeader
-          title="Broadcast Manual WhatsApp"
-          description="Kirim pesan bebas (terpisah dari 6 template F1–F6) ke pendaftar dari satu atau banyak batch sekaligus. Pengiriman tetap lewat Priority Queue (Prioritas #3) dengan jeda acak manusiawi."
-        />
+        <CardHeader title="Broadcast Manual WhatsApp" />
 
         {/* Produk (mengikuti Product Scope) */}
         <div className="grid gap-3 sm:grid-cols-2 lg:items-end">
@@ -521,10 +518,7 @@ export function BroadcastPanel({
 
       {/* 2. Isi Pesan Broadcast */}
       <Card className="flex flex-col gap-3">
-        <CardHeader
-          title="5. Isi Pesan Broadcast"
-          description="Tulis pesan bebas untuk dikirim ke target di atas. Anda juga boleh menyisipkan variabel opsional seperti {nama}, {batch}, atau {sesi} agar personal."
-        />
+        <CardHeader title="5. Isi Pesan Broadcast" />
 
         <TextInput
           id="bc-title"

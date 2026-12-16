@@ -59,7 +59,6 @@ describe('Sidebar full-expanded (A103/A105)', () => {
     expect(screen.getByRole('link', { name: 'Performa / Analitik' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Zoom & Tiket' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'WA Gateway' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Citta' })).toBeTruthy()
 
     // Tidak ada lagi tombol accordion ataupun tombol profil di dalam Sidebar.
     expect(screen.queryByRole('button', { name: 'Operasional Acara' })).toBeNull()

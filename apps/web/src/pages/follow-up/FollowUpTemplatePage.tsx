@@ -41,7 +41,7 @@ function makeEmptySlotMap(): Record<string, string> {
   return { '1': '', '2': '', '3': '', '4': '', '5': '', '6': '' }
 }
 
-export function FollowUpTemplatePage() {
+export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean }) {
   const toast = useToast()
   const productScope = useProductScope()
   const scopedProductCode = productScope !== null && productScope.chosen ? productScope.code : ''
@@ -241,23 +241,9 @@ export function FollowUpTemplatePage() {
 
   return (
     <>
-      <PageHeader
-        title="WA Gateway"
-        description="Pengiriman WhatsApp Follow-Up & Broadcast khusus pendaftar/peserta order — kelola nomor WA pengirim (Fonnte), 6 template F1–F6, broadcast manual, dan antrean otomatis."
-      />
+      {embedded ? null : <PageHeader title="WA Gateway" />}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-soft/60 px-3 py-2 text-[12px] text-ink-soft">
-        <span>
-          <strong className="text-ink">Khusus Follow-Up Pendaftar / Peserta Order (WA Gateway).</strong>{' '}
-          Untuk bot grup internal tim (pengingat iklan &amp; AI jadwal), buka menu{' '}
-          <strong className="text-ink">Citta</strong>.
-        </span>
-        <a href="/wa-bot" className="font-semibold text-primary hover:underline">
-          Buka Citta →
-        </a>
-      </div>
-
-      {/* Tab Utama: Template F1-F6, Nomor WA (Fonnte), & Antrean Auto-FU */}
+      {/* Sub-tab: Template F1-F6, Nomor WA (Fonnte), Broadcast Manual, & Antrean Auto-FU */}
       <div className="mb-4 flex flex-wrap gap-2">
         <button
           type="button"

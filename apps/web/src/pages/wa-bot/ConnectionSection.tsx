@@ -265,9 +265,6 @@ export function ConnectionSection({ overview, reload, canSend }: { overview: WaO
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-semibold text-ink">Nomor WA Citta (Fonnte)</h2>
-          <p className="mt-0.5 text-[12px] text-ink-soft">
-            Satu nomor WA khusus grup internal Citta. Beri nama pemilik/HP agar langsung ketahuan jika sewaktu-waktu terputus.
-          </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Badge tone={connection.tone}>{connection.label}</Badge>

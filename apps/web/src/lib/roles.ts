@@ -72,6 +72,7 @@ export function canAccessPath(user: ProfileOrRole, path: string): boolean {
   if (path === '/add-team') return !!permissions?.includes('team.manage') || (!!permissions?.includes('config.produk') && typeof user === 'object' && hasAllProductAccess(user))
   if (path === '/status') return !!permissions?.some((p) => p === 'operasional.product_status' || p === 'operasional.advertiser_status')
   if (path === '/akses-peserta') return !!permissions?.some((p) => p === 'config.zoom' || p === 'config.tiket')
+  if (path === '/wa-gateway') return !!permissions?.some((p) => p === 'config.wa_bot' || p === 'operasional.order')
   const required = PATH_PERMISSION_MAP[path]
   return !!required && !!permissions?.includes(required)
 }

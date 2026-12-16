@@ -122,6 +122,7 @@ vi.mock('../src/lib/session', async (importOriginal) => {
 })
 
 const { WaBotPage } = await import('../src/pages/wa-bot/WaBotPage')
+const { WaGatewayHubPage } = await import('../src/pages/wa-gateway/WaGatewayHubPage')
 const { authorizedRequest } = await import('../src/lib/session')
 
 afterEach(() => {
@@ -329,5 +330,21 @@ describe('Halaman Citta (Bot Grup Internal)', () => {
     } finally {
       if (original !== undefined) vi.mocked(authorizedRequest).mockImplementation(original)
     }
+  })
+
+  it('WaGatewayHubPage menampilkan 2 tab utama Citta dan FU & Broadcast tanpa deskripsi panjang', async () => {
+    sessionState.permissions = ['config.wa_bot', 'action.wa_bot_send', 'operasional.order']
+    render(
+      <MemoryRouter initialEntries={['/wa-gateway']}>
+        <ToastProvider>
+          <WaGatewayHubPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'WA Gateway' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Citta' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'FU & Broadcast' })).toBeTruthy()
+    expect(screen.queryByText(/Bot WhatsApp khusus grup internal tim/)).toBeNull()
   })
 })

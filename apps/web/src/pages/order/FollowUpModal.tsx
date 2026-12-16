@@ -297,7 +297,7 @@ export function FollowUpModal({
           {data.event_type !== null && templates.length === 0 ? (
             <p className="text-[13px] text-ink-soft">
               Belum ada template untuk produk ini pada jenis acara tersebut.{' '}
-              <a className="font-semibold text-primary hover:underline" href="/template-follow-up">
+              <a className="font-semibold text-primary hover:underline" href="/wa-gateway?tab=fu">
                 Atur di WA Gateway
               </a>
               .

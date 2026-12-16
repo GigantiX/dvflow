@@ -41,11 +41,12 @@ const TITLES: Record<string, string> = {
   '/order': 'Order',
   '/cari-peserta': 'Cari Peserta',
   '/profil': 'Akun',
+  '/wa-gateway': 'WA Gateway',
   '/template-follow-up': 'WA Gateway',
 }
 
 /** Halaman yang boleh dibuka dari tautan, tetapi bukan tab bawah. */
-const EXTRA_PATHS = ['/profil', '/template-follow-up']
+const EXTRA_PATHS = ['/profil', '/wa-gateway', '/template-follow-up']
 
 export function fieldTabs(profile: Parameters<typeof hasPermission>[0]): Tab[] {
   return TABS.filter((tab) => tab.permission === null || hasPermission(profile, tab.permission))

@@ -1,6 +1,6 @@
 import { TeamPage } from './pages/team/TeamPage'
 import { IntegrationsPage } from './pages/config/IntegrationsPage'
-import { WaBotPage } from './pages/wa-bot/WaBotPage'
+import { WaGatewayHubPage } from './pages/wa-gateway/WaGatewayHubPage'
 import { AccessConfigHubPage } from './pages/config/AccessConfigHubPage'
 import { canAccessPath, PATH_PERMISSION_MAP } from './lib/roles'
 import { useEffect, useState } from 'react'
@@ -16,7 +16,6 @@ import { LoginPage } from './pages/LoginPage'
 import { LogoutPage } from './pages/LogoutPage'
 import { DashboardPage } from './pages/dashboard/DashboardPage'
 import { KonfigurasiProdukPage } from './pages/config/KonfigurasiProdukPage'
-import { FollowUpTemplatePage } from './pages/follow-up/FollowUpTemplatePage'
 import { KonfigurasiTaxPage } from './pages/config/KonfigurasiTaxPage'
 import { GeneratorPage } from './pages/generator/GeneratorPage'
 import { LandingPageHub } from './pages/landing-page/LandingPageHub'
@@ -92,8 +91,8 @@ export function App() {
           <Route path="/presensi" element={<PresensiPage />} />
           <Route path="/kalender" element={<RoleGuard path="/kalender"><CalendarPage /></RoleGuard>} />
           <Route path="/konfigurasi-produk" element={<RoleGuard path="/konfigurasi-produk"><KonfigurasiProdukPage /></RoleGuard>} />
-          <Route path="/template-follow-up" element={<RoleGuard path="/template-follow-up"><FollowUpTemplatePage /></RoleGuard>} />
-          <Route path="/wa-gateway" element={<Navigate to="/template-follow-up" replace />} />
+          <Route path="/wa-gateway" element={<RoleGuard path="/wa-gateway"><WaGatewayHubPage /></RoleGuard>} />
+          <Route path="/template-follow-up" element={<Navigate to="/wa-gateway?tab=fu" replace />} />
           <Route path="/konfigurasi-tax" element={<RoleGuard path="/konfigurasi-tax"><KonfigurasiTaxPage /></RoleGuard>} />
           <Route path="/report-tax" element={<RoleGuard path="/report-tax"><ReportTaxPage /></RoleGuard>} />
           <Route path="/report-spend" element={<RoleGuard path="/report-spend"><ReportSpendPage /></RoleGuard>} />
@@ -113,8 +112,8 @@ export function App() {
           <Route path="/konfigurasi-zoom" element={<Navigate to="/akses-peserta?tab=zoom" replace />} />
           <Route path="/konfigurasi-tiket" element={<Navigate to="/akses-peserta?tab=tiket" replace />} />
           <Route path="/integrasi" element={<RoleGuard path="/integrasi"><IntegrationsPage /></RoleGuard>} />
-          <Route path="/wa-bot" element={<RoleGuard path="/wa-bot"><WaBotPage /></RoleGuard>} />
-          <Route path="/citta" element={<Navigate to="/wa-bot" replace />} />
+          <Route path="/wa-bot" element={<Navigate to="/wa-gateway?tab=citta" replace />} />
+          <Route path="/citta" element={<Navigate to="/wa-gateway?tab=citta" replace />} />
           <Route path="/konfigurasi-role" element={<RoleGuard path="/konfigurasi-role"><RoleConfigPage /></RoleGuard>} />
           <Route path="/reset-data" element={<RoleGuard path="/reset-data"><ResetDataPage /></RoleGuard>} />
           <Route path="/profil" element={<ProfilePage />} />

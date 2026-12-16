@@ -29,6 +29,7 @@ export const PRODUCT_SCOPED_PATHS = new Set([
   '/report-spend',
   '/report-tax',
   '/performa',
+  '/wa-gateway',
   '/template-follow-up',
   '/cta-jadwal',
 ])

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { hasPermission } from '../../lib/roles'
 import { authorizedRequest } from '../../lib/session'
 import { useSession } from '../../lib/useSession'
@@ -33,34 +32,17 @@ type TabId = (typeof TABS)[number]['id'] | 'ai'
  * menu WA Gateway yang menangani Follow-Up pendaftar/peserta order.
  * Permission `config.wa_bot` adalah gerbangnya, ditegakkan server-side.
  */
-export function WaBotPage() {
+export function WaBotPage({ embedded = false }: { embedded?: boolean }) {
   const session = useSession()
   const canSend = hasPermission(session.profile, 'action.wa_bot_send')
   const canManageAi = hasPermission(session.profile, 'config.ai_citta')
-  const canAccessWaGateway = hasPermission(session.profile, 'operasional.order')
   const { data, loading, error, reload } = useAsyncData(() => authorizedRequest<WaOverview>('/api/wa-bot'), [])
   const [tab, setTab] = useState<TabId>('connection')
   const tabs = canManageAi ? [...TABS, { id: 'ai' as const, label: 'Pengaturan AI' }] : TABS
 
   return (
     <>
-      <PageHeader
-        title="Citta"
-        description="Bot WhatsApp khusus grup internal tim — pengingat laporan iklan harian dan asisten AI jadwal (//add, //delete). Jadwal dibaca dalam WIB."
-      />
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-soft/60 px-3 py-2 text-[12px] text-ink-soft">
-        <span>
-          <strong className="text-ink">Khusus Grup WA Internal Tim (Citta).</strong>{' '}
-          Untuk pengiriman Follow-Up ke pendaftar/peserta order, gunakan menu{' '}
-          <strong className="text-ink">WA Gateway</strong>.
-        </span>
-        {canAccessWaGateway ? (
-          <Link to="/template-follow-up" className="font-semibold text-primary hover:underline">
-            Buka WA Gateway →
-          </Link>
-        ) : null}
-      </div>
+      {embedded ? null : <PageHeader title="Citta" />}
 
       {error ? (
         <ErrorState message={error} action={<Button onClick={reload}>Coba lagi</Button>} />

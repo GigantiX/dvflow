@@ -304,7 +304,6 @@ export function FonnteDevicePanel() {
       <Card className="flex flex-col gap-4">
         <CardHeader
           title={editingDevice ? `Edit Nomor WA — ${editingDevice.label}` : 'Tambah Nomor WA (Fonnte)'}
-          description="Setiap nomor WA wajib diberi nama pemilik/HP agar langsung ketahuan jika putus. Gunakan Device Token per nomor di fonnte.com (bukan Account Token)."
           action={
             editingDevice ? (
               <Button variant="ghost" size="sm" onClick={cancelEdit}>
