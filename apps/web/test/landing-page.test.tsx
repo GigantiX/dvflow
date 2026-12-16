@@ -127,6 +127,8 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
     expect(await screen.findByText('Banner Shopee')).toBeTruthy()
     expect(screen.getByText('WEBP')).toBeTruthy()
+    expect((screen.getByLabelText('Lebar maksimal gambar') as HTMLSelectElement).value).toBe('700')
+    expect((screen.getByLabelText('Target ukuran file gambar') as HTMLSelectElement).value).toBe('80')
 
     // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> Dialog 2 pilihan (LP Gambar & LP HTML)
     fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))

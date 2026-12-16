@@ -287,11 +287,15 @@ export function fetchLpMedia(filters: {
   return authorizedRequest<LpMediaListResponse>(`/api/lp/media${qs ? `?${qs}` : ''}`)
 }
 
-export async function uploadLpMediaFile(file: File, title?: string): Promise<{ asset: LpMediaItem; deduplicated: boolean }> {
+export async function uploadLpMediaFile(
+  file: File,
+  title?: string,
+  precomputedDims?: { width: number; height: number } | null,
+): Promise<{ asset: LpMediaItem; deduplicated: boolean }> {
   const form = new FormData()
   form.append('file', file)
   if (title && title.trim() !== '') form.append('title', title.trim())
-  const dims = await readImageDimensions(file)
+  const dims = precomputedDims ?? (await readImageDimensions(file))
   if (dims) {
     form.append('width', String(dims.width))
     form.append('height', String(dims.height))

@@ -20,6 +20,14 @@ import {
   type LpMediaItem,
   type LpUploaderSummary,
 } from './api'
+import {
+  DEFAULT_IMAGE_OPTIMIZATION,
+  IMAGE_MAX_WIDTH_PRESETS,
+  IMAGE_TARGET_SIZE_PRESETS,
+  optimizeImageFile,
+} from './image-optimizer'
+
+const MAX_RAW_INPUT_BYTES = 25 * 1024 * 1024 // 25 MB sebelum optimasi di browser
 
 type MediaLibraryPanelProps = {
   /** `manage` = tab Galeri Media penuh; `pick` = mode pilih gambar berurutan untuk LP Gambar. */
@@ -48,6 +56,9 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
 
   const [uploading, setUploading] = useState(false)
   const [dragActive, setDragActive] = useState(false)
+  const [optimizeEnabled, setOptimizeEnabled] = useState(DEFAULT_IMAGE_OPTIMIZATION.enabled)
+  const [maxWidthPreset, setMaxWidthPreset] = useState('700')
+  const [targetSizePreset, setTargetSizePreset] = useState('80')
 
   // Mode pick: simpan urutan klik user (1, 2, 3...)
   const [pickedItems, setPickedItems] = useState<LpMediaItem[]>([])
@@ -99,21 +110,47 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
     if (files.length === 0 || uploading) return
     setUploading(true)
 
+    const selectedWidth = IMAGE_MAX_WIDTH_PRESETS.find((p) => p.value === maxWidthPreset)?.maxWidth ?? 700
+    const selectedTargetBytes =
+      IMAGE_TARGET_SIZE_PRESETS.find((p) => p.value === targetSizePreset)?.targetMaxBytes ?? 80 * 1024
+
     let uploadedCount = 0
     let dedupCount = 0
+    let optimizedCount = 0
+    let totalOriginalBytes = 0
+    let totalFinalBytes = 0
     const failedMessages: string[] = []
     const newlyUploaded: LpMediaItem[] = []
 
     for (const file of files) {
-      if (file.size > LP_MAX_IMAGE_BYTES) {
-        failedMessages.push(`${file.name}: melebihi 10 MB`)
+      if (file.size > MAX_RAW_INPUT_BYTES) {
+        failedMessages.push(`${file.name}: melebihi batas input 25 MB`)
         continue
       }
       try {
-        const res = await uploadLpMediaFile(file)
+        const result = await optimizeImageFile(file, {
+          enabled: optimizeEnabled,
+          maxWidth: selectedWidth,
+          targetMaxBytes: selectedTargetBytes,
+        })
+        if (result.file.size > LP_MAX_IMAGE_BYTES) {
+          failedMessages.push(`${file.name}: hasil tetap melebihi 10 MB`)
+          continue
+        }
+        const precomputedDims =
+          result.width && result.height ? { width: result.width, height: result.height } : null
+        const res = await uploadLpMediaFile(result.file, undefined, precomputedDims)
         newlyUploaded.push(res.asset)
-        if (res.deduplicated) dedupCount += 1
-        else uploadedCount += 1
+        if (res.deduplicated) {
+          dedupCount += 1
+        } else {
+          uploadedCount += 1
+          if (result.optimized) {
+            optimizedCount += 1
+            totalOriginalBytes += result.originalBytes
+            totalFinalBytes += result.finalBytes
+          }
+        }
       } catch (err: unknown) {
         const msg = err instanceof ApiError ? err.message : 'gagal upload'
         failedMessages.push(`${file.name}: ${msg}`)
@@ -124,6 +161,12 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
     if (uploadedCount > 0 || dedupCount > 0) {
       const parts: string[] = []
       if (uploadedCount > 0) parts.push(`${uploadedCount} gambar diupload ke R2`)
+      if (optimizedCount > 0 && totalOriginalBytes > 0) {
+        const savedPct = Math.max(0, Math.round(((totalOriginalBytes - totalFinalBytes) / totalOriginalBytes) * 100))
+        parts.push(
+          `WebP${savedPct > 0 ? ` hemat ${savedPct}%` : ''} (${formatBytes(totalOriginalBytes)} → ${formatBytes(totalFinalBytes)})`,
+        )
+      }
       if (dedupCount > 0) parts.push(`${dedupCount} gambar identik langsung reuse (hemat R2)`)
       toast.show(parts.join(' • '), 'success')
       setReloadTick((t) => t + 1)
@@ -215,35 +258,90 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
         }}
         onDragLeave={() => setDragActive(false)}
         onDrop={handleDrop}
-        className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-dashed p-4 transition-colors ${
+        className={`flex flex-col gap-3 rounded-lg border-2 border-dashed p-4 transition-colors ${
           dragActive ? 'border-primary bg-primary/5' : 'border-line bg-soft/40'
         }`}
       >
-        <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-ink">
-            Upload Gambar ke Cloudflare R2
-          </p>
-          <p className="text-[12px] text-ink-soft">
-            Format JPG, PNG, WebP, GIF, AVIF (maks 10 MB/file). Gambar identik otomatis di-deduplikasi agar hemat ruang R2.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold text-ink">
+              Upload Gambar ke Cloudflare R2
+            </p>
+            <p className="text-[12px] text-ink-soft">
+              Format JPG, PNG, WebP, GIF, AVIF. Gambar otomatis dikonversi ke WebP ringan &amp; dideduplikasi agar hemat R2.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              multiple
+              className="hidden"
+              onChange={handleInputChange}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploading ? 'Mengoptimasi & upload…' : 'Pilih / Upload Gambar'}
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-            multiple
-            className="hidden"
-            onChange={handleInputChange}
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {uploading ? 'Mengupload ke R2…' : 'Pilih / Upload Gambar'}
-          </Button>
+
+        {/* Pengaturan Optimasi Otomatis WebP (Resolusi & Target KB) */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-line/70 pt-2.5 text-[12px]">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
+            <input
+              type="checkbox"
+              checked={optimizeEnabled}
+              onChange={(e) => setOptimizeEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-primary"
+            />
+            <span>Optimasi otomatis ke WebP</span>
+          </label>
+
+          {optimizeEnabled ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-ink-soft">
+                <span>Lebar maks:</span>
+                <select
+                  aria-label="Lebar maksimal gambar"
+                  value={maxWidthPreset}
+                  onChange={(e) => setMaxWidthPreset(e.target.value)}
+                  className="h-8 rounded-sm border border-line bg-card px-2 text-[12px] font-medium text-ink focus:border-primary focus:outline-none"
+                >
+                  {IMAGE_MAX_WIDTH_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-ink-soft">
+                <span>Target ukuran:</span>
+                <select
+                  aria-label="Target ukuran file gambar"
+                  value={targetSizePreset}
+                  onChange={(e) => setTargetSizePreset(e.target.value)}
+                  className="h-8 rounded-sm border border-line bg-card px-2 text-[12px] font-medium text-ink focus:border-primary focus:outline-none"
+                >
+                  {IMAGE_TARGET_SIZE_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <span className="text-[11.5px] text-ink-muted">
+              File diupload apa adanya tanpa resize/kompresi (maks 10 MB/file).
+            </span>
+          )}
         </div>
       </div>
 
