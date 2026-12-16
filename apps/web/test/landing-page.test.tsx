@@ -126,6 +126,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     // Pindah ke tab Galeri Media R2
     fireEvent.click(screen.getByRole('button', { name: 'Galeri Media R2' }))
     expect(await screen.findByText('Banner Shopee')).toBeTruthy()
+    expect(screen.getByText('WEBP')).toBeTruthy()
 
     // Kembali ke Daftar LP -> klik "+ Buat Landing Page" -> Dialog 2 pilihan (LP Gambar & LP HTML)
     fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))

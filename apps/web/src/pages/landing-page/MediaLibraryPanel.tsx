@@ -14,6 +14,7 @@ import {
   deleteLpMedia,
   fetchLpMedia,
   formatBytes,
+  formatMediaType,
   renameLpMedia,
   uploadLpMediaFile,
   type LpMediaItem,
@@ -360,7 +361,10 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
                     Oleh: <span className="font-medium text-ink">{asset.uploader_name ?? 'Sistem'}</span>
                   </p>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
-                    <span>{formatBytes(asset.size_bytes)}</span>
+                    <span className="rounded bg-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-soft">
+                      {formatMediaType(asset.content_type, asset.original_filename)}
+                    </span>
+                    <span>• {formatBytes(asset.size_bytes)}</span>
                     {asset.width && asset.height ? (
                       <span>
                         • {asset.width}×{asset.height}

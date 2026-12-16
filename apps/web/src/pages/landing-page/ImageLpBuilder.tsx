@@ -10,7 +10,7 @@ import {
 import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
 import { FieldLabel, TextInput } from '../../ui/Field'
-import type { LpMediaItem } from './api'
+import { formatMediaType, type LpMediaItem } from './api'
 import { MediaPickerModal } from './MediaPickerModal'
 
 export function ImageLpBuilder({
@@ -141,9 +141,14 @@ export function ImageLpBuilder({
                       disabled={disabled}
                       onChange={(nextAlt) => updateAlt(index, nextAlt)}
                     />
-                    <p className="mt-1 truncate font-mono text-[10px] text-ink-muted" title={imgUrl}>
-                      {imgUrl}
-                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="shrink-0 rounded bg-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-soft">
+                        {formatMediaType(undefined, item.r2_key)}
+                      </span>
+                      <p className="truncate font-mono text-[10px] text-ink-muted" title={imgUrl}>
+                        {imgUrl}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button

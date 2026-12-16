@@ -315,6 +315,24 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+export function formatMediaType(contentType?: string | null, filenameOrKey?: string | null): string {
+  const extMatch = (filenameOrKey ?? '').trim().toLowerCase().match(/\.([a-z0-9]+)$/)
+  const ext = extMatch?.[1] ?? ''
+  const normalizedType = (contentType ?? '').trim().toLowerCase()
+  if (normalizedType === 'image/jpeg') {
+    return ext === 'jpg' ? 'JPG' : 'JPEG'
+  }
+  if (normalizedType === 'image/png') return 'PNG'
+  if (normalizedType === 'image/webp') return 'WEBP'
+  if (normalizedType === 'image/gif') return 'GIF'
+  if (normalizedType === 'image/avif') return 'AVIF'
+  if (normalizedType.startsWith('image/')) {
+    return normalizedType.slice('image/'.length).toUpperCase()
+  }
+  if (ext !== '') return ext.toUpperCase()
+  return 'IMG'
+}
+
 async function readImageDimensions(file: File): Promise<{ width: number; height: number } | null> {
   if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') return null
   return new Promise((resolve) => {
