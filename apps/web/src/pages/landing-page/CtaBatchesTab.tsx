@@ -272,8 +272,11 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             ) : calendarError ? (
               <ErrorState message={calendarError} />
             ) : visibleCalendarEvents.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-line bg-card p-4 text-center text-[12px] text-ink-soft">
-                Belum ada jadwal terbaru di Kalender Event. Klik <strong>+ Buat CTA Section</strong> untuk mengisi jadwal secara manual.
+              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line bg-card p-4 text-center text-[12px] text-ink-soft">
+                <p>Belum ada jadwal mendatang yang tersedia di Kalender Event.</p>
+                <Button variant="primary" size="sm" onClick={openCreateSectionModal}>
+                  + Buat CTA Section Manual
+                </Button>
               </div>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -518,7 +521,9 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               disabled={!newSectionName.trim()}
               onClick={confirmCreateSectionName}
             >
-              Lanjut Susun Jadwal →
+              {selectedEventIds.size > 0
+                ? `Lanjut Susun ${selectedEventIds.size} Jadwal →`
+                : 'Lanjut Isi Jadwal Manual →'}
             </Button>
           </>
         }

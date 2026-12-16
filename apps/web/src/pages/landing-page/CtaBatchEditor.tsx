@@ -100,7 +100,21 @@ export function CtaBatchEditor({
         source_event_id: ev.id,
       }))
     }
-    return []
+    // Mode buat manual (0 jadwal dari kalender): langsung sediakan 1 kontainer jadwal siap isi.
+    return [
+      {
+        _uid: makeUid(),
+        title: '',
+        subtitle: '',
+        price_label: '',
+        original_price_label: '',
+        badge_text: '',
+        button_text: '',
+        checkout_url: '',
+        status: 'open' as CtaSessionStatus,
+        source_event_id: null,
+      },
+    ]
   })
 
   const [calendarOpen, setCalendarOpen] = useState(false)

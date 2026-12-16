@@ -241,7 +241,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     expect(await screen.findByText('Buat CTA Section Baru')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Nama CTA Section'), { target: { value: 'Grup Shopee Des' } })
-    fireEvent.click(screen.getByRole('button', { name: /Lanjut Susun Jadwal/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lanjut Susun 1 Jadwal/i }))
 
     await waitFor(() => {
       expect(screen.getByText('Susun CTA Section: Grup Shopee Des')).toBeTruthy()
