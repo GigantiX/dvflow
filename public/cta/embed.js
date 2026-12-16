@@ -60,12 +60,18 @@
     container.appendChild(wrap);
   }
 
-  function appendButton(container, session, isSold) {
+  function appendButton(container, session, isSold, batchKey) {
     if (isSold) {
       container.appendChild(el('span', { class: 'dv-btn is-sold', 'aria-disabled': 'true' }, 'Kuota Penuh'));
     } else {
       const label = (session.button_text || 'Daftar Sekarang').trim() + ' →';
-      container.appendChild(el('a', { class: 'dv-btn', href: forwardParams(session.checkout_url) }, label));
+      const link = el('a', { class: 'dv-btn', href: forwardParams(session.checkout_url) }, label);
+      link.addEventListener('click', () => {
+        try {
+          window.dispatchEvent(new CustomEvent('dv-cta-click', { detail: { batchKey: batchKey || '', sessionId: session.id || '', checkoutUrl: session.checkout_url || '' } }));
+        } catch {}
+      });
+      container.appendChild(link);
     }
   }
 
@@ -123,7 +129,7 @@
           ticket.appendChild(el('div', { class: 'dv-ticket-tear', 'aria-hidden': 'true' }));
           const bottom = el('div', { class: 'dv-ticket-bottom' });
           appendBadge(bottom, s, isSold);
-          appendButton(bottom, s, isSold);
+          appendButton(bottom, s, isSold, data.batch_key);
           ticket.appendChild(bottom);
           list.appendChild(ticket);
         } else if (tpl === 'milestone') {
@@ -138,7 +144,7 @@
           if (stack) body.appendChild(stack);
           const action = el('div', { class: 'dv-action' });
           appendBadge(action, s, isSold);
-          appendButton(action, s, isSold);
+          appendButton(action, s, isSold, data.batch_key);
           body.appendChild(action);
           item.appendChild(body);
           list.appendChild(item);
@@ -149,7 +155,7 @@
           if (stack) card.appendChild(stack);
           const action = el('div', { class: 'dv-action' });
           appendBadge(action, s, isSold);
-          appendButton(action, s, isSold);
+          appendButton(action, s, isSold, data.batch_key);
           card.appendChild(action);
           list.appendChild(card);
         }
