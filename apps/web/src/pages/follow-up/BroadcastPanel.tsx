@@ -54,6 +54,7 @@ export function BroadcastPanel({
   const [manualBatches, setManualBatches] = useState('')
   const [allSessions, setAllSessions] = useState(true)
   const [selectedSessions, setSelectedSessions] = useState<string[]>([])
+  const [showMoreSessions, setShowMoreSessions] = useState(false)
   const [paymentStatus, setPaymentStatus] = useState<BroadcastPaymentStatus>('paid')
   const [city, setCity] = useState('')
   const [dedupeByPhone, setDedupeByPhone] = useState(true)
@@ -279,7 +280,7 @@ export function BroadcastPanel({
           </div>
           {onOpenQueue ? (
             <Button variant="primary" size="sm" onClick={onOpenQueue}>
-              Pantau di Antrean &amp; Auto-FU →
+              Pantau di Antrean →
             </Button>
           ) : null}
         </div>
@@ -410,7 +411,7 @@ export function BroadcastPanel({
           </div>
         </div>
 
-        {/* Pilih Sesi (Semua Sesi atau pilih sesi tertentu) */}
+        {/* Pilih Sesi (Semua Sesi atau pilih sesi tertentu — tampil 2 utama dulu agar ringkas) */}
         <div>
           <FieldLabel htmlFor="bc-sessions">3. Pilih Sesi</FieldLabel>
           <div id="bc-sessions" className="mt-1.5 flex flex-wrap gap-2">
@@ -432,7 +433,7 @@ export function BroadcastPanel({
             >
               Semua Sesi
             </button>
-            {sessions.map((s) => {
+            {(showMoreSessions ? sessions : sessions.slice(0, 2)).map((s) => {
               const active = !allSessions && selectedSessions.includes(s.code)
               return (
                 <button
@@ -449,10 +450,20 @@ export function BroadcastPanel({
                   )}
                 >
                   <span>{active ? '✓' : '+'}</span>
-                  <span>{s.code} — {s.name}</span>
+                  <span>{s.name || s.code}</span>
                 </button>
               )
             })}
+            {sessions.length > 2 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowMoreSessions((v) => !v)}
+                className="rounded-md border border-dashed border-line bg-soft/40 px-2.5 py-1.5 text-[12px] font-medium text-ink-soft hover:text-ink"
+              >
+                {showMoreSessions ? 'Ringkas' : `+${sessions.length - 2} Lainnya`}
+              </button>
+            ) : null}
           </div>
         </div>
 

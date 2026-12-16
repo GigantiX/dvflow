@@ -393,7 +393,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
               : 'border border-line bg-card text-ink-soft hover:text-ink'
           }`}
         >
-          Antrean &amp; Auto-FU
+          Antrean
         </button>
       </div>
 

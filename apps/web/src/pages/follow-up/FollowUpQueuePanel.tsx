@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
-import { FOLLOW_UP_SLOTS, formatFollowUpSlotLabel } from '@dvflow/shared'
+import { formatFollowUpSlotLabel } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import {
-  bulkEnqueueFollowUp,
   cancelFollowUpQueueItem,
   cancelProductFollowUpQueue,
   fetchFollowUpQueue,
   retryFollowUpQueueItem,
   saveFollowUpQueueSettings,
-  type BulkFollowUpDryRunResult,
   type FollowUpQueueOverview,
   type FollowUpQueueProductSummary,
 } from '../../lib/follow-up'
@@ -24,7 +22,7 @@ function priorityBadge(priority: number, triggerSource?: string) {
   if (priority <= 10) return <Badge tone="success">Prioritas #1 · Paid</Badge>
   if (priority <= 20) return <Badge tone="warning">Prioritas #2 · Pending</Badge>
   if (triggerSource === 'broadcast') return <Badge tone="neutral">Prioritas #3 · Broadcast</Badge>
-  return <Badge tone="neutral">Prioritas #3 · Massal</Badge>
+  return <Badge tone="neutral">Prioritas #3 · Terjadwal</Badge>
 }
 
 function statusBadge(status: string) {
@@ -50,17 +48,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   // Draft delay per produk
   const [delayDrafts, setDelayDrafts] = useState<Record<string, { min: string; max: string }>>({})
 
-  // Form FU Massal (Bulk Enqueue)
-  const [bulkProduct, setBulkProduct] = useState(defaultProductCode)
-  const [bulkSlot, setBulkSlot] = useState('1')
-  const [bulkStatus, setBulkStatus] = useState('Paid')
-  const [bulkBatch, setBulkBatch] = useState('')
-  const [bulkSession, setBulkSession] = useState('')
-  const [bulkCity, setBulkCity] = useState('')
-  const [skipAlreadySent, setSkipAlreadySent] = useState(true)
-  const [dryRunResult, setDryRunResult] = useState<BulkFollowUpDryRunResult | null>(null)
-  const [bulkBusy, setBulkBusy] = useState(false)
-
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -77,8 +64,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
           nextDrafts[s.product_code] = { min: String(s.min_delay_seconds), max: String(s.max_delay_seconds) }
         }
         setDelayDrafts(nextDrafts)
-        const firstProd = res.products[0]?.code ?? ''
-        setBulkProduct((prev) => prev || defaultProductCode || firstProd)
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof ApiError ? err.message : 'Gagal memuat antrean Follow-Up.')
@@ -89,7 +74,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
     return () => {
       cancelled = true
     }
-  }, [productFilter, statusFilter, reloadTick, defaultProductCode])
+  }, [productFilter, statusFilter, reloadTick])
 
   async function saveProductSettings(summary: FollowUpQueueProductSummary, nextPaused?: boolean) {
     const key = `cfg:${summary.product_code}`
@@ -125,37 +110,6 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
       toast.show(err instanceof ApiError ? err.message : 'Gagal menyimpan setelan antrean.', 'danger')
     } finally {
       setBusyKey(null)
-    }
-  }
-
-  async function runBulk(dryRun: boolean) {
-    if (!bulkProduct || bulkBusy) return
-    setBulkBusy(true)
-    try {
-      const res = await bulkEnqueueFollowUp({
-        product_code: bulkProduct,
-        slot: Number(bulkSlot),
-        app_status: bulkStatus === 'all' ? undefined : bulkStatus,
-        batch: bulkBatch.trim() || undefined,
-        session: bulkSession.trim() || undefined,
-        city: bulkCity.trim() || undefined,
-        skip_already_sent: skipAlreadySent,
-        dry_run: dryRun,
-      })
-      if (res.dry_run) {
-        setDryRunResult(res)
-      } else {
-        setDryRunResult(null)
-        toast.show(
-          `${res.enqueued_count} peserta masuk ke antrean produk ${bulkProduct} (dikirim 1-per-1 dengan jeda manusiawi).`,
-          'success',
-        )
-        setReloadTick((t) => t + 1)
-      }
-    } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal memproses FU massal.', 'danger')
-    } finally {
-      setBulkBusy(false)
     }
   }
 
@@ -222,15 +176,13 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
   }
 
   const productOptions = data.products.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))
-  const slotOptions = FOLLOW_UP_SLOTS.map((s) => ({ value: String(s), label: formatFollowUpSlotLabel(s) }))
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 1. Ringkasan & Kontrol Jeda Manusiawi per Produk */}
+      {/* 1. Kontrol Jeda Random-Delay per Produk */}
       <Card className="flex flex-col gap-3">
         <CardHeader
-          title="Antrean Spesifik per Produk & Jeda Manusiawi"
-          description="Setiap produk memiliki antrean sendiri. Pembayaran Paid (Prioritas #1) otomatis menyalip ke urutan terdepan di atas antrean FU massal."
+          title="Antrean & Jeda Random-Delay per Produk"
           action={
             <Button variant="secondary" size="sm" onClick={() => setReloadTick((t) => t + 1)}>
               Refresh
@@ -312,81 +264,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         </div>
       </Card>
 
-      {/* 2. Kirim FU Massal (Bulk Enqueue) */}
-      <Card className="flex flex-col gap-3">
-        <CardHeader
-          title="Pengiriman FU Massal ke Antrean Produk"
-          description="Pilih sasaran peserta lalu masukkan ke antrean produk. Pesan dikirim 1-per-1 dengan jeda manusiawi dan selalu memberi jalan untuk pembayaran Paid baru."
-        />
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <Select id="fu-bulk-prod" label="Produk" value={bulkProduct} options={productOptions} onChange={(v) => { setBulkProduct(v); setDryRunResult(null) }} />
-          <Select id="fu-bulk-slot" label="Template" value={bulkSlot} options={slotOptions} onChange={(v) => { setBulkSlot(v); setDryRunResult(null) }} />
-          <Select
-            id="fu-bulk-status"
-            label="Status Order"
-            value={bulkStatus}
-            options={[
-              { value: 'Paid', label: 'Paid saja' },
-              { value: 'Pending', label: 'Pending saja' },
-              { value: 'all', label: 'Semua Status' },
-            ]}
-            onChange={(v) => { setBulkStatus(v); setDryRunResult(null) }}
-          />
-          <TextInput id="fu-bulk-batch" label="Batch (opsional)" value={bulkBatch} placeholder="mis. 15" onChange={(v) => { setBulkBatch(v); setDryRunResult(null) }} />
-          <TextInput id="fu-bulk-session" label="Sesi (opsional)" value={bulkSession} placeholder="mis. S1" onChange={(v) => { setBulkSession(v); setDryRunResult(null) }} />
-          <TextInput id="fu-bulk-city" label="Kota (opsional)" value={bulkCity} placeholder="mis. Jakarta" onChange={(v) => { setBulkCity(v); setDryRunResult(null) }} />
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex cursor-pointer items-center gap-2 text-[12px] text-ink-soft">
-            <input
-              type="checkbox"
-              checked={skipAlreadySent}
-              onChange={(e) => {
-                setSkipAlreadySent(e.target.checked)
-                setDryRunResult(null)
-              }}
-              className="h-4 w-4 accent-primary"
-            />
-            Lewati peserta yang sudah pernah menerima {formatFollowUpSlotLabel(Number(bulkSlot))}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" loading={bulkBusy} onClick={() => void runBulk(true)}>
-              Cek Jumlah Target
-            </Button>
-            {dryRunResult && dryRunResult.eligible_count > 0 ? (
-              <Button variant="primary" size="sm" loading={bulkBusy} onClick={() => void runBulk(false)}>
-                Masukkan {dryRunResult.eligible_count} Peserta ke Antrean
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        {dryRunResult ? (
-          <div className="rounded-lg border border-line bg-soft/30 p-3 text-[12px]">
-            <p className="font-semibold text-ink">
-              Cocok filter: {dryRunResult.matched_count} order → Siap masuk antrean:{' '}
-              <span className="text-primary">{dryRunResult.eligible_count} peserta</span>
-            </p>
-            <p className="mt-0.5 text-ink-soft">
-              Dilewati: {dryRunResult.skipped_sent_count} sudah pernah dikirim, {dryRunResult.skipped_queued_count} sudah di antrean,{' '}
-              {dryRunResult.invalid_phone_count} nomor WA tidak valid.
-            </p>
-            {dryRunResult.sample.length > 0 ? (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {dryRunResult.sample.map((s) => (
-                  <Badge key={s.order_id} tone="neutral">
-                    {s.name ?? s.order_id} ({s.session || '-'} · {s.city || '-'})
-                  </Badge>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </Card>
-
-      {/* 4. Daftar Antrean Live */}
+      {/* 2. Daftar Antrean Live */}
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-[14px] font-bold text-ink">Monitor Antrean ({data.items.length})</h3>
@@ -422,7 +300,7 @@ export function FollowUpQueuePanel({ defaultProductCode = '' }: { defaultProduct
         {data.items.length === 0 ? (
           <EmptyState
             title="Belum ada antrean Follow-Up"
-            description="Antrean dari perubahan status otomatis, FU massal, maupun Modal Follow-Up akan tampil berurutan di sini."
+            description="Antrean dari Welcome, Paid, FU Terjadwal, maupun Broadcast Manual akan tampil berurutan di sini."
           />
         ) : (
           <div className="flex flex-col gap-2">

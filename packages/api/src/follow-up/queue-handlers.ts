@@ -243,36 +243,47 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
     return true
   })
 
-  // Kumpulkan daftar batch unik untuk produk terpilih (dipakai multi-pilih Batch di Broadcast Manual).
+  // Kumpulkan daftar batch & sesi unik yang benar-benar dipakai di produk terpilih (untuk Broadcast Manual).
   let availableBatches: string[] = []
+  let productSessions = sessionsRows
+    .filter((s) => s.active !== false)
+    .map((s) => ({ code: s.code, name: s.name }))
+
   if (productFilter !== '' && visibleCodes.has(productFilter)) {
     const prod = visibleProducts.find((p) => normalizeCode(p.code) === productFilter)
     if (prod) {
-      const batchOrders = await context.db.selectRows<{
+      const prodOrders = await context.db.selectRows<{
         product_code: string | null
         advertiser_code: string | null
         batch: string | null
         effective_batch?: string | null
+        session: string | null
+        effective_session?: string | null
       }>(
         'orders',
         { product_code: `eq.${prod.code}`, order: 'created_at.desc', limit: '2000' },
-        'product_code,advertiser_code,batch,effective_batch',
+        'product_code,advertiser_code,batch,effective_batch,session,effective_session',
       )
       const batchSet = new Set<string>()
-      for (const row of batchOrders) {
+      const usedSessionSet = new Set<string>()
+      for (const row of prodOrders) {
         if (!allowsOrder(access, row)) continue
-        const normalized = normalizeBatch(row.effective_batch ?? row.batch ?? '')
-        if (normalized !== '') batchSet.add(normalized)
+        const normalizedBatch = normalizeBatch(row.effective_batch ?? row.batch ?? '')
+        if (normalizedBatch !== '') batchSet.add(normalizedBatch)
+        const normalizedSess = normalizeCode(row.effective_session ?? row.session ?? '')
+        if (normalizedSess !== '') usedSessionSet.add(normalizedSess)
       }
       availableBatches = [...batchSet].sort((a, b) => b.localeCompare(a, 'id', { numeric: true }))
+      if (usedSessionSet.size > 0) {
+        const filtered = productSessions.filter((s) => usedSessionSet.has(normalizeCode(s.code)))
+        if (filtered.length > 0) productSessions = filtered
+      }
     }
   }
 
   return ok({
     products: visibleProducts.map((p) => ({ code: p.code, name: p.name })),
-    sessions: sessionsRows
-      .filter((s) => s.active !== false)
-      .map((s) => ({ code: s.code, name: s.name })),
+    sessions: productSessions,
     batches: availableBatches,
     summary_by_product: summaryByProduct,
     auto_rules: filteredRules,

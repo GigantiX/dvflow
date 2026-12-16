@@ -485,16 +485,14 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     })
 
     render(<FollowUpTemplatePage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Antrean & Auto-FU' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Antrean' }))
 
-    expect(await screen.findByText('Antrean Spesifik per Produk & Jeda Manusiawi')).toBeDefined()
+    expect(await screen.findByText('Antrean & Jeda Random-Delay per Produk')).toBeDefined()
     expect((screen.getByLabelText('Min (detik)') as HTMLInputElement).value).toBe('15')
     expect((screen.getByLabelText('Max (detik)') as HTMLInputElement).value).toBe('25')
     expect(screen.getByText('Prioritas #1 · Paid')).toBeDefined()
     expect(screen.getByText('Monitor Antrean (1)')).toBeDefined()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Target' }))
-    expect(await screen.findByRole('button', { name: 'Masukkan 3 Peserta ke Antrean' })).toBeDefined()
+    expect(screen.queryByText('Pengiriman FU Massal ke Antrean Produk')).toBeNull()
   })
 
   it('WA Gateway -> tab Nomor WA menampilkan banner tegas saat ada nomor terputus dan input token bertipe password', async () => {
@@ -580,6 +578,7 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
           sessions: [
             { code: 'S1', name: 'Sesi 1' },
             { code: 'S2', name: 'Sesi 2' },
+            { code: 'S3', name: 'Sesi 3' },
           ],
           batches: ['60', '59', '58'],
           summary_by_product: [
@@ -673,10 +672,13 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     // Produk terkunci ke scope global MTIX.
     expect((screen.getByLabelText('1. Produk') as HTMLSelectElement).disabled).toBe(true)
 
-    // Pilih banyak batch (60 & 59), pilih sesi S1, dan pilih Keduanya (Paid & Pending).
+    // Pilih banyak batch (60 & 59), pilih sesi Sesi 1 (tanpa prefix S1 —; Sesi 3 disembunyikan di tombol +1 Lainnya), dan pilih Keduanya.
     fireEvent.click(await screen.findByRole('button', { name: /Batch 60/ }))
     fireEvent.click(screen.getByRole('button', { name: /Batch 59/ }))
-    fireEvent.click(screen.getByRole('button', { name: /S1 — Sesi 1/ }))
+    expect(screen.queryByRole('button', { name: /S1 — Sesi 1/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Sesi 3/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '+1 Lainnya' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: /Sesi 1/ }))
     fireEvent.click(screen.getByRole('button', { name: /Keduanya \(Paid & Pending\)/ }))
     fireEvent.change(screen.getByLabelText('Isi Pesan Broadcast'), {
       target: { value: 'Halo {nama}, acara dimulai pukul 09.00 WIB.' },
