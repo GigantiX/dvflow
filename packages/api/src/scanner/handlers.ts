@@ -1,6 +1,6 @@
 import { normalizeCode, SCANNER_SEARCH_LIMIT } from '@dvflow/shared'
 import { ApiFailure } from '../http/errors'
-import { buildIlikeOrFilter, sanitizeSearchTerm } from '../http/postgrest-filter'
+import { buildIlikeOrFilter, phoneSearchVariants, sanitizeSearchTerm } from '../http/postgrest-filter'
 import { ok, readJsonObject, readString } from '../http/response'
 import type { Db } from '../db/types'
 import type { RouteContext } from '../router'
@@ -174,10 +174,11 @@ function isSearchLongEnough(term: string): boolean {
  */
 function rankCandidates(rows: OrderSearchRow[], term: string): OrderSearchRow[] {
   const lower = term.toLowerCase()
+  const phoneVariants = phoneSearchVariants(term)
 
   return [...rows].sort((left, right) => {
-    const leftScore = score(left, lower)
-    const rightScore = score(right, lower)
+    const leftScore = score(left, lower, phoneVariants)
+    const rightScore = score(right, lower, phoneVariants)
     if (leftScore !== rightScore) return leftScore - rightScore
 
     const leftName = left.name ?? ''
@@ -187,10 +188,12 @@ function rankCandidates(rows: OrderSearchRow[], term: string): OrderSearchRow[] 
   })
 }
 
-function score(row: OrderSearchRow, lowerTerm: string): number {
+function score(row: OrderSearchRow, lowerTerm: string, phoneVariants: readonly string[]): number {
   if (row.order_id.toLowerCase() === lowerTerm) return 0
   if (row.order_id.toLowerCase().startsWith(lowerTerm)) return 1
-  if ((row.phone ?? '').toLowerCase().includes(lowerTerm)) return 2
+  const phone = (row.phone ?? '').toLowerCase()
+  if (phone.includes(lowerTerm)) return 2
+  if (phoneVariants.some((variant) => phone.includes(variant))) return 2
   return 3
 }
 

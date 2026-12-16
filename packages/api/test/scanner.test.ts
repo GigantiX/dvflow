@@ -272,6 +272,27 @@ describe('Manual Search (03 §10, 01 §14, H06–H08)', () => {
     expect((await readBody<{ data: { candidates: unknown[] } }>(response)).data.candidates).toEqual([])
   })
 
+  it('pencarian nomor WA mendukung prefix 08, 62, +62, serta spasi/strip secara konsisten', async () => {
+    const { api, accessToken } = await setup({
+      orders: [
+        fakeOrder({ order_id: '700101', name: 'Rina Plus62', phone: '+6285711112222' }),
+        fakeOrder({ order_id: '700102', name: 'Budi Nol8', phone: '085733334444' }),
+      ],
+    })
+
+    for (const q of ['085711112222', '6285711112222', '+6285711112222', '0857-1111 2222']) {
+      const result = await search(api, accessToken, q)
+      expect(result.data.candidates.map((c) => c.order_id)).toEqual(['700101'])
+    }
+
+    for (const q of ['+6285733334444', '6285733334444', '085733334444']) {
+      const result = await search(api, accessToken, q)
+      expect(result.data.candidates.map((c) => c.order_id)).toEqual(['700102'])
+    }
+
+    expect((await search(api, accessToken, '0857')).data.candidates).toHaveLength(2)
+  })
+
   it('scanner tidak dapat dipakai tanpa login', async () => {
     const { api } = await setup()
     const response = await api(makeRequest({ method: 'GET', path: '/api/scanner/search?q=700' }))

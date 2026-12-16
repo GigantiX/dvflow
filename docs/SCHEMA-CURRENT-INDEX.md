@@ -3,9 +3,9 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 104 (`0001_extensions.sql` .. `20261216200000_event_calendar_time_zone.sql`)
-- **`public.schema_version()` tertinggi:** **108** (`20261216200000_event_calendar_time_zone.sql`)
-- **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 122
+- **Total file migrasi:** 107 (`0001_extensions.sql` .. `20261216211000_phone_search_refund_tax_ots.sql`)
+- **`public.schema_version()` tertinggi:** **111** (`20261216211000_phone_search_refund_tax_ots.sql`)
+- **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
 
 ---
 
@@ -47,7 +47,7 @@
 | `order_reschedules` | `0063_reschedule_and_refund.sql`#L49 | `0063_reschedule_and_refund.sql`#L67 (1x) |
 | `orderonline_connections` | `0022_orderonline_connections.sql`#L1 | `0041_ots_registrations.sql`#L18 (3x) |
 | `orderonline_order_sources` | `0022_orderonline_connections.sql`#L16 | `0025_product_aliases_and_multi_connection.sql`#L39 (3x) |
-| `orders` | `0009_orders.sql`#L14 | `0063_reschedule_and_refund.sql`#L20 (9x) |
+| `orders` | `0009_orders.sql`#L14 | `20261216210000_phone_search_orders_dashboard.sql`#L15 (10x) |
 | `payment_fee_rules` | `0008_payment_fee_rules.sql`#L8 | `0032_payment_methods_catalog.sql`#L9 (3x) |
 | `performance_frozen_months` | `20261120100000_performance_kpi_dan_snapshot.sql`#L76 | `20261120100000_performance_kpi_dan_snapshot.sql`#L82 (1x) |
 | `performance_kpi_targets` | `20261120100000_performance_kpi_dan_snapshot.sql`#L20 | `20261120100000_performance_kpi_dan_snapshot.sql`#L33 (1x) |
@@ -119,8 +119,8 @@
 | `checkin_seminar` | `0066_presensi_operator_dan_koreksi_manual.sql` | L41-L217 | 6x | `(p_order_id text, p_source text, p_scanner_user_id uuid, p_tickets integer default null)` |
 | `claim_next_follow_up_job` | `20261216180000_follow_up_priority_queue.sql` | L148-L214 | 1x | `(p_product_code text, p_now timestamptz default now())` |
 | `current_advertiser_id` | `0037_advertiser_role.sql` | L35-L37 | 1x | `()` |
-| `dashboard_session_summary` | `0064_dashboard_session_summary.sql` | L23-L151 | 1x | `(p_product_code text, p_batch text, p_event_type text default null, p_search text defau...)` |
-| `dashboard_summary` | `20261206160000_dashboard_perf_and_indexes.sql` | L30-L314 | 9x | `(p_search text default null::text, p_date_from date default null::date, p_date_to date ...)` |
+| `dashboard_session_summary` | `20261216210000_phone_search_orders_dashboard.sql` | L608-L733 | 2x | `(p_product_code text, p_batch text, p_event_type text DEFAULT NULL::text, p_search text...)` |
+| `dashboard_summary` | `20261216210000_phone_search_orders_dashboard.sql` | L333-L606 | 10x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `delete_ad_spend_card` | `20261121170000_ad_spend_resumes.sql` | L530-L550 | 2x | `(p_actor uuid, p_card_id uuid)` |
 | `delete_ad_spend_entry` | `20261121170000_ad_spend_resumes.sql` | L392-L421 | 1x | `(p_actor uuid, p_entry_id uuid)` |
 | `delete_ad_spend_report` | `20261121170000_ad_spend_resumes.sql` | L555-L592 | 3x | `(p_actor uuid, p_id uuid)` |
@@ -128,9 +128,9 @@
 | `delete_ots_registration` | `0041_ots_registrations.sql` | L144-L167 | 1x | `(p_actor uuid, p_order_id text)` |
 | `delete_unmapped_orders` | `0051_delete_unmapped_orders.sql` | L7-L48 | 1x | `(p_actor_id uuid, p_order_ids text[])` |
 | `developer_reset_data` | `0028_master_configuration_rules.sql` | L140-L220 | 2x | `(p_scopes text[], p_actor_id uuid)` |
-| `export_orders_page` | `20261126150000_orders_page_attendance_paged.sql` | L145-L272 | 7x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
-| `export_presensi_page` | `20261112150000_presensi_realtime_dan_total_kehadiran.sql` | L250-L465 | 8x | `(p_search text default null, p_date_from date default null, p_date_to date default null...)` |
-| `export_refund_page` | `0063_reschedule_and_refund.sql` | L1531-L1658 | 1x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `export_orders_page` | `20261216210000_phone_search_orders_dashboard.sql` | L202-L331 | 8x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `export_presensi_page` | `20261216210500_phone_search_presensi.sql` | L210-L409 | 9x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `export_refund_page` | `20261216211000_phone_search_refund_tax_ots.sql` | L126-L244 | 2x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `finish_ad_spend_card` | `20261121170000_ad_spend_resumes.sql` | L198-L224 | 1x | `(p_actor uuid, p_card_id uuid)` |
 | `has_permission` | `0027_permission_enforcement.sql` | L20-L22 | 1x | `(p_key text)` |
 | `is_app_user` | `0014_functions_domain.sql` | L33-L46 | 1x | `()` |
@@ -143,19 +143,21 @@
 | `normalize_batch` | `0044_normalize_batch.sql` | L8-L12 | 1x | `(p_batch text)` |
 | `normalize_code` | `0001_extensions.sql` | L25-L32 | 1x | `(p_value text)` |
 | `normalize_payment_identifier` | `0001_extensions.sql` | L40-L50 | 1x | `(p_value text)` |
+| `normalize_phone_search` | `20261216210000_phone_search_orders_dashboard.sql` | L21-L33 | 1x | `(p_phone text)` |
 | `normalize_product_name` | `20261114090000_dual_product_name_format.sql` | L30-L38 | 1x | `(p_value text)` |
 | `operator_display_name` | `0066_presensi_operator_dan_koreksi_manual.sql` | L22-L35 | 1x | `(p_user_id uuid)` |
 | `orders_enqueue_follow_up` | `20261216180000_follow_up_priority_queue.sql` | L220-L306 | 1x | `()` |
-| `orders_page` | `20261126150000_orders_page_attendance_paged.sql` | L14-L143 | 9x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `orders_page` | `20261216210000_phone_search_orders_dashboard.sql` | L69-L200 | 10x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `ots_duplicate_candidates` | `20261106062419_ots_source_separation.sql` | L68-L91 | 1x | `(p_actor uuid, p_phone text, p_product_code text, p_batch text, p_session text, p_city ...)` |
 | `ots_finance_report` | `20261106090000_advertiser_notes_and_recent_batches.sql` | L499-L626 | 1x | `(p_actor uuid, p_filters jsonb)` |
 | `ots_phone_key` | `20261106062419_ots_source_separation.sql` | L61-L65 | 1x | `(p_phone text)` |
-| `ots_registrations_page` | `20261106062419_ots_source_separation.sql` | L95-L148 | 1x | `(p_actor uuid, p_filters jsonb)` |
+| `ots_registrations_page` | `20261216211000_phone_search_refund_tax_ots.sql` | L359-L416 | 2x | `(p_actor uuid, p_filters jsonb)` |
 | `performance_freeze` | `20261120100000_performance_kpi_dan_snapshot.sql` | L190-L229 | 1x | `(p_until date default null)` |
 | `performance_month_resume` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L725-L855 | 2x | `(p_month date)` |
+| `phone_search_pattern` | `20261216210000_phone_search_orders_dashboard.sql` | L39-L62 | 1x | `(p_search text)` |
 | `platform_fee_percent` | `0031_platform_fee_and_epayment_tax.sql` | L48-L55 | 1x | `()` |
-| `presensi_page` | `20261112150000_presensi_realtime_dan_total_kehadiran.sql` | L26-L244 | 10x | `(p_search text default null, p_date_from date default null, p_date_to date default null...)` |
-| `presensi_summary` | `20261112150000_presensi_realtime_dan_total_kehadiran.sql` | L471-L613 | 7x | `(p_search text default null, p_date_from date default null, p_date_to date default null...)` |
+| `presensi_page` | `20261216210500_phone_search_presensi.sql` | L6-L208 | 11x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `presensi_summary` | `20261216210500_phone_search_presensi.sql` | L411-L544 | 8x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `product_status_list` | `0059_status_pages.sql` | L83-L126 | 1x | `()` |
 | `purge_ad_spend_drafts` | `20261121170000_ad_spend_resumes.sql` | L712-L742 | 1x | `()` |
 | `purge_expired_sessions` | `0026_master_features_and_stability.sql` | L185-L201 | 1x | `()` |
@@ -163,7 +165,7 @@
 | `recent_batches` | `20261106090000_advertiser_notes_and_recent_batches.sql` | L50-L140 | 1x | `(p_product_code text, p_advertiser_code text default null, p_limit integer default 3)` |
 | `refresh_ad_spend_resume` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L27-L156 | 2x | `(p_card_id uuid)` |
 | `refund_order` | `0063_reschedule_and_refund.sql` | L294-L358 | 1x | `(p_actor uuid, p_order_id text, p_reason text)` |
-| `refund_page` | `0063_reschedule_and_refund.sql` | L1404-L1529 | 1x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `refund_page` | `20261216211000_phone_search_refund_tax_ots.sql` | L6-L124 | 2x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `reschedule_order` | `0063_reschedule_and_refund.sql` | L172-L291 | 1x | `(p_actor uuid, p_order_id text, p_batch text, p_session text, p_city text, p_reason tex...)` |
 | `reset_presensi` | `0066_presensi_operator_dan_koreksi_manual.sql` | L225-L307 | 1x | `(p_actor uuid, p_order_id text, p_tickets integer default null)` |
 | `reset_product_configuration` | `20261113120000_session_active_dev_toggle.sql` | L60-L107 | 2x | `(p_actor uuid)` |
@@ -176,7 +178,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261216200000_event_calendar_time_zone.sql` | L8-L9 | 76x | `()` |
+| `schema_version` | `20261216211000_phone_search_refund_tax_ots.sql` | L3-L4 | 79x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |
@@ -185,7 +187,7 @@
 | `set_updated_at` | `0001_extensions.sql` | L59-L68 | 1x | `()` |
 | `sync_advertiser_product_mapping` | `20261121150000_product_assignment_sync.sql` | L14-L38 | 1x | `(p_advertiser_id uuid, p_actor uuid default null)` |
 | `sync_advertiser_user_access` | `20261121150000_product_assignment_sync.sql` | L43-L73 | 1x | `(p_advertiser_id uuid)` |
-| `tax_report` | `0044_normalize_batch.sql` | L707-L807 | 7x | `(p_dimension text, p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::dat...)` |
+| `tax_report` | `20261216211000_phone_search_refund_tax_ots.sql` | L246-L357 | 8x | `(p_dimension text, p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::dat...)` |
 | `upsert_connected_order` | `0025_product_aliases_and_multi_connection.sql` | L46-L90 | 2x | `(p_connection_id uuid, p_payload jsonb)` |
 | `upsert_order_webhook` | `0063_reschedule_and_refund.sql` | L426-L713 | 7x | `(p_payload jsonb)` |
 | `user_has_business_data` | `0060_team_delete_policy.sql` | L9-L22 | 1x | `(p_user_id uuid)` |
