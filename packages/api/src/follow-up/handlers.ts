@@ -1,30 +1,39 @@
 import {
   EVENT_TYPE_NAME_BY_KIND,
+  FOLLOW_UP_LABEL_MAX_LENGTH,
   FOLLOW_UP_SLOTS,
+  formatFollowUpNominal,
+  formatFollowUpScheduleSummary,
+  formatFollowUpSessionLabel,
+  formatIndonesianDate,
   isFollowUpSlot,
   isOrderIdShaped,
+  normalizeBatch,
   normalizeCode,
   parseProductRaw,
+  renderFollowUpTemplate,
   toWhatsAppNumber,
   validateFollowUpTemplate,
   type EventKind,
+  type FollowUpTemplateValues,
 } from '@dvflow/shared'
+import { decrypt } from '../integrations/crypto'
 import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import { assertOrderAccess, assertProductAccess, allowsOrder, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
+import { sendWhatsAppMessage } from '../wa-bot/fonnte'
 import { loadProductConfig, resolveProductAlias } from '../webhooks/handlers'
+import { resolveFollowUpDeviceForOrder } from './device-handlers'
 
 /**
- * Follow Up Manual via WhatsApp (A76).
+ * Follow Up WhatsApp (F1-F6 — Manual & Kirim 1-Klik via Fonnte Gateway).
  *
- * Aplikasi tidak mengirim pesan: modal hanya menampilkan preview, lalu tombol
- * Kirim membuka `api.whatsapp.com/send` milik operator. Handler di sini
- * menyiapkan template + penanda, dan mencatat bubble yang sudah dipakai.
- *
- * Template dipilih dari PRODUK x JENIS ACARA. Jenis acara diambil dari kode
- * event type asli (hasil parse `product_raw`, termasuk lewat alias), bukan dari
- * `orders.event_type` — Workshop ber-kind hybrid tersimpan sebagai "Hybrid".
+ * Template memakai skema 2 lapis:
+ *   1. Khusus Advertiser (`Produk × Jenis Acara × Advertiser`);
+ *   2. Fallback Default Produk (`Produk × Jenis Acara`, `advertiser_id IS NULL`).
+ * Data jadwal (`tanggal`, `jam`, `lokasi`, `jadwal`) diisi otomatis dari `event_calendar`,
+ * sedangkan `batch`, `sesi` (`Sesi - 1` / `Sesi - 2`), & `kota` mengikuti jadwal efektif order (A58).
  */
 type FollowUpOrderRow = {
   order_id: string
@@ -40,12 +49,18 @@ type FollowUpOrderRow = {
   batch: string | null
   session: string | null
   city: string | null
+  effective_batch?: string | null
+  effective_session?: string | null
+  effective_city?: string | null
+  gross_amount?: number | string | null
   quantity: number
 }
 
 type TemplateRow = {
   slot: number
+  label?: string | null
   body: string
+  advertiser_id?: string | null
   updated_at: string
   updated_by: string | null
 }
@@ -56,13 +71,172 @@ type MarkRow = {
   used_by_name: string | null
 }
 
-/** Template + penanda untuk satu order. */
-export async function getFollowUpContext(context: RouteContext): Promise<Response> {
-  const actor = await requirePermission(context, 'operasional.order')
-  const access = await productAccess(context, actor)
-  const order = await loadOrder(context, readOrderId(context))
-  assertOrderAccess(access, order)
+type DispatchRow = {
+  id: string
+  order_id: string
+  slot: number
+  device_id: string | null
+  phone: string
+  status: 'sent' | 'failed'
+  fonnte_message_id: string | null
+  error: string | null
+  sent_by_name: string | null
+  created_at: string
+}
 
+type EventCalendarLookupRow = {
+  id: string
+  product_code: string
+  event_date: string
+  start_time: string
+  location: string
+  city: string | null
+  batch?: string | null
+  session_code?: string | null
+  event_type_code?: string | null
+}
+
+type ResolvedSchedule = {
+  found: boolean
+  event_date: string | null
+  date_label: string
+  time_label: string
+  location: string
+  schedule_summary: string
+}
+
+const ORDER_SELECT =
+  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,quantity'
+
+function effectiveBatchOf(order: FollowUpOrderRow): string | null {
+  return order.effective_batch ?? order.batch ?? null
+}
+function effectiveSessionOf(order: FollowUpOrderRow): string | null {
+  return order.effective_session ?? order.session ?? null
+}
+function effectiveCityOf(order: FollowUpOrderRow): string | null {
+  return order.effective_city ?? order.city ?? null
+}
+
+function sameLoose(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a ?? '').trim().toLowerCase()
+  const y = (b ?? '').trim().toLowerCase()
+  return x !== '' && x === y
+}
+
+function sameBatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = normalizeBatch(a ?? '')
+  const y = normalizeBatch(b ?? '')
+  return x !== '' && x === y
+}
+
+async function resolveOrderSchedule(
+  context: RouteContext,
+  target: {
+    productCode: string | null
+    batch: string | null
+    sessionCode: string | null
+    eventTypeCode: string | null
+    city: string | null
+  },
+): Promise<ResolvedSchedule> {
+  if (!target.productCode) {
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+  }
+  const rows = await context.db.selectRows<EventCalendarLookupRow>(
+    'event_calendar',
+    { order: 'event_date.desc,start_time.asc', limit: '500' },
+    'id,product_code,event_date,start_time,location,city,batch,session_code,event_type_code',
+  )
+  const sameProd = rows.filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
+  if (sameProd.length === 0) {
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+  }
+
+  let best: EventCalendarLookupRow | null = null
+  let bestScore = -1
+  for (const row of sameProd) {
+    let score = 0
+    if (target.batch && row.batch) {
+      if (!sameBatch(row.batch, target.batch)) continue
+      score += 8
+    } else if (target.batch && !row.batch) {
+      // Event lama tanpa kolom batch tetap bisa cocok bila kota & tipe cocok, skor lebih rendah.
+      score += 0
+    }
+    if (target.sessionCode && row.session_code) {
+      if (normalizeCode(row.session_code) !== normalizeCode(target.sessionCode)) continue
+      score += 4
+    }
+    if (target.city && row.city) {
+      if (!sameLoose(row.city, target.city)) continue
+      score += 4
+    }
+    if (target.eventTypeCode && row.event_type_code) {
+      if (normalizeCode(row.event_type_code) !== normalizeCode(target.eventTypeCode)) continue
+      score += 2
+    }
+    if (score > 0 && score > bestScore) {
+      best = row
+      bestScore = score
+    }
+  }
+
+  if (!best) {
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+  }
+
+  const dateLabel = formatIndonesianDate(best.event_date)
+  const timeLabel = best.start_time ? `${best.start_time.slice(0, 5)} WIB` : ''
+  const location = (best.location ?? '').trim()
+  return {
+    found: true,
+    event_date: best.event_date,
+    date_label: dateLabel,
+    time_label: timeLabel,
+    location,
+    schedule_summary: formatFollowUpScheduleSummary({ dateLabel, timeLabel, location }),
+  }
+}
+
+function mergeTemplatesForAdvertiser(
+  allRows: TemplateRow[],
+  advertiserId: string | null,
+): Array<{ slot: number; label: string | null; body: string; source: 'advertiser' | 'default'; updated_at: string; updated_by: string | null }> {
+  const bySlot = new Map<
+    number,
+    { slot: number; label: string | null; body: string; source: 'advertiser' | 'default'; updated_at: string; updated_by: string | null }
+  >()
+  for (const row of allRows) {
+    if (row.advertiser_id == null) {
+      bySlot.set(row.slot, {
+        slot: row.slot,
+        label: row.label ?? null,
+        body: row.body,
+        source: 'default',
+        updated_at: row.updated_at,
+        updated_by: row.updated_by,
+      })
+    }
+  }
+  if (advertiserId) {
+    for (const row of allRows) {
+      if (row.advertiser_id === advertiserId) {
+        bySlot.set(row.slot, {
+          slot: row.slot,
+          label: row.label ?? null,
+          body: row.body,
+          source: 'advertiser',
+          updated_at: row.updated_at,
+          updated_by: row.updated_by,
+        })
+      }
+    }
+  }
+  return [...bySlot.values()].sort((a, b) => a.slot - b.slot)
+}
+
+async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) {
   const isOts = order.source === 'ots' || /^OTS-\d+$/.test(order.order_id)
   const config = await loadProductConfig(context.db)
   const aliasTarget = await resolveProductAlias(context.db, order.product_raw)
@@ -74,8 +248,6 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
     productCode = parsed.product_code
     eventTypeCode = parsed.event_type_code
   }
-  // OTS tidak punya product_raw; fallback ke nama jenis acara HANYA bila kind-nya
-  // menunjuk tepat satu event type. Ambiguitas tidak pernah ditebak.
   if (eventTypeCode === null && order.event_type !== null) {
     const matches = config.eventTypes.filter(
       (eventType) => EVENT_TYPE_NAME_BY_KIND[eventType.kind as EventKind] === order.event_type,
@@ -87,41 +259,99 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
     ? null
     : config.eventTypes.find((row) => normalizeCode(row.code) === normalizeCode(eventTypeCode)) ?? null
 
-  const product = productCode === null
-    ? null
-    : (await context.db.selectRows<{ id: string; code: string; name: string }>(
-        'products', { code: `eq.${productCode}` }, 'id,code,name',
-      ))[0] ?? null
+  const [productRows, eventTypeRows, advRows] = await Promise.all([
+    productCode
+      ? context.db.selectRows<{ id: string; code: string; name: string }>(
+          'products',
+          { code: `eq.${productCode}` },
+          'id,code,name',
+        )
+      : Promise.resolve([]),
+    eventType
+      ? context.db.selectRows<{ id: string }>('event_types', { code: `eq.${normalizeCode(eventType.code)}` }, 'id')
+      : Promise.resolve([]),
+    order.advertiser_code
+      ? context.db.selectRows<{ id: string; code: string; name: string }>('advertisers', {}, 'id,code,name')
+      : Promise.resolve([]),
+  ])
 
-  let eventTypeId: string | null = null
-  if (eventType !== null) {
-    eventTypeId = (await context.db.selectRows<{ id: string }>(
-      'event_types', { code: `eq.${normalizeCode(eventType.code)}` }, 'id',
-    ))[0]?.id ?? null
+  const product = productRows[0] ?? null
+  const eventTypeId = eventTypeRows[0]?.id ?? null
+  const adv = order.advertiser_code
+    ? advRows.find((a) => normalizeCode(a.code) === normalizeCode(order.advertiser_code!)) ?? null
+    : null
+
+  const effBatch = effectiveBatchOf(order)
+  const effSessionRaw = effectiveSessionOf(order)
+  const effCity = effectiveCityOf(order)
+
+  const schedule = await resolveOrderSchedule(context, {
+    productCode: product?.code ?? productCode,
+    batch: effBatch,
+    sessionCode: effSessionRaw,
+    eventTypeCode: eventType?.code ?? null,
+    city: effCity,
+  })
+
+  return {
+    isOts,
+    product,
+    productCode: product?.code ?? productCode,
+    eventType,
+    eventTypeId,
+    advertiserId: adv?.id ?? null,
+    advertiserName: adv?.name ?? order.advertiser_name,
+    effBatch,
+    effSessionRaw,
+    effSessionLabel: formatFollowUpSessionLabel(effSessionRaw),
+    effCity,
+    nominal: formatFollowUpNominal(order.gross_amount),
+    schedule,
   }
+}
 
-  let templates: TemplateRow[] = []
-  if (product !== null && eventTypeId !== null) {
-    templates = await context.db.selectRows<TemplateRow>(
-      'follow_up_templates',
-      { product_id: `eq.${product.id}`, event_type_id: `eq.${eventTypeId}`, order: 'slot.asc' },
-      'slot,body,updated_at,updated_by',
-    )
-  }
-  const marks = await context.db.selectRows<MarkRow>(
-    'order_follow_up_marks',
-    { order_id: `eq.${order.order_id}`, order: 'slot.asc' },
-    'slot,used_at,used_by_name',
-  )
+/** Template (6 slot, Advertiser override -> Default Produk) + jadwal Kalender Event + status Fonnte untuk 1 order. */
+export async function getFollowUpContext(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, 'operasional.order')
+  const access = await productAccess(context, actor)
+  const order = await loadOrder(context, readOrderId(context))
+  assertOrderAccess(access, order)
 
-  const latest = templates.reduce<TemplateRow | null>(
+  const meta = await resolveOrderMeta(context, order)
+
+  const [rawTemplates, marks, dispatches, fonnteDevice] = await Promise.all([
+    meta.product !== null && meta.eventTypeId !== null
+      ? context.db.selectRows<TemplateRow>(
+          'follow_up_templates',
+          { product_id: `eq.${meta.product.id}`, event_type_id: `eq.${meta.eventTypeId}`, order: 'slot.asc' },
+          'slot,label,body,advertiser_id,updated_at,updated_by',
+        )
+      : Promise.resolve([]),
+    context.db.selectRows<MarkRow>(
+      'order_follow_up_marks',
+      { order_id: `eq.${order.order_id}`, order: 'slot.asc' },
+      'slot,used_at,used_by_name',
+    ),
+    context.db.selectRows<DispatchRow>(
+      'follow_up_dispatches',
+      { order_id: `eq.${order.order_id}`, order: 'created_at.desc', limit: '30' },
+      'id,order_id,slot,device_id,phone,status,fonnte_message_id,error,sent_by_name,created_at',
+    ),
+    resolveFollowUpDeviceForOrder(context, meta.productCode, order.advertiser_code),
+  ])
+
+  const templates = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId)
+
+  const latest = templates.reduce<(typeof templates)[number] | null>(
     (current, row) => (current === null || row.updated_at > current.updated_at ? row : current),
     null,
   )
   const updatedBy = latest?.updated_by === null || latest?.updated_by === undefined
     ? null
     : (await context.db.selectRows<{ display_name: string }>(
-        'users', { id: `eq.${latest.updated_by}` }, 'display_name',
+        'users',
+        { id: `eq.${latest.updated_by}` },
+        'display_name',
       ))[0]?.display_name ?? null
 
   return ok({
@@ -130,23 +360,55 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
       name: order.name,
       phone: order.phone,
       phone_wa: toWhatsAppNumber(order.phone),
-      product_code: productCode ?? order.product_code,
-      product_name: product?.name ?? order.product_name,
-      advertiser_name: order.advertiser_name,
+      product_code: meta.productCode ?? order.product_code,
+      product_name: meta.product?.name ?? order.product_name,
+      advertiser_code: order.advertiser_code,
+      advertiser_name: meta.advertiserName,
       event_type: order.event_type,
-      batch: order.batch,
-      session: order.session,
-      city: order.city,
-      is_ots: isOts,
+      batch: meta.effBatch,
+      session: meta.effSessionLabel || null,
+      session_raw: meta.effSessionRaw,
+      city: meta.effCity,
+      nominal: meta.nominal || null,
+      event_date: meta.schedule.event_date,
+      date_label: meta.schedule.date_label || null,
+      time_label: meta.schedule.time_label || null,
+      location: meta.schedule.location || null,
+      schedule_summary: meta.schedule.schedule_summary || null,
+      schedule_found: meta.schedule.found,
+      is_ots: meta.isOts,
     },
-    event_type: eventType === null ? null : { code: eventType.code, name: eventType.name },
-    templates: templates.map((row) => ({ slot: row.slot, body: row.body })),
+    event_type: meta.eventType === null ? null : { code: meta.eventType.code, name: meta.eventType.name },
+    templates: templates.map((row) => ({
+      slot: row.slot,
+      label: row.label,
+      body: row.body,
+      source: row.source,
+    })),
     marks: marks.map((row) => ({ slot: row.slot, used_at: row.used_at, used_by_name: row.used_by_name })),
+    dispatches: dispatches.map((d) => ({
+      id: d.id,
+      slot: d.slot,
+      status: d.status,
+      fonnte_message_id: d.fonnte_message_id,
+      error: d.error,
+      sent_by_name: d.sent_by_name,
+      created_at: d.created_at,
+    })),
+    fonnte_device: fonnteDevice
+      ? {
+          id: fonnteDevice.id,
+          label: fonnteDevice.label,
+          scope_type: fonnteDevice.scope_type,
+          device_number: fonnteDevice.device_number,
+          device_status: fonnteDevice.device_status,
+        }
+      : null,
     template_updated: latest === null ? null : { at: latest.updated_at, by: updatedBy },
   })
 }
 
-/** Tandai satu bubble sudah dipakai untuk order ini. */
+/** Tandai satu bubble (F1-F6) sudah dipakai untuk order ini (jalur WA manual). */
 export async function markFollowUp(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
   const access = await productAccess(context, actor)
@@ -167,10 +429,121 @@ export async function markFollowUp(context: RouteContext): Promise<Response> {
 }
 
 /**
- * Ringkasan untuk daftar Order di HP: slot template yang tersedia + slot yang
- * sudah dipakai, untuk maksimal 50 order sekaligus (satu request per halaman).
- *
- * Isi pesan tidak dikirim di sini — preview diambil saat bubble diketuk.
+ * POST /api/orders/:orderId/follow-up/send — Trigger kirim Follow-Up 1-Klik langsung via Fonnte dari Apps.
+ */
+export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, 'operasional.order')
+  const access = await productAccess(context, actor)
+  const orderId = readOrderId(context)
+  const order = await loadOrder(context, orderId)
+  assertOrderAccess(access, order)
+
+  const phoneWa = toWhatsAppNumber(order.phone)
+  if (!phoneWa) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nomor WhatsApp peserta tidak valid untuk dikirim.')
+  }
+
+  const body = await readJsonObject(context.request)
+  const slot = body['slot']
+  if (!isFollowUpSlot(slot)) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Slot Follow-Up harus 1 sampai 6.')
+  }
+
+  const meta = await resolveOrderMeta(context, order)
+  const device = await resolveFollowUpDeviceForOrder(context, meta.productCode, order.advertiser_code)
+  if (!device) {
+    throw new ApiFailure(
+      'INVALID_ARGUMENT',
+      undefined,
+      'Belum ada Device Fonnte aktif. Hubungkan Device Token Fonnte terlebih dahulu di menu Template Follow Up -> Koneksi Fonnte.',
+    )
+  }
+
+  let message = (readString(body, 'message') ?? '').trim()
+  if (message === '') {
+    if (!meta.product || !meta.eventTypeId) {
+      throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Template tidak ditemukan untuk order ini.')
+    }
+    const rawTemplates = await context.db.selectRows<TemplateRow>(
+      'follow_up_templates',
+      { product_id: `eq.${meta.product.id}`, event_type_id: `eq.${meta.eventTypeId}`, order: 'slot.asc' },
+      'slot,label,body,advertiser_id,updated_at,updated_by',
+    )
+    const resolved = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId).find((t) => t.slot === slot)
+    if (!resolved) {
+      throw new ApiFailure('INVALID_ARGUMENT', undefined, `Template F${slot} belum diisi.`)
+    }
+    const appBase = context.url.origin.replace(/\/+$/, '')
+    const values: FollowUpTemplateValues = {
+      nama: order.name ?? '',
+      order_id: order.order_id,
+      produk: meta.product.name ?? order.product_name ?? '',
+      pengiklan: meta.advertiserName ?? '',
+      jenis: meta.eventType?.name ?? order.event_type ?? '',
+      batch: meta.effBatch ?? '',
+      sesi: meta.effSessionLabel,
+      kota: meta.effCity ?? '',
+      tanggal: meta.schedule.date_label,
+      jam: meta.schedule.time_label,
+      lokasi: meta.schedule.location,
+      jadwal: meta.schedule.schedule_summary,
+      nominal: meta.nominal,
+      link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
+    }
+    message = renderFollowUpTemplate(resolved.body, values).trim()
+  }
+
+  if (message === '' || message.length > 4000) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Isi pesan Follow-Up tidak boleh kosong (maks 4000 karakter).')
+  }
+
+  const token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+  const sendRes = await sendWhatsAppMessage(context.env, token, phoneWa, message, {
+    typing: true,
+    duration: 2,
+  })
+
+  const dispatch = await context.db.insertRow<DispatchRow>(
+    'follow_up_dispatches',
+    {
+      order_id: orderId,
+      slot,
+      device_id: device.id,
+      phone: phoneWa,
+      message,
+      status: sendRes.sent ? 'sent' : 'failed',
+      fonnte_message_id: sendRes.sent ? sendRes.messageId : null,
+      error: sendRes.sent ? null : sendRes.error,
+      sent_by: actor.id,
+      sent_by_name: actor.display_name,
+    },
+    'id,order_id,slot,device_id,phone,status,fonnte_message_id,error,sent_by_name,created_at',
+  )
+
+  let mark: Record<string, unknown> | null = null
+  if (sendRes.sent) {
+    mark = await context.db.rpc<Record<string, unknown>>('mark_order_follow_up', {
+      p_actor: actor.id,
+      p_order_id: orderId,
+      p_slot: slot,
+    })
+  }
+
+  return ok({
+    sent: sendRes.sent,
+    error: sendRes.sent ? null : sendRes.error,
+    dispatch,
+    mark,
+    device: {
+      id: device.id,
+      label: device.label,
+      device_number: device.device_number,
+    },
+  })
+}
+
+/**
+ * Ringkasan untuk daftar Order di HP: slot F1-F6 yang punya template + slot yang sudah dipakai.
  */
 export async function getFollowUpSummaries(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
@@ -185,14 +558,12 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
   const orders = await context.db.selectRows<FollowUpOrderRow>(
     'orders',
     { order_id: `in.(${quoteIn(ids)})` },
-    'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,quantity',
+    ORDER_SELECT,
   )
   const allowed = orders.filter((order) => allowsOrder(access, order))
   if (allowed.length === 0) return ok({ orders: [] })
 
   const config = await loadProductConfig(context.db)
-
-  // Alias produk dibaca sekali untuk seluruh halaman, bukan per order.
   const aliasKeys = [...new Set(
     allowed
       .map((order) => (order.product_raw ?? '').trim().toLowerCase())
@@ -205,14 +576,16 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
   )
   const aliasByRaw = new Map(aliases.map((row) => [row.alias_name_normalized, row.canonical_target]))
 
-  const [productRows, eventTypeRows] = await Promise.all([
+  const [productRows, eventTypeRows, advRows] = await Promise.all([
     context.db.selectRows<{ id: string; code: string }>('products', {}, 'id,code'),
     context.db.selectRows<{ id: string; code: string }>('event_types', {}, 'id,code'),
+    context.db.selectRows<{ id: string; code: string }>('advertisers', {}, 'id,code'),
   ])
   const productIdByCode = new Map(productRows.map((row) => [normalizeCode(row.code), row.id]))
   const eventTypeIdByCode = new Map(eventTypeRows.map((row) => [normalizeCode(row.code), row.id]))
+  const advIdByCode = new Map(advRows.map((row) => [normalizeCode(row.code), row.id]))
 
-  const targets = new Map<string, { productId: string | null; eventTypeId: string | null }>()
+  const targets = new Map<string, { productId: string | null; eventTypeId: string | null; advId: string | null }>()
   for (const order of allowed) {
     const aliasTarget = aliasByRaw.get((order.product_raw ?? '').trim().toLowerCase()) ?? null
     const parsed = parseProductRaw(aliasTarget ?? order.product_raw, config)
@@ -230,6 +603,7 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
     targets.set(order.order_id, {
       productId: productCode === null ? null : productIdByCode.get(normalizeCode(productCode)) ?? null,
       eventTypeId: eventTypeCode === null ? null : eventTypeIdByCode.get(normalizeCode(eventTypeCode)) ?? null,
+      advId: order.advertiser_code ? advIdByCode.get(normalizeCode(order.advertiser_code)) ?? null : null,
     })
   }
 
@@ -238,12 +612,25 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
       .map((target) => target.productId)
       .filter((value): value is string => value !== null),
   )]
-  const templateRows = productIds.length === 0 ? [] : await context.db.selectRows<{ product_id: string; event_type_id: string; slot: number }>(
+  const templateRows = productIds.length === 0 ? [] : await context.db.selectRows<{
+    product_id: string
+    event_type_id: string
+    advertiser_id?: string | null
+    slot: number
+  }>(
     'follow_up_templates',
     { product_id: `in.(${quoteIn(productIds)})` },
-    'product_id,event_type_id,slot',
+    'product_id,event_type_id,advertiser_id,slot',
   )
-  const templateSlots = new Set(templateRows.map((row) => `${row.product_id}:${row.event_type_id}:${row.slot}`))
+  const defaultTemplateSlots = new Set<string>()
+  const advTemplateSlots = new Set<string>()
+  for (const row of templateRows) {
+    if (row.advertiser_id == null) {
+      defaultTemplateSlots.add(`${row.product_id}:${row.event_type_id}:${row.slot}`)
+    } else {
+      advTemplateSlots.add(`${row.product_id}:${row.event_type_id}:${row.advertiser_id}:${row.slot}`)
+    }
+  }
 
   const markRows = await context.db.selectRows<{ order_id: string; slot: number }>(
     'order_follow_up_marks',
@@ -262,8 +649,12 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
       const target = targets.get(order.order_id)
       const slots: number[] = []
       if (target?.productId !== null && target?.productId !== undefined && target.eventTypeId !== null) {
-        for (let slot = 1; slot <= 4; slot += 1) {
-          if (templateSlots.has(`${target.productId}:${target.eventTypeId}:${slot}`)) slots.push(slot)
+        for (const slot of FOLLOW_UP_SLOTS) {
+          const hasDefault = defaultTemplateSlots.has(`${target.productId}:${target.eventTypeId}:${slot}`)
+          const hasAdv =
+            target.advId !== null &&
+            advTemplateSlots.has(`${target.productId}:${target.eventTypeId}:${target.advId}:${slot}`)
+          if (hasDefault || hasAdv) slots.push(slot)
         }
       }
       return {
@@ -276,42 +667,74 @@ export async function getFollowUpSummaries(context: RouteContext): Promise<Respo
   })
 }
 
-/** Empat slot template untuk satu produk x jenis acara + daftar jenis acara. */
+/** Enam slot template (F1-F6) untuk satu Produk x Jenis Acara (Default Produk atau Khusus Advertiser). */
 export async function getFollowUpTemplates(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
   const access = await productAccess(context, actor)
   const productCode = (context.url.searchParams.get('product') ?? '').trim()
   if (productCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Produk wajib dipilih.')
 
-  const products = await context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>(
-    'products', {}, 'id,code,name,active',
-  )
+  const [products, eventTypes, advertisers] = await Promise.all([
+    context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>('products', {}, 'id,code,name,active'),
+    context.db.selectRows<{ id: string; code: string; name: string; kind: EventKind; active: boolean }>(
+      'event_types',
+      { order: 'code.asc' },
+      'id,code,name,kind,active',
+    ),
+    context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>(
+      'advertisers',
+      { order: 'code.asc' },
+      'id,code,name,active',
+    ),
+  ])
+
   const product = products.find((row) => normalizeCode(row.code) === normalizeCode(productCode))
   if (product === undefined) throw new ApiFailure('RESOURCE_NOT_FOUND', `product=${productCode}`)
   assertProductAccess(access, product.code)
 
-  const eventTypes = await context.db.selectRows<{ id: string; code: string; name: string; kind: EventKind; active: boolean }>(
-    'event_types', { order: 'code.asc' }, 'id,code,name,kind,active',
-  )
-  const templates = await context.db.selectRows<TemplateRow & { event_type_id: string }>(
+  const lockedAdv = actor.advertiser_id ? advertisers.find((a) => a.id === actor.advertiser_id) ?? null : null
+  const requestedAdvCode = (context.url.searchParams.get('advertiser') ?? '').trim()
+  const selectedAdv = lockedAdv
+    ? lockedAdv
+    : requestedAdvCode !== ''
+      ? advertisers.find((a) => normalizeCode(a.code) === normalizeCode(requestedAdvCode)) ?? null
+      : null
+
+  const allTemplates = await context.db.selectRows<TemplateRow & { event_type_id: string }>(
     'follow_up_templates',
     { product_id: `eq.${product.id}`, order: 'event_type_id.asc,slot.asc' },
-    'event_type_id,slot,body,updated_at,updated_by',
+    'event_type_id,advertiser_id,slot,label,body,updated_at,updated_by',
   )
+
+  const defaultTemplates = allTemplates.filter((row) => row.advertiser_id == null)
+  const scopedTemplates = selectedAdv
+    ? allTemplates.filter((row) => row.advertiser_id === selectedAdv.id)
+    : defaultTemplates
 
   return ok({
     product: { code: product.code, name: product.name },
     event_types: eventTypes.map((row) => ({ id: row.id, code: row.code, name: row.name, kind: row.kind, active: row.active })),
-    templates: templates.map((row) => ({
+    advertisers: advertisers.filter((a) => a.active !== false).map((a) => ({ id: a.id, code: a.code, name: a.name })),
+    locked_advertiser_code: lockedAdv?.code ?? null,
+    selected_advertiser_code: selectedAdv?.code ?? null,
+    templates: scopedTemplates.map((row) => ({
       event_type_id: row.event_type_id,
       slot: row.slot,
+      label: row.label ?? null,
+      body: row.body,
+      updated_at: row.updated_at,
+    })),
+    default_templates: defaultTemplates.map((row) => ({
+      event_type_id: row.event_type_id,
+      slot: row.slot,
+      label: row.label ?? null,
       body: row.body,
       updated_at: row.updated_at,
     })),
   })
 }
 
-/** Simpan empat slot sekaligus; slot kosong dihapus. */
+/** Simpan 6 slot (F1-F6) untuk Default Produk atau Khusus Advertiser; slot kosong dihapus. */
 export async function saveFollowUpTemplates(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
   const access = await productAccess(context, actor)
@@ -322,18 +745,46 @@ export async function saveFollowUpTemplates(context: RouteContext): Promise<Resp
   if (productCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Produk wajib dipilih.')
   if (eventTypeCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Jenis acara wajib dipilih.')
 
-  const products = await context.db.selectRows<{ code: string }>('products', {}, 'code')
+  const [products, advertisers] = await Promise.all([
+    context.db.selectRows<{ code: string }>('products', {}, 'code'),
+    context.db.selectRows<{ id: string; code: string }>('advertisers', {}, 'id,code'),
+  ])
   const product = products.find((row) => normalizeCode(row.code) === normalizeCode(productCode))
   if (product === undefined) throw new ApiFailure('RESOURCE_NOT_FOUND', `product=${productCode}`)
   assertProductAccess(access, product.code)
 
+  const lockedAdv = actor.advertiser_id ? advertisers.find((a) => a.id === actor.advertiser_id) ?? null : null
+  const rawAdvCode = (readString(body, 'advertiserCode') ?? '').trim()
+  let targetAdvertiserCode: string | null = null
+  if (lockedAdv) {
+    // Akun role Advertiser hanya boleh menulis template miliknya sendiri (bukan Default Produk / adv lain).
+    if (rawAdvCode !== '' && normalizeCode(rawAdvCode) !== normalizeCode(lockedAdv.code)) {
+      throw new ApiFailure('FORBIDDEN', undefined, 'Anda hanya dapat mengubah template milik pengiklan Anda sendiri.')
+    }
+    targetAdvertiserCode = lockedAdv.code
+  } else if (rawAdvCode !== '') {
+    const foundAdv = advertisers.find((a) => normalizeCode(a.code) === normalizeCode(rawAdvCode))
+    if (!foundAdv) throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kode pengiklan tidak ditemukan.')
+    targetAdvertiserCode = foundAdv.code
+  }
+
   const rawSlots = body['slots']
   if (rawSlots === null || typeof rawSlots !== 'object' || Array.isArray(rawSlots)) {
-    throw new ApiFailure('INVALID_PAYLOAD', 'slots harus objek 1-4')
+    throw new ApiFailure('INVALID_PAYLOAD', 'slots harus objek 1-6')
   }
+  const rawLabels =
+    body['labels'] !== null && typeof body['labels'] === 'object' && !Array.isArray(body['labels'])
+      ? (body['labels'] as Record<string, unknown>)
+      : {}
+
   const slots: Record<string, string> = {}
+  const labels: Record<string, string> = {}
   for (const slot of FOLLOW_UP_SLOTS) {
     const value = (rawSlots as Record<string, unknown>)[String(slot)]
+    const lblVal = rawLabels[String(slot)]
+    if (typeof lblVal === 'string' && lblVal.trim() !== '') {
+      labels[String(slot)] = lblVal.trim().slice(0, FOLLOW_UP_LABEL_MAX_LENGTH)
+    }
     if (value === undefined || value === null) continue
     if (typeof value !== 'string') throw new ApiFailure('INVALID_PAYLOAD', `slot=${slot}`)
     const text = value.trim()
@@ -342,16 +793,17 @@ export async function saveFollowUpTemplates(context: RouteContext): Promise<Resp
     if (!validation.ok) throw new ApiFailure('INVALID_ARGUMENT', undefined, validation.message)
     slots[String(slot)] = text
   }
-  // Slot kosong tetap dikirim agar RPC menghapus baris lama.
   for (const slot of FOLLOW_UP_SLOTS) {
     if (slots[String(slot)] === undefined) slots[String(slot)] = ''
   }
 
-  await context.db.rpc('save_follow_up_templates', {
+  await context.db.rpc('save_follow_up_templates_v2', {
     p_actor: actor.id,
     p_product_code: product.code,
     p_event_type_code: eventTypeCode,
+    p_advertiser_code: targetAdvertiserCode,
     p_slots: slots,
+    p_labels: labels,
   })
   return ok({ saved: true })
 }
@@ -360,14 +812,13 @@ async function loadOrder(context: RouteContext, orderId: string): Promise<Follow
   const rows = await context.db.selectRows<FollowUpOrderRow>(
     'orders',
     { order_id: `eq.${orderId}` },
-    'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,quantity',
+    ORDER_SELECT,
   )
   const row = rows[0]
   if (row === undefined) throw new ApiFailure('ORDER_NOT_FOUND', `order=${orderId}`)
   return row
 }
 
-/** Nilai PostgREST `in.(...)`: setiap nilai dikutip agar aman. */
 function quoteIn(values: readonly string[]): string {
   return values.map((value) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`).join(',')
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { toWhatsAppNumber } from '@dvflow/shared'
+import { FOLLOW_UP_SLOTS, toWhatsAppNumber } from '@dvflow/shared'
 import { formatSession, formatText } from '../../lib/format'
 import type { FollowUpSummaryView, FollowUpTarget } from '../../lib/useFollowUpActions'
 import { cn } from '../../ui/cn'
@@ -86,8 +86,8 @@ export function MobileOrderCards({
               </div>
             </button>
 
-            <div className="mt-2 grid grid-cols-4 gap-1.5 pl-8">
-              {[1, 2, 3, 4].map((slot) => {
+            <div className="mt-2 grid grid-cols-6 gap-1.5 pl-8">
+              {FOLLOW_UP_SLOTS.map((slot) => {
                 const used = summary?.used.includes(slot) === true
                 const hasTemplate = summary?.slots.includes(slot) === true
                 const disabled = busy || !phoneValid

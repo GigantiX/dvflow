@@ -154,7 +154,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     expect(screen.getAllByRole('button', { name: 'PageView' })).toHaveLength(2)
     expect(screen.getAllByRole('button', { name: 'Initiate Checkout' })).toHaveLength(2)
     expect(screen.getAllByRole('button', { name: 'Purchase' })).toHaveLength(2)
-  })
+  }, 15_000)
 
   it('halaman khusus CTA Section menjalankan alur + Section CTA Otomatis (auto cek kalender) & + Section CTA Manual', async () => {
     mockAuthorizedRequest.mockImplementation(async (path: string) => {

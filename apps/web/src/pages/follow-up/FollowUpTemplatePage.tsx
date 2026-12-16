@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  FOLLOW_UP_LABEL_MAX_LENGTH,
   FOLLOW_UP_SLOTS,
   FOLLOW_UP_TEMPLATE_MAX_LENGTH,
   FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
@@ -16,23 +17,27 @@ import {
 import { supabaseSelect } from '../../lib/supabase-rest'
 import { PageHeader } from '../../layout/PageHeader'
 import { useProductScope } from '../../layout/ProductScope'
+import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card, CardHeader } from '../../ui/Card'
 import { ErrorState } from '../../ui/Feedback'
-import { Select, Textarea } from '../../ui/Field'
+import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
+import { FonnteDevicePanel } from './FonnteDevicePanel'
 
 /**
- * Template Follow Up Manual (A76).
+ * Halaman Template Follow Up (6 slot F1–F6) & Koneksi Fonnte.
  *
- * Satu set F1-F4 per PRODUK x JENIS ACARA, dipakai bersama semua pimpro/advertiser
- * yang membuka produk itu. Tidak ada label nama bubble: pemilik produk bebas
- * menentukan isi F1-F4. Slot kosong = bubble tidak muncul di modal Follow Up.
+ * Mendukung 2 lapis template:
+ *   1. Default Produk (Produk × Jenis Acara);
+ *   2. Khusus Advertiser (Produk × Jenis Acara × Advertiser) dengan tombol "Salin dari Default Produk".
  */
 type ProductRow = { code: string; name: string; active: boolean }
 
-const EMPTY_SLOTS: Record<string, string> = { '1': '', '2': '', '3': '', '4': '' }
+function makeEmptySlotMap(): Record<string, string> {
+  return { '1': '', '2': '', '3': '', '4': '', '5': '', '6': '' }
+}
 
 export function FollowUpTemplatePage() {
   const toast = useToast()
@@ -40,11 +45,14 @@ export function FollowUpTemplatePage() {
   const scopedProductCode = productScope !== null && productScope.chosen ? productScope.code : ''
   const isProductLocked = productScope !== null && productScope.chosen && scopedProductCode !== ''
 
+  const [activeTab, setActiveTab] = useState<'templates' | 'fonnte'>('templates')
   const [products, setProducts] = useState<ProductRow[] | null>(null)
   const [productCode, setProductCode] = useState(() => scopedProductCode)
+  const [advertiserCode, setAdvertiserCode] = useState('')
   const [matrix, setMatrix] = useState<FollowUpTemplateMatrix | null>(null)
   const [eventTypeCode, setEventTypeCode] = useState('')
-  const [slots, setSlots] = useState<Record<string, string>>(EMPTY_SLOTS)
+  const [slots, setSlots] = useState<Record<string, string>>(makeEmptySlotMap)
+  const [labels, setLabels] = useState<Record<string, string>>(makeEmptySlotMap)
   const [previewSlot, setPreviewSlot] = useState<number>(1)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -68,7 +76,9 @@ export function FollowUpTemplatePage() {
       .catch((failure: unknown) => {
         if (!cancelled) setError(failure instanceof Error ? failure.message : 'Gagal memuat produk.')
       })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [scopedProductCode])
 
   useEffect(() => {
@@ -76,31 +86,46 @@ export function FollowUpTemplatePage() {
     let cancelled = false
     setLoading(true)
     setError(null)
-    fetchFollowUpTemplates(productCode)
+    fetchFollowUpTemplates(productCode, advertiserCode)
       .then((result) => {
         if (cancelled) return
         setMatrix(result)
-        const nextEventType = result.event_types.find((item) => item.code === eventTypeCode && item.active)
-          ?? result.event_types.find((item) => item.active)
-          ?? result.event_types[0]
+        if (result.locked_advertiser_code && advertiserCode !== result.locked_advertiser_code) {
+          setAdvertiserCode(result.locked_advertiser_code)
+        }
+        const nextEventType =
+          result.event_types.find((item) => item.code === eventTypeCode && item.active) ??
+          result.event_types.find((item) => item.active) ??
+          result.event_types[0]
         setEventTypeCode(nextEventType?.code ?? '')
       })
       .catch((failure: unknown) => {
         if (!cancelled) setError(failure instanceof ApiError ? failure.message : 'Gagal memuat template.')
       })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [productCode])
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [productCode, advertiserCode])
 
   const selectedEventType = matrix?.event_types.find((item) => item.code === eventTypeCode) ?? null
+  const lockedAdvCode = matrix?.locked_advertiser_code ?? null
+  const activeAdvCode = lockedAdvCode ?? advertiserCode
 
   useEffect(() => {
     if (matrix === null || selectedEventType === null) return
-    const next = { ...EMPTY_SLOTS }
+    const nextSlots = makeEmptySlotMap()
+    const nextLabels = makeEmptySlotMap()
     for (const row of matrix.templates) {
-      if (row.event_type_id === selectedEventType.id) next[String(row.slot)] = row.body
+      if (row.event_type_id === selectedEventType.id) {
+        nextSlots[String(row.slot)] = row.body
+        nextLabels[String(row.slot)] = row.label ?? ''
+      }
     }
-    setSlots(next)
+    setSlots(nextSlots)
+    setLabels(nextLabels)
     setPreviewSlot(1)
   }, [matrix, selectedEventType?.id])
 
@@ -108,20 +133,36 @@ export function FollowUpTemplatePage() {
     if (matrix === null || selectedEventType === null) return null
     return matrix.templates
       .filter((row) => row.event_type_id === selectedEventType.id)
-      .reduce<string | null>((current, row) => current === null || row.updated_at > current ? row.updated_at : current, null)
+      .reduce<string | null>(
+        (current, row) => (current === null || row.updated_at > current ? row.updated_at : current),
+        null,
+      )
   }, [matrix, selectedEventType?.id])
 
-  const sampleValues = useMemo<FollowUpTemplateValues>(() => ({
-    nama: 'Budi Santoso',
-    order_id: 'MTIX-283818331',
-    produk: matrix?.product.name ?? 'Nama Produk',
-    pengiklan: '01',
-    jenis: selectedEventType?.name ?? 'Jenis Acara',
-    batch: '60',
-    sesi: 'S1',
-    kota: 'Tegal',
-    link: `${window.location.origin}/access/MTIX/283818331`,
-  }), [matrix, selectedEventType?.name])
+  const selectedAdvName = useMemo(() => {
+    if (!activeAdvCode) return 'Tim CS'
+    return matrix?.advertisers?.find((a) => a.code === activeAdvCode)?.name ?? activeAdvCode
+  }, [activeAdvCode, matrix?.advertisers])
+
+  const sampleValues = useMemo<FollowUpTemplateValues>(
+    () => ({
+      nama: 'Budi Santoso',
+      order_id: 'MTIX-283818331',
+      produk: matrix?.product.name ?? 'Nama Produk',
+      pengiklan: selectedAdvName,
+      jenis: selectedEventType?.name ?? 'Jenis Acara',
+      batch: '60',
+      sesi: 'S1',
+      kota: 'Tegal',
+      tanggal: 'Sabtu, 20 Des 2026',
+      jam: '10:00 WIB',
+      lokasi: 'Hotel Aston Tegal',
+      jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal',
+      nominal: 'Rp 149.000',
+      link: `${window.location.origin}/access/MTIX/283818331`,
+    }),
+    [matrix?.product.name, selectedAdvName, selectedEventType?.name],
+  )
 
   const productOptions = useMemo(() => {
     const mapped = (products ?? []).map((row) => ({ value: row.code, label: `${row.code} — ${row.name}` }))
@@ -129,23 +170,66 @@ export function FollowUpTemplatePage() {
       return mapped
     }
     const fromScope = productScope?.options.find((opt) => opt.value === scopedProductCode)
-    const label = fromScope?.name
-      ? `${fromScope.value} — ${fromScope.name}`
-      : fromScope?.label
-        ?? (productScope?.selectedLabel && productScope.selectedLabel !== scopedProductCode
-          ? `${scopedProductCode} — ${productScope.selectedLabel}`
-          : scopedProductCode)
+    const label =
+      fromScope?.name
+        ? `${fromScope.value} — ${fromScope.name}`
+        : fromScope?.label ??
+          (productScope?.selectedLabel && productScope.selectedLabel !== scopedProductCode
+            ? `${scopedProductCode} — ${productScope.selectedLabel}`
+            : scopedProductCode)
     return [{ value: scopedProductCode, label }, ...mapped]
   }, [products, scopedProductCode, productScope?.options, productScope?.selectedLabel])
+
+  const advertiserOptions = useMemo(
+    () => (matrix?.advertisers ?? []).map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` })),
+    [matrix?.advertisers],
+  )
+
+  const hasDefaultForEvent = useMemo(() => {
+    if (!matrix?.default_templates || !selectedEventType) return false
+    return matrix.default_templates.some((row) => row.event_type_id === selectedEventType.id)
+  }, [matrix?.default_templates, selectedEventType])
+
+  function copyFromDefaultProduct() {
+    if (!matrix?.default_templates || !selectedEventType) return
+    const nextSlots = { ...slots }
+    const nextLabels = { ...labels }
+    let copied = 0
+    for (const row of matrix.default_templates) {
+      if (row.event_type_id === selectedEventType.id) {
+        nextSlots[String(row.slot)] = row.body
+        nextLabels[String(row.slot)] = row.label ?? ''
+        copied += 1
+      }
+    }
+    setSlots(nextSlots)
+    setLabels(nextLabels)
+    toast.show(`${copied} slot disalin dari Default Produk. Silakan sesuaikan lalu klik Simpan Template.`, 'success')
+  }
+
+  function appendPlaceholder(name: string) {
+    const key = String(previewSlot)
+    setSlots((current) => {
+      const existing = current[key] ?? ''
+      const sep = existing !== '' && !existing.endsWith(' ') && !existing.endsWith('\n') ? ' ' : ''
+      return { ...current, [key]: `${existing}${sep}{${name}}` }
+    })
+  }
 
   async function save(): Promise<void> {
     if (productCode === '' || eventTypeCode === '') return
     setSaving(true)
     try {
-      await saveFollowUpTemplates({ productCode, eventTypeCode, slots })
-      const refreshed = await fetchFollowUpTemplates(productCode)
+      await saveFollowUpTemplates({
+        productCode,
+        eventTypeCode,
+        advertiserCode: activeAdvCode || null,
+        slots,
+        labels,
+      })
+      const refreshed = await fetchFollowUpTemplates(productCode, activeAdvCode)
       setMatrix(refreshed)
-      toast.show('Template Follow Up disimpan.', 'success')
+      toast.show('Template Follow Up (F1–F6) disimpan.', 'success')
     } catch (failure) {
       toast.show(failure instanceof ApiError ? failure.message : 'Gagal menyimpan template.', 'danger')
     } finally {
@@ -156,87 +240,197 @@ export function FollowUpTemplatePage() {
   return (
     <>
       <PageHeader
-        title="Template Follow Up"
+        title="Template Follow Up & Fonnte"
+        description="Atur 6 template Follow-Up (F1–F6) per Produk maupun khusus per Pengiklan, dan hubungkan Device Token Fonnte."
       />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Select
-          id="follow-up-produk"
-          label="Produk"
-          value={productCode}
-          placeholder="Pilih produk"
-          disabled={isProductLocked}
-          className={isProductLocked ? 'disabled:cursor-not-allowed disabled:!text-ink' : undefined}
-          options={productOptions}
-          onChange={(value) => {
-            if (!isProductLocked) setProductCode(value)
-          }}
-        />
-        <Select
-          id="follow-up-jenis"
-          label="Jenis Acara"
-          value={eventTypeCode}
-          placeholder="Pilih jenis acara"
-          options={(matrix?.event_types ?? []).map((row) => ({
-            value: row.code,
-            label: `${row.name}${row.active ? '' : ' (nonaktif)'}`,
-          }))}
-          onChange={setEventTypeCode}
-        />
+      {/* Tab Utama: Template F1-F6 vs Koneksi Fonnte */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('templates')}
+          className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-colors ${
+            activeTab === 'templates'
+              ? 'bg-primary text-white'
+              : 'border border-line bg-card text-ink-soft hover:text-ink'
+          }`}
+        >
+          Template Pesan (F1–F6)
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('fonnte')}
+          className={`rounded-full px-4 py-1.5 text-[12px] font-semibold transition-colors ${
+            activeTab === 'fonnte'
+              ? 'bg-primary text-white'
+              : 'border border-line bg-card text-ink-soft hover:text-ink'
+          }`}
+        >
+          Koneksi Fonnte (API Device)
+        </button>
       </div>
 
-      {error === null ? null : <ErrorState message={error} />}
-      {loading ? <p className="text-[13px] text-ink-soft">Memuat template…</p> : null}
+      {activeTab === 'fonnte' ? (
+        <FonnteDevicePanel />
+      ) : (
+        <>
+          <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <Select
+              id="follow-up-produk"
+              label="Produk"
+              value={productCode}
+              placeholder="Pilih produk"
+              disabled={isProductLocked}
+              className={isProductLocked ? 'disabled:cursor-not-allowed disabled:!text-ink' : undefined}
+              options={productOptions}
+              onChange={(value) => {
+                if (!isProductLocked) setProductCode(value)
+              }}
+            />
 
-      {matrix === null || loading ? null : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,360px)]">
-          <Card>
-            <CardHeader title={`F1–F4 · ${selectedEventType?.name ?? '-'}`} />
-            <div className="flex flex-col gap-3">
-              {FOLLOW_UP_SLOTS.map((slot) => (
-                <div key={slot} onFocus={() => setPreviewSlot(slot)}>
-                  <Textarea
-                    id={`follow-up-f${slot}`}
-                    label={`F${slot}`}
-                    value={slots[String(slot)] ?? ''}
-                    rows={4}
-                    maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
-                    placeholder={`Isi pesan F${slot}…`}
-                    onChange={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
-                  />
+            <Select
+              id="follow-up-jenis"
+              label="Jenis Acara"
+              value={eventTypeCode}
+              placeholder="Pilih jenis acara"
+              options={(matrix?.event_types ?? []).map((row) => ({
+                value: row.code,
+                label: `${row.name}${row.active ? '' : ' (nonaktif)'}`,
+              }))}
+              onChange={setEventTypeCode}
+            />
+
+            {lockedAdvCode ? (
+              <div>
+                <FieldLabel htmlFor="follow-up-adv-locked">Pemilik Template</FieldLabel>
+                <div
+                  id="follow-up-adv-locked"
+                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
+                >
+                  Khusus Pengiklan: {lockedAdvCode} — {selectedAdvName}
                 </div>
-              ))}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary" loading={saving} onClick={() => void save()}>
-                  Simpan Template
-                </Button>
-                {lastUpdated === null ? null : (
-                  <span className="text-[11px] text-ink-soft">Terakhir diubah {formatDateTime(lastUpdated)}</span>
-                )}
               </div>
-            </div>
-          </Card>
+            ) : (
+              <Select
+                id="follow-up-advertiser"
+                label="Pemilik Template"
+                value={advertiserCode}
+                placeholder="Default Produk (Semua Pengiklan)"
+                options={advertiserOptions}
+                onChange={setAdvertiserCode}
+              />
+            )}
+          </div>
 
-          <Card>
-            <CardHeader title={`Preview F${previewSlot}`} />
-            <pre className="whitespace-pre-wrap break-words rounded-md border border-line bg-page p-3 font-sans text-[13px] text-ink">
-              {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `F${previewSlot} masih kosong.`}
-            </pre>
-            <div className="mt-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">Placeholder</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {FOLLOW_UP_TEMPLATE_PLACEHOLDERS.map((name) => (
-                  <span key={name} className={cn('rounded-sm border border-line bg-soft px-1.5 py-0.5 font-mono text-[11px] text-ink-soft')}>
-                    {`{${name}}`}
-                  </span>
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] text-ink-soft">
-                Slot kosong tidak muncul di modal Follow Up. Order OTS tidak punya nilai <code>{'{link}'}</code>.
-              </p>
+          {error === null ? null : <ErrorState message={error} />}
+          {loading ? <p className="text-[13px] text-ink-soft">Memuat template…</p> : null}
+
+          {matrix === null || loading ? null : (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+              <Card>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-[15px] font-bold text-ink">
+                      F1–F6 · {selectedEventType?.name ?? '-'}
+                    </h2>
+                    {activeAdvCode ? (
+                      <Badge tone="primary">Khusus Pengiklan {activeAdvCode}</Badge>
+                    ) : (
+                      <Badge tone="neutral">Default Produk</Badge>
+                    )}
+                  </div>
+                  {activeAdvCode && hasDefaultForEvent ? (
+                    <Button variant="secondary" size="sm" onClick={copyFromDefaultProduct}>
+                      Salin dari Default Produk
+                    </Button>
+                  ) : null}
+                </div>
+
+                {activeAdvCode ? (
+                  <p className="mb-3 rounded-md border border-line bg-soft/40 px-3 py-2 text-[12px] text-ink-soft">
+                    Slot yang diisi di sini dipakai khusus untuk order milik pengiklan <strong>{activeAdvCode}</strong>.
+                    Slot yang dibiarkan kosong otomatis memakai template <strong>Default Produk</strong>.
+                  </p>
+                ) : null}
+
+                <div className="flex flex-col gap-4">
+                  {FOLLOW_UP_SLOTS.map((slot) => (
+                    <div
+                      key={slot}
+                      onFocus={() => setPreviewSlot(slot)}
+                      className="flex flex-col gap-2 rounded-lg border border-line bg-soft/20 p-3"
+                    >
+                      <div className="grid gap-2 sm:grid-cols-[120px_1fr] sm:items-end">
+                        <div className="flex items-center gap-1.5 pb-1">
+                          <Badge tone={previewSlot === slot ? 'primary' : 'neutral'}>F{slot}</Badge>
+                        </div>
+                        <TextInput
+                          id={`follow-up-label-f${slot}`}
+                          label={`Label Singkat F${slot} (opsional)`}
+                          value={labels[String(slot)] ?? ''}
+                          maxLength={FOLLOW_UP_LABEL_MAX_LENGTH}
+                          placeholder={`mis. ${slot === 1 ? 'FU Pending 1' : slot === 2 ? 'Kirim Tiket Paid' : slot === 3 ? 'Reminder H-1' : `Template F${slot}`}`}
+                          onChange={(value) => setLabels((current) => ({ ...current, [String(slot)]: value }))}
+                        />
+                      </div>
+                      <Textarea
+                        id={`follow-up-f${slot}`}
+                        label={`F${slot}`}
+                        value={slots[String(slot)] ?? ''}
+                        rows={4}
+                        maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
+                        placeholder={`Isi pesan F${slot}…`}
+                        onChange={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
+                      />
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button variant="primary" loading={saving} onClick={() => void save()}>
+                      Simpan Template
+                    </Button>
+                    {lastUpdated === null ? null : (
+                      <span className="text-[11px] text-ink-soft">Terakhir diubah {formatDateTime(lastUpdated)}</span>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
+              <Card className="xl:sticky xl:top-4 xl:self-start">
+                <CardHeader
+                  title={`Preview F${previewSlot}${labels[String(previewSlot)] ? ` — ${labels[String(previewSlot)]}` : ''}`}
+                  description="Nilai {sesi} otomatis diformat jelas (Sesi - 1, Sesi - 2) dan tanggal/jam/lokasi ditarik dari Kalender Event."
+                />
+                <pre className="whitespace-pre-wrap break-words rounded-md border border-line bg-page p-3 font-sans text-[13px] text-ink">
+                  {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `F${previewSlot} masih kosong.`}
+                </pre>
+                <div className="mt-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+                    Klik Placeholder untuk Sisipkan ke F{previewSlot}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {FOLLOW_UP_TEMPLATE_PLACEHOLDERS.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => appendPlaceholder(name)}
+                        className={cn(
+                          'rounded-sm border border-line bg-soft px-2 py-0.5 font-mono text-[11px] text-ink-soft hover:border-primary hover:text-primary',
+                        )}
+                      >
+                        {`{${name}}`}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
+                    <strong>{'{sesi}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
+                    <strong>{'{tanggal}'}</strong>, <strong>{'{jam}'}</strong>, <strong>{'{lokasi}'}</strong>, dan{' '}
+                    <strong>{'{jadwal}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).
+                  </p>
+                </div>
+              </Card>
             </div>
-          </Card>
-        </div>
+          )}
+        </>
       )}
     </>
   )

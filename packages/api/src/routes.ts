@@ -17,7 +17,21 @@ import { getProfile, updateProfile } from './profile/handlers'
 import { scannerManualCheckin, scannerSearch } from './scanner/handlers'
 import { deleteOts, listOts, listOtsEvents, otsDuplicates, otsFinanceReport, saveOts } from './ots/handlers'
 import { cancelRefund, refundOrder, rescheduleOrder } from './orders/handlers'
-import { getFollowUpContext, getFollowUpSummaries, getFollowUpTemplates, markFollowUp, saveFollowUpTemplates } from './follow-up/handlers'
+import {
+  deleteFollowUpDevice,
+  listFollowUpDevices,
+  saveFollowUpDevice,
+  testSendFollowUpDevice,
+  verifyFollowUpDevice,
+} from './follow-up/device-handlers'
+import {
+  getFollowUpContext,
+  getFollowUpSummaries,
+  getFollowUpTemplates,
+  markFollowUp,
+  saveFollowUpTemplates,
+  sendFollowUpViaFonnte,
+} from './follow-up/handlers'
 import {
   activateAdSpendCard,
   createAdSpend,
@@ -175,11 +189,18 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/orders/:orderId/refund/cancel', handler: cancelRefund, auth: 'access' },
   { method: 'POST', path: '/api/orders/:orderId/refund', handler: refundOrder, auth: 'access' },
   // A76: Follow Up Manual via WhatsApp.
-  { method: 'GET', path: '/api/orders/:orderId/follow-up', handler: getFollowUpContext, auth: 'access' },
   { method: 'GET', path: '/api/orders/follow-up-summary', handler: getFollowUpSummaries, auth: 'access' },
+  { method: 'GET', path: '/api/orders/:orderId/follow-up', handler: getFollowUpContext, auth: 'access' },
+  { method: 'POST', path: '/api/orders/:orderId/follow-up/send', handler: sendFollowUpViaFonnte, auth: 'access' },
   { method: 'POST', path: '/api/orders/:orderId/follow-up', handler: markFollowUp, auth: 'access' },
   { method: 'GET', path: '/api/follow-up-templates', handler: getFollowUpTemplates, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up-templates', handler: saveFollowUpTemplates, auth: 'access' },
+  // Koneksi Device Fonnte untuk Follow-Up (per Advertiser / Produk / Global).
+  { method: 'GET', path: '/api/follow-up/devices', handler: listFollowUpDevices, auth: 'access' },
+  { method: 'PUT', path: '/api/follow-up/devices', handler: saveFollowUpDevice, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/devices/:id/verify', handler: verifyFollowUpDevice, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/devices/:id/test-send', handler: testSendFollowUpDevice, auth: 'access' },
+  { method: 'DELETE', path: '/api/follow-up/devices/:id', handler: deleteFollowUpDevice, auth: 'access' },
   // A29: pendaftaran peserta OTS (bayar di lokasi).
   { method: 'GET', path: '/api/ots/duplicates', handler: otsDuplicates, auth: 'access' },
   { method: 'GET', path: '/api/ots/events', handler: listOtsEvents, auth: 'access' },

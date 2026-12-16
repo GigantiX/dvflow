@@ -133,10 +133,68 @@ describe('Follow Up Manual (A76)', () => {
     expect(await screen.findByText(/Belum ada template untuk produk ini/)).toBeDefined()
     expect(screen.getByRole('link', { name: 'Atur di Template Follow Up' })).toBeDefined()
   })
+
+  it('menampilkan tombol Kirim via Fonnte & format Sesi - 1 saat Device Fonnte aktif tersedia', async () => {
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (typeof path === 'string' && path.endsWith('/follow-up/send') && options?.method === 'POST') {
+        return {
+          sent: true,
+          error: null,
+          dispatch: {
+            id: 'disp-1',
+            slot: 2,
+            status: 'sent',
+            fonnte_message_id: 'fnt-1',
+            error: null,
+            sent_by_name: 'Admin Satu',
+            created_at: '2026-12-16T05:00:00.000Z',
+          },
+          mark: {
+            order_id: 'MTIX-283818331',
+            slot: 2,
+            used_at: '2026-12-16T05:00:00.000Z',
+            used_by_name: 'Admin Satu',
+          },
+          device: { id: 'dev-1', label: 'WA CS Zul', device_number: '6281111222233' },
+        }
+      }
+      if (typeof path === 'string' && path.endsWith('/follow-up')) {
+        return {
+          ...CONTEXT,
+          order: {
+            ...CONTEXT.order,
+            session: 'Sesi - 1',
+            schedule_summary: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston',
+            schedule_found: true,
+          },
+          fonnte_device: {
+            id: 'dev-1',
+            label: 'WA CS Zul',
+            scope_type: 'advertiser',
+            device_number: '6281111222233',
+            device_status: 'connect',
+          },
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpModal order={ORDER} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'F2' }))
+    expect(screen.getByText(/Reminder batch 60 sesi Sesi - 1\./)).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kirim via Fonnte' }))
+    await waitFor(() => {
+      expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith(
+        '/api/orders/MTIX-283818331/follow-up/send',
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
+  })
 })
 
-describe('Template Follow Up (A76)', () => {
-  it('memuat template per produk + jenis acara dan menyimpannya', async () => {
+describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
+  it('memuat 6 slot (F1-F6), tab Koneksi Fonnte, & menyimpannya', async () => {
     vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
     vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
       if (path === '/api/follow-up-templates' && options?.method === 'PUT') return { saved: true }

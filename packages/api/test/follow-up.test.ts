@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createApiWithEnv,
   createFakeState,
@@ -68,7 +68,9 @@ async function setup() {
   )
   state.orderFollowUpMarks.push({ order_id: 'KM-1', slot: 1, used_at: '2026-11-14T04:00:00.000Z', used_by: 'user-admin', used_by_name: 'Admin Satu' })
 
-  const env = await createTestEnv()
+  const env = await createTestEnv({
+    INTEGRATION_ENCRYPTION_KEY: btoa('0123456789abcdef0123456789abcdef'),
+  })
   const api = createApiWithEnv(env, state)
   const admin = await loginAndGetToken(api, 'admin1')
   const pimpro = await loginAndGetToken(api, 'pimpro1')
@@ -221,5 +223,135 @@ describe('A76: template per produk x jenis acara', () => {
       slots: { '1': 'Halo' },
     })
     expect(forbidden.status).toBe(403)
+  })
+})
+
+describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('mendukung 6 slot (F1-F6), override per Advertiser -> fallback Default, Sesi - 1, & lookup Kalender Event', async () => {
+    const ctx = await setup()
+    ctx.state.eventCalendar.push({
+      id: 'ev-km-100',
+      product_code: 'KM',
+      category: 'Workshop',
+      event_date: '2026-12-20',
+      start_time: '10:00:00',
+      location: 'Hotel Aston Solo',
+      city: 'Solo',
+      batch: '100',
+      session_code: 'S1',
+      event_type_code: 'WS',
+    })
+
+    // Simpan template F1 & F6 khusus Advertiser 01 (slot F2 tetap fallback dari Default Produk)
+    const saveAdv = await call(ctx, ctx.admin, 'PUT', '/api/follow-up-templates', {
+      productCode: 'KM',
+      eventTypeCode: 'WS',
+      advertiserCode: '01',
+      slots: {
+        '1': 'Halo {nama} (CS Zul), jadwal {produk} Batch {batch} {sesi} tgl {tanggal} jam {jam} di {lokasi}.',
+        '6': 'Terima kasih sudah hadir di {produk} {sesi}, {nama}!',
+      },
+      labels: { '1': 'Konfirmasi Zul', '6': 'After Event' },
+    })
+    expect(saveAdv.status).toBe(200)
+
+    const res = await call(ctx, ctx.admin, 'GET', '/api/orders/KM-1/follow-up')
+    expect(res.status).toBe(200)
+    const body = await readBody<{
+      ok: true
+      data: {
+        order: { session: string | null; date_label: string | null; time_label: string | null; location: string | null; schedule_found: boolean }
+        templates: Array<{ slot: number; label: string | null; body: string; source: string }>
+      }
+    }>(res)
+
+    expect(body.data.order.session).toBe('Sesi - 1')
+    expect(body.data.order.schedule_found).toBe(true)
+    expect(body.data.order.date_label).toBe('Minggu, 20 Des 2026')
+    expect(body.data.order.time_label).toBe('10:00 WIB')
+    expect(body.data.order.location).toBe('Hotel Aston Solo')
+
+    // Slot 1 & 6 dari advertiser, slot 2 fallback dari default produk
+    expect(body.data.templates.map((t) => [t.slot, t.source])).toEqual([
+      [1, 'advertiser'],
+      [2, 'default'],
+      [6, 'advertiser'],
+    ])
+    expect(body.data.templates[0]?.label).toBe('Konfirmasi Zul')
+  })
+
+  it('menyimpan Device Token Fonnte terenkripsi, cek status /device, & kirim FU 1-klik via Fonnte', async () => {
+    const sentPayloads: Array<{ url: string; auth: string | null; body: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const headers = new Headers(init?.headers)
+        const bodyText = typeof init?.body === 'string' ? init.body : ''
+        sentPayloads.push({ url, auth: headers.get('authorization'), body: bodyText })
+        if (url.endsWith('/device')) {
+          return new Response(
+            JSON.stringify({
+              status: true,
+              device: '6281111222233',
+              name: 'CS Zul Fonnte',
+              device_status: 'connect',
+              quota: '950',
+              package: 'Super',
+              expired: '2027-01-01',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify({ status: true, id: ['fnt-msg-99'] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+
+    const ctx = await setup()
+    // Simpan Device Token untuk Advertiser 01 (Zul)
+    const saveDev = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+      scope_type: 'advertiser',
+      advertiser_code: '01',
+      label: 'WA CS Zul',
+      fonnte_token: 'secret-token-zul-123',
+    })
+    expect(saveDev.status).toBe(200)
+    const devBody = await readBody<{ ok: true; data: { device: { id: string; has_token: boolean } } }>(saveDev)
+    expect(devBody.data.device.has_token).toBe(true)
+    // Token mentah tidak pernah disimpan plaintext di DB
+    expect(ctx.state.waFuDevices[0]?.['fonnte_token_encrypted']).not.toBe('secret-token-zul-123')
+
+    // Cek koneksi /device
+    const verifyRes = await call(ctx, ctx.admin, 'POST', `/api/follow-up/devices/${devBody.data.device.id}/verify`)
+    expect(verifyRes.status).toBe(200)
+    const verified = await readBody<{ ok: true; data: { device: { device_status: string; device_number: string } } }>(verifyRes)
+    expect(verified.data.device.device_status).toBe('connect')
+    expect(verified.data.device.device_number).toBe('6281111222233')
+
+    // Kirim 1-klik FU slot 2 untuk order KM-1 via Fonnte
+    const sendRes = await call(ctx, ctx.admin, 'POST', '/api/orders/KM-1/follow-up/send', { slot: 2 })
+    expect(sendRes.status).toBe(200)
+    const sendBody = await readBody<{
+      ok: true
+      data: { sent: boolean; dispatch: { status: string; fonnte_message_id: string }; mark: { slot: number } }
+    }>(sendRes)
+    expect(sendBody.data.sent).toBe(true)
+    expect(sendBody.data.dispatch.fonnte_message_id).toBe('fnt-msg-99')
+    expect(sendBody.data.mark.slot).toBe(2)
+
+    // Verifikasi Fonnte menerima token terdekripsi, typing=true, & teks "Sesi - 1"
+    const sendCall = sentPayloads.find((p) => p.url.endsWith('/send'))
+    expect(sendCall?.auth).toBe('secret-token-zul-123')
+    const params = new URLSearchParams(sendCall?.body ?? '')
+    expect(params.get('target')).toBe('6281234567890')
+    expect(params.get('typing')).toBe('true')
+    expect(params.get('message')).toContain('Sesi - 1')
   })
 })

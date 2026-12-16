@@ -1,13 +1,10 @@
 /**
- * Aturan murni Follow Up Manual (A76).
+ * Aturan murni Follow Up WhatsApp (F1-F6 — Manual & Fonnte Gateway).
  *
- * Fitur ini TIDAK memakai gateway: operator membuka WhatsApp miliknya sendiri
- * lewat `api.whatsapp.com/send`, lalu pesan masih bisa diedit di WhatsApp sebelum
- * dikirim. Karena itu di sini hanya ada aturan teks, nomor, dan URL — tidak ada
- * pemanggilan jaringan.
- *
- * Template disimpan apa adanya. Validasi placeholder dilakukan SEBELUM disimpan
- * supaya salah ketik seperti `{lead}` tidak terkirim sebagai teks mentah.
+ * Mendukung:
+ *   - 6 slot template (`F1`–`F6`) per Produk × Jenis Acara × Advertiser (dengan fallback Default Produk);
+ *   - Placeholder dinamis dari data Order (jadwal efektif A58) + Kalender Event (`tanggal`, `jam`, `lokasi`, `jadwal`);
+ *   - Format `{sesi}` yang selalu jelas untuk peserta (`Sesi - 1`, `Sesi - 2`, dst.).
  */
 export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   'nama',
@@ -18,11 +15,19 @@ export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   'batch',
   'sesi',
   'kota',
+  'tanggal',
+  'jam',
+  'lokasi',
+  'jadwal',
+  'nominal',
   'link',
 ] as const
 
-export const FOLLOW_UP_SLOTS = [1, 2, 3, 4] as const
+export const FOLLOW_UP_SCHEDULE_PLACEHOLDERS = ['tanggal', 'jam', 'lokasi', 'jadwal'] as const
+
+export const FOLLOW_UP_SLOTS = [1, 2, 3, 4, 5, 6] as const
 export const FOLLOW_UP_TEMPLATE_MAX_LENGTH = 2000
+export const FOLLOW_UP_LABEL_MAX_LENGTH = 60
 
 /** WhatsApp membuka tautan ini sebagai chat baru; pesan belum terkirim. */
 export const WHATSAPP_SEND_BASE = 'https://api.whatsapp.com/send'
@@ -35,6 +40,53 @@ export function isFollowUpSlot(value: unknown): value is FollowUpSlot {
   return typeof value === 'number' && (FOLLOW_UP_SLOTS as readonly number[]).includes(value)
 }
 
+/**
+ * Format kode/label sesi menjadi teks yang jelas bagi peserta:
+ *   - `S1`, `s1`, `1`, `01`, `Sesi 1`, `Sesi - 1` -> `Sesi - 1`
+ *   - `S2`, `2`, `Sesi 2` -> `Sesi - 2`
+ *   - `Pagi`, `Sesi Pagi` -> `Sesi - Pagi`
+ * Idempotent: `Sesi - 1` tetap `Sesi - 1`.
+ */
+export function formatFollowUpSessionLabel(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '') return ''
+
+  const numericMatch = /^(?:sesi[\s\-:]*|s[\s\-:]*)?0*(\d+)$/i.exec(trimmed)
+  if (numericMatch) {
+    return `Sesi - ${numericMatch[1]}`
+  }
+
+  const namedMatch = /^sesi[\s\-:]*(.+)$/i.exec(trimmed)
+  if (namedMatch && namedMatch[1]) {
+    return `Sesi - ${namedMatch[1].trim()}`
+  }
+
+  return `Sesi - ${trimmed}`
+}
+
+/** Format nominal tagihan order menjadi Rupiah Indonesia (mis. `Rp 149.000`). */
+export function formatFollowUpNominal(amount: number | string | null | undefined): string {
+  if (amount === null || amount === undefined || amount === '') return ''
+  const num = typeof amount === 'number' ? amount : Number(amount)
+  if (!Number.isFinite(num) || num <= 0) return ''
+  const rounded = Math.round(num)
+  const formatted = String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return `Rp ${formatted}`
+}
+
+/** Gabungkan tanggal, jam, dan lokasi acara menjadi satu ringkasan `{jadwal}` siap baca. */
+export function formatFollowUpScheduleSummary(parts: {
+  dateLabel?: string | null
+  timeLabel?: string | null
+  location?: string | null
+}): string {
+  const datePart = (parts.dateLabel ?? '').trim()
+  const timePart = (parts.timeLabel ?? '').trim()
+  const locPart = (parts.location ?? '').trim()
+  const dateTime = [datePart, timePart].filter(Boolean).join(', ')
+  return [dateTime, locPart].filter(Boolean).join(' — ')
+}
+
 /** Placeholder yang muncul di teks, termasuk yang tidak dikenal. */
 export function listFollowUpPlaceholders(content: string): string[] {
   const found = new Set<string>()
@@ -43,6 +95,12 @@ export function listFollowUpPlaceholders(content: string): string[] {
     if (name !== undefined) found.add(name)
   }
   return [...found]
+}
+
+/** Apakah template membutuhkan data jadwal dari `event_calendar` (`{tanggal}`, `{jam}`, `{lokasi}`, `{jadwal}`). */
+export function templateUsesSchedulePlaceholders(content: string): boolean {
+  const scheduleSet = new Set<string>(FOLLOW_UP_SCHEDULE_PLACEHOLDERS)
+  return listFollowUpPlaceholders(content).some((name) => scheduleSet.has(name))
 }
 
 export type FollowUpTemplateValidation =
@@ -67,8 +125,6 @@ export function validateFollowUpTemplate(content: string): FollowUpTemplateValid
     }
   }
 
-  // Kurung kurawal yang tidak membentuk placeholder sah juga ditolak: teks itu
-  // akan terkirim apa adanya dan terlihat seperti kesalahan sistem.
   const withoutPlaceholders = text.replace(/\{\s*[a-zA-Z0-9_]+\s*\}/g, '')
   if (withoutPlaceholders.includes('{') || withoutPlaceholders.includes('}')) {
     return { ok: false, message: 'Ada kurung kurawal yang tidak membentuk placeholder yang sah.' }
@@ -78,31 +134,28 @@ export function validateFollowUpTemplate(content: string): FollowUpTemplateValid
 }
 
 /**
- * Ganti seluruh placeholder yang dikenal. Nilai kosong/hilang menjadi string
- * kosong — dipakai untuk `{link}` pada order OTS yang memang tidak punya tiket.
+ * Ganti seluruh placeholder yang dikenal. `{sesi}` selalu dinormalisasi ke format
+ * jelas `Sesi - 1` / `Sesi - 2`. Nilai kosong/hilang menjadi string kosong.
  */
 export function renderFollowUpTemplate(content: string, values: FollowUpTemplateValues): string {
   const known = new Set<string>(FOLLOW_UP_TEMPLATE_PLACEHOLDERS)
   return content.replace(/\{\s*([a-zA-Z0-9_]+)\s*\}/g, (whole, name: string) => {
     if (!known.has(name)) return whole
     const value = values[name as FollowUpPlaceholder]
-    return value === undefined || value === null ? '' : String(value)
+    if (value === undefined || value === null) return ''
+    if (name === 'sesi') return formatFollowUpSessionLabel(String(value))
+    return String(value)
   })
 }
 
 /**
  * Nomor WhatsApp Indonesia ke format internasional tanpa `+`.
- *
- * Menerima `0812…`, `812…`, `62812…`, `+62 812-…`, dengan spasi/tanda hubung.
- * Mengembalikan null bila hasilnya bukan nomor Indonesia yang wajar, supaya UI
- * bisa menonaktifkan tombol alih-alih membuka chat yang salah.
  */
 export function toWhatsAppNumber(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null
   let digits = value.replace(/\D/g, '')
   if (digits === '') return null
 
-  // Awalan internasional `00` (mis. 0062…) diperlakukan sama seperti `62`.
   if (digits.startsWith('00')) digits = digits.slice(2)
 
   if (digits.startsWith('62')) {
@@ -121,6 +174,5 @@ export function toWhatsAppNumber(value: string | null | undefined): string | nul
 /** URL chat baru WhatsApp; pesan belum terkirim dan masih bisa diedit di WhatsApp. */
 export function whatsAppSendUrl(phone: string, message: string): string {
   const base = `${WHATSAPP_SEND_BASE}?phone=${encodeURIComponent(phone)}`
-  // Slot tanpa template tetap membuka chat kosong (tanpa parameter text).
   return message.trim() === '' ? base : `${base}&text=${encodeURIComponent(message)}`
 }

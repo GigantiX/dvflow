@@ -45,12 +45,22 @@ export async function sendWhatsAppMessage(
   token: string,
   target: string,
   message: string,
-  options: { inboxId?: string } = {},
+  options: { inboxId?: string; typing?: boolean; duration?: number; delay?: string } = {},
 ): Promise<FonnteSendResult> {
   const base = (env.WA_FONNTE_BASE_URL ?? 'https://api.fonnte.com').replace(/\/$/, '')
   const body = new URLSearchParams({ target, message, countryCode: '62' })
   // A82: `inboxid` membuat balasan Citta tampil sebagai balasan pesan aslinya.
   if (options.inboxId !== undefined && options.inboxId !== '') body.set('inboxid', options.inboxId)
+  if (options.typing === true) {
+    body.set('typing', 'true')
+    if (typeof options.duration === 'number' && options.duration > 0) {
+      body.set('duration', String(Math.min(10, Math.round(options.duration))))
+    }
+  }
+  // Sesuai Fonnte Documentation.md §2.1: parameter `delay` wajib bertipe String (mis. "5-15").
+  if (typeof options.delay === 'string' && options.delay.trim() !== '') {
+    body.set('delay', options.delay.trim())
+  }
 
   let response: Response
   try {

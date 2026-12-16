@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   FOLLOW_UP_SLOTS,
+  formatFollowUpSessionLabel,
   renderFollowUpTemplate,
+  templateUsesSchedulePlaceholders,
   whatsAppSendUrl,
   type FollowUpTemplateValues,
 } from '@dvflow/shared'
@@ -11,21 +13,22 @@ import { formatDateTime, formatText } from '../../lib/format'
 import {
   fetchFollowUpContext,
   markFollowUpSlot,
+  sendFollowUpViaFonnte,
   type FollowUpContext,
 } from '../../lib/follow-up'
 import type { FollowUpTarget } from '../../lib/useFollowUpActions'
+import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Modal } from '../../ui/Overlay'
 import { useToast } from '../../ui/Toast'
 import { cn } from '../../ui/cn'
 
 /**
- * Follow Up Manual via WhatsApp (A76).
+ * Modal Follow Up WhatsApp (6 slot F1–F6).
  *
- * Alurnya sengaja pendek: klik F1-F4 → preview → Kirim. Aplikasi TIDAK mengirim
- * pesan; tombol Kirim membuka `api.whatsapp.com/send` milik operator sehingga
- * pesan masih bisa diedit di WhatsApp. Warna hijau menandai bubble yang sudah
- * pernah dipakai untuk order ini (penanda, bukan riwayat).
+ * Mendukung 2 jalur:
+ *   1. Kirim 1-Klik via Fonnte langsung dari Apps (bila Device Token Fonnte aktif terhubung);
+ *   2. Cadangan buka WhatsApp manual (`api.whatsapp.com/send`).
  */
 export function FollowUpModal({
   order,
@@ -35,7 +38,6 @@ export function FollowUpModal({
 }: {
   order: FollowUpTarget | null
   onClose: () => void
-  /** Dipakai kartu HP: buka langsung ke preview slot yang diketuk. */
   initialSlot?: number | null
   onMarked?: (slot: number) => void
 }) {
@@ -44,7 +46,8 @@ export function FollowUpModal({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
-  const [sending, setSending] = useState(false)
+  const [sendingManual, setSendingManual] = useState(false)
+  const [sendingFonnte, setSendingFonnte] = useState(false)
 
   useEffect(() => {
     setData(null)
@@ -65,8 +68,12 @@ export function FollowUpModal({
       .catch((failure: unknown) => {
         if (!cancelled) setError(failure instanceof ApiError ? failure.message : 'Gagal memuat data follow up.')
       })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [order?.order_id, initialSlot])
 
   const values = useMemo<FollowUpTemplateValues>(() => {
@@ -79,9 +86,13 @@ export function FollowUpModal({
       pengiklan: info?.advertiser_name ?? order.advertiser_name ?? '',
       jenis: data?.event_type?.name ?? info?.event_type ?? order.event_type ?? '',
       batch: info?.batch ?? order.batch ?? '',
-      sesi: info?.session ?? order.session ?? '',
+      sesi: formatFollowUpSessionLabel(info?.session ?? order.session ?? ''),
       kota: info?.city ?? order.city ?? '',
-      // OTS tidak punya tiket/link online.
+      tanggal: info?.date_label ?? '',
+      jam: info?.time_label ?? '',
+      lokasi: info?.location ?? '',
+      jadwal: info?.schedule_summary ?? '',
+      nominal: info?.nominal ?? '',
       link: info?.is_ots === true ? '' : participantAccessUrl(order.order_id),
     }
   }, [order, data])
@@ -91,10 +102,20 @@ export function FollowUpModal({
   const preview = selectedTemplate === null ? '' : renderFollowUpTemplate(selectedTemplate.body, values)
   const phone = data?.order.phone_wa ?? null
   const usedSlots = new Set((data?.marks ?? []).map((mark) => mark.slot))
+  const fonnteDevice = data?.fonnte_device ?? null
+  const missingScheduleWarning =
+    selectedTemplate !== null &&
+    templateUsesSchedulePlaceholders(selectedTemplate.body) &&
+    data?.order.schedule_found === false
 
-  async function send(): Promise<void> {
+  const slotDispatches = useMemo(
+    () => (data?.dispatches ?? []).filter((d) => selected !== null && d.slot === selected).slice(0, 3),
+    [data?.dispatches, selected],
+  )
+
+  async function sendManual(): Promise<void> {
     if (order === null || selected === null || phone === null || preview.trim() === '') return
-    setSending(true)
+    setSendingManual(true)
     try {
       const opened = window.open(whatsAppSendUrl(phone, preview), '_blank', 'noopener,noreferrer')
       if (opened === null) {
@@ -103,39 +124,103 @@ export function FollowUpModal({
       }
 
       const mark = await markFollowUpSlot(order.order_id, selected)
-      setData((current) => current === null ? current : {
-        ...current,
-        marks: [...current.marks.filter((item) => item.slot !== mark.slot), {
-          slot: mark.slot,
-          used_at: mark.used_at,
-          used_by_name: mark.used_by_name,
-        }],
-      })
+      setData((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              marks: [
+                ...current.marks.filter((item) => item.slot !== mark.slot),
+                { slot: mark.slot, used_at: mark.used_at, used_by_name: mark.used_by_name },
+              ],
+            },
+      )
       onMarked?.(mark.slot)
       toast.show('WhatsApp dibuka. Pesan masih bisa diedit sebelum dikirim.', 'success')
     } catch (failure) {
       toast.show(failure instanceof ApiError ? failure.message : 'Gagal menandai follow up.', 'danger')
     } finally {
-      setSending(false)
+      setSendingManual(false)
     }
   }
+
+  async function sendFonnte(): Promise<void> {
+    if (order === null || selected === null || phone === null || preview.trim() === '') return
+    setSendingFonnte(true)
+    try {
+      const res = await sendFollowUpViaFonnte(order.order_id, { slot: selected, message: preview })
+      setData((current) => {
+        if (current === null) return current
+        const nextMarks =
+          res.mark !== null
+            ? [
+                ...current.marks.filter((item) => item.slot !== res.mark!.slot),
+                {
+                  slot: res.mark.slot,
+                  used_at: res.mark.used_at,
+                  used_by_name: res.mark.used_by_name,
+                },
+              ]
+            : current.marks
+        return {
+          ...current,
+          marks: nextMarks,
+          dispatches: [res.dispatch, ...(current.dispatches ?? [])],
+        }
+      })
+      if (res.sent && res.mark) {
+        onMarked?.(res.mark.slot)
+        toast.show(`F${selected} berhasil dikirim via Fonnte (${res.device.label}).`, 'success')
+      } else {
+        toast.show(`Gagal kirim via Fonnte: ${res.error ?? 'error tidak diketahui'}`, 'danger')
+      }
+    } catch (failure) {
+      toast.show(failure instanceof ApiError ? failure.message : 'Gagal mengirim pesan via Fonnte.', 'danger')
+    } finally {
+      setSendingFonnte(false)
+    }
+  }
+
+  const canSend = selected !== null && phone !== null && preview.trim() !== ''
 
   return (
     <Modal
       open={order !== null}
       title={order === null ? 'Follow Up' : `Follow Up · ${formatText(order.name)}`}
+      size="lg"
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>Tutup</Button>
-          <Button
-            variant="primary"
-            loading={sending}
-            disabled={selected === null || phone === null || preview.trim() === ''}
-            onClick={() => void send()}
-          >
-            Kirim
-          </Button>
+          {fonnteDevice ? (
+            <>
+              <Button
+                variant="secondary"
+                loading={sendingManual}
+                disabled={!canSend || sendingFonnte}
+                onClick={() => void sendManual()}
+              >
+                Buka WA Manual
+              </Button>
+              <Button
+                variant="primary"
+                loading={sendingFonnte}
+                disabled={!canSend || sendingManual}
+                onClick={() => void sendFonnte()}
+              >
+                Kirim via Fonnte
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="primary"
+              loading={sendingManual}
+              disabled={!canSend}
+              onClick={() => void sendManual()}
+            >
+              Kirim
+            </Button>
+          )}
         </>
       }
     >
@@ -149,12 +234,29 @@ export function FollowUpModal({
               <span className="font-semibold text-ink">{formatText(data.order.product_name)}</span>
               {' · '}
               {data.event_type === null ? 'Jenis acara tidak dikenali' : data.event_type.name}
+              {data.order.batch ? ` · Batch ${data.order.batch}` : ''}
+              {values.sesi ? ` · ${values.sesi}` : ''}
+              {data.order.city ? ` · ${data.order.city}` : ''}
               {data.order.is_ots ? ' · OTS (tanpa link tiket)' : ''}
             </p>
+            {data.order.schedule_summary ? (
+              <p className="mt-0.5 text-ink">
+                Jadwal: <strong>{data.order.schedule_summary}</strong>
+              </p>
+            ) : null}
             <p className="mt-0.5">
-              Nomor WA: <span className="font-mono">{phone ?? formatText(data.order.phone)}</span>
+              Nomor WA: <span className="font-mono text-ink">{phone ?? formatText(data.order.phone)}</span>
               {phone === null ? ' — nomor tidak valid untuk WhatsApp' : ''}
             </p>
+            {fonnteDevice ? (
+              <p className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span>Pengirim Fonnte:</span>
+                <Badge tone={fonnteDevice.device_status === 'connect' ? 'success' : 'warning'}>
+                  {fonnteDevice.label}
+                  {fonnteDevice.device_number ? ` (${fonnteDevice.device_number})` : ''}
+                </Badge>
+              </p>
+            ) : null}
           </div>
 
           {data.event_type === null ? (
@@ -166,12 +268,15 @@ export function FollowUpModal({
           {data.event_type !== null && templates.length === 0 ? (
             <p className="text-[13px] text-ink-soft">
               Belum ada template untuk produk ini pada jenis acara tersebut.{' '}
-              <a className="font-semibold text-primary hover:underline" href="/template-follow-up">Atur di Template Follow Up</a>.
+              <a className="font-semibold text-primary hover:underline" href="/template-follow-up">
+                Atur di Template Follow Up
+              </a>
+              .
             </p>
           ) : null}
 
           {templates.length === 0 ? null : (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
               {FOLLOW_UP_SLOTS.map((slot) => {
                 const template = templates.find((item) => item.slot === slot)
                 if (template === undefined) return null
@@ -181,33 +286,72 @@ export function FollowUpModal({
                     key={slot}
                     type="button"
                     onClick={() => setSelected(slot)}
-                    title={used ? 'Sudah pernah dipakai untuk order ini' : 'Belum dipakai'}
+                    title={template.label ? `F${slot}: ${template.label}` : used ? 'Sudah pernah dipakai' : 'Belum dipakai'}
                     className={cn(
-                      'rounded-md border px-2 py-3 text-[13px] font-semibold transition-colors',
+                      'flex flex-col items-center justify-center rounded-md border px-2 py-2.5 text-[13px] font-semibold transition-colors',
                       used
                         ? 'border-success/40 bg-success-soft text-success'
                         : 'border-line bg-card text-ink hover:bg-soft',
                       selected === slot && 'ring-2 ring-primary ring-offset-1',
                     )}
                   >
-                    F{slot}
-                    {used ? <span aria-hidden="true"> ✓</span> : null}
+                    <span>
+                      F{slot}
+                      {used ? <span aria-hidden="true"> ✓</span> : null}
+                    </span>
+                    {template.label ? (
+                      <span className="mt-0.5 max-w-full truncate text-[10px] font-normal opacity-80">
+                        {template.label}
+                      </span>
+                    ) : null}
                   </button>
                 )
               })}
             </div>
           )}
 
+          {missingScheduleWarning ? (
+            <div className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+              Jadwal batch/sesi ini belum ditemukan di Kalender Event, sehingga placeholder tanggal/jam/lokasi masih kosong.
+              Lengkapi di Kalender Event atau cek preview sebelum mengirim.
+            </div>
+          ) : null}
+
           {selectedTemplate === null ? (
-            <p className="text-[12px] text-ink-soft">Pilih F1–F4 untuk melihat preview pesan.</p>
+            <p className="text-[12px] text-ink-soft">Pilih F1–F6 untuk melihat preview pesan.</p>
           ) : (
             <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">Preview F{selected}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+                  Preview F{selected}
+                  {selectedTemplate.label ? ` · ${selectedTemplate.label}` : ''}
+                </span>
+                {selectedTemplate.source === 'advertiser' ? (
+                  <Badge tone="primary">Template Pengiklan</Badge>
+                ) : (
+                  <Badge tone="neutral">Default Produk</Badge>
+                )}
+              </div>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-page p-3 font-sans text-[13px] text-ink">
                 {preview}
               </pre>
             </div>
           )}
+
+          {slotDispatches.length > 0 ? (
+            <div className="flex flex-col gap-1 rounded-md border border-line bg-soft/30 px-3 py-2 text-[11px] text-ink-soft">
+              <span className="font-semibold text-ink">Riwayat Kirim Fonnte (F{selected}):</span>
+              {slotDispatches.map((d) => (
+                <div key={d.id} className="flex flex-wrap items-center justify-between gap-1">
+                  <span>
+                    {d.status === 'sent' ? 'Terkirim' : `Gagal (${d.error ?? '-'})`}
+                    {d.sent_by_name ? ` oleh ${d.sent_by_name}` : ''}
+                  </span>
+                  <span>{formatDateTime(d.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           {data.template_updated === null ? null : (
             <p className="text-[11px] text-ink-soft">

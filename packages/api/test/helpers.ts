@@ -169,6 +169,8 @@ export type FakeState = {
   lpCtaBatches: Array<Record<string, unknown>>
   lpCtaSessions: Array<Record<string, unknown>>
   lpCtaSettings: Array<Record<string, unknown>>
+  waFuDevices: Array<Record<string, unknown>>
+  followUpDispatches: Array<Record<string, unknown>>
   /** Semua panggilan RPC, untuk memastikan handler tidak melewati database. */
   rpcCalls: Array<{ name: string; args: Record<string, unknown> }>
 }
@@ -232,6 +234,8 @@ export function createFakeState(
     lpCtaBatches: [],
     lpCtaSessions: [],
     lpCtaSettings: [{ id: 'default', default_template_key: 'card-clean', default_theme_mode: 'light', updated_by: null, updated_at: '2026-10-13T08:00:00Z' }],
+    waFuDevices: [],
+    followUpDispatches: [],
     rpcCalls: [],
   }
 }
@@ -348,25 +352,38 @@ export function createFakeDb(state: FakeState): Db {
               : false
         return used as T
       }
-      if (name === 'save_follow_up_templates') {
-        // A76: simpan 4 slot; body kosong menghapus baris.
+      if (name === 'save_follow_up_templates' || name === 'save_follow_up_templates_v2') {
         const productCode = String(args['p_product_code'] ?? '').trim().toUpperCase()
         const eventCode = String(args['p_event_type_code'] ?? '').trim().toUpperCase()
+        const advCode = String(args['p_advertiser_code'] ?? '').trim().toUpperCase()
         const product = state.config.products.find(row => String(row['code'] ?? '').toUpperCase() === productCode)
         const event = state.config.eventTypes.find(row => String(row['code'] ?? '').toUpperCase() === eventCode)
         if (!product || !event) throw new DbError('DF011', 'fake: product/event type tidak dikenal')
+        const adv = advCode !== ''
+          ? state.config.advertisers.find(row => String(row['code'] ?? '').toUpperCase() === advCode)
+          : undefined
+        if (advCode !== '' && !adv) throw new DbError('DF011', 'fake: advertiser tidak dikenal')
+        const targetAdvId = adv ? adv['id'] : null
         const slots = (args['p_slots'] ?? {}) as Record<string, unknown>
+        const labels = (args['p_labels'] ?? {}) as Record<string, unknown>
         const now = new Date().toISOString()
-        for (let slot = 1; slot <= 4; slot += 1) {
+        for (let slot = 1; slot <= 6; slot += 1) {
+          if (!(String(slot) in slots)) continue
           const body = String(slots[String(slot)] ?? '').trim()
+          const label = String(labels[String(slot)] ?? '').trim() || null
           state.followUpTemplates = state.followUpTemplates.filter(row => !(
-            row['product_id'] === product['id'] && row['event_type_id'] === event['id'] && Number(row['slot']) === slot
+            row['product_id'] === product['id']
+            && row['event_type_id'] === event['id']
+            && (row['advertiser_id'] ?? null) === targetAdvId
+            && Number(row['slot']) === slot
           ))
           if (body !== '') {
             state.followUpTemplates.push({
               product_id: product['id'],
               event_type_id: event['id'],
+              advertiser_id: targetAdvId,
               slot,
+              label,
               body,
               updated_by: args['p_actor'],
               updated_at: now,
@@ -388,7 +405,7 @@ export function createFakeDb(state: FakeState): Db {
           || state.userProductAccess.some(row => row['user_id'] === actor.id && String(row['product_code'] ?? '').toUpperCase() === code)
         )
         if (!allowed) throw new DbError('DF006', 'fake: FORBIDDEN')
-        if (!Number.isInteger(slot) || slot < 1 || slot > 4) throw new DbError('DF011', 'fake: slot tidak valid')
+        if (!Number.isInteger(slot) || slot < 1 || slot > 6) throw new DbError('DF011', 'fake: slot tidak valid')
         const usedAt = new Date().toISOString()
         state.orderFollowUpMarks = state.orderFollowUpMarks.filter(row => !(row['order_id'] === orderId && Number(row['slot']) === slot))
         state.orderFollowUpMarks.push({
@@ -1678,6 +1695,10 @@ function rowsOf(state: FakeState, table: string): Array<Record<string, unknown>>
       return state.lpCtaSessions
     case 'lp_cta_settings':
       return state.lpCtaSettings
+    case 'wa_fu_devices':
+      return state.waFuDevices
+    case 'follow_up_dispatches':
+      return state.followUpDispatches
     default:
       throw new Error(`tabel tidak dikenal di tiruan: ${table}`)
   }
