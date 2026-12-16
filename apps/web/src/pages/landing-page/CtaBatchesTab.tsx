@@ -54,6 +54,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
 
   // Langkah 2: Modal input Nama CTA Section (grup) sebelum masuk editor
   const [createModalOpen, setCreateModalOpen] = useState(false)
+  const [createManualOnly, setCreateManualOnly] = useState(false)
   const [newSectionName, setNewSectionName] = useState('')
   const [newSectionAdvCode, setNewSectionAdvCode] = useState('')
 
@@ -126,7 +127,8 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     })
   }
 
-  function openCreateSectionModal() {
+  function openCreateSectionModal(manualOnly = false) {
+    setCreateManualOnly(manualOnly)
     setNewSectionName('')
     setNewSectionAdvCode(lockedAdvCode ?? advertiserFilter ?? advertisers[0]?.code ?? '')
     setCreateModalOpen(true)
@@ -136,7 +138,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     const trimmedName = newSectionName.trim()
     if (!trimmedName) return
     const allVisible = showOtherEvents ? [...matchedEvents, ...otherEvents] : matchedEvents
-    const pickedEvents = allVisible.filter((ev) => selectedEventIds.has(ev.id))
+    const pickedEvents = createManualOnly ? [] : allVisible.filter((ev) => selectedEventIds.has(ev.id))
     setCreatePrefill({
       name: trimmedName,
       advertiserCode: newSectionAdvCode || lockedAdvCode || advertisers[0]?.code || '',
@@ -242,7 +244,10 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             <Button variant="secondary" size="sm" disabled={calendarLoading} onClick={() => void handleCheckCalendar()}>
               {calendarLoading ? 'Mengecek Kalender…' : 'Cek Kalender Event'}
             </Button>
-            <Button variant="primary" size="sm" onClick={openCreateSectionModal}>
+            <Button variant="secondary" size="sm" onClick={() => openCreateSectionModal(true)}>
+              + Buat Manual
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openCreateSectionModal(false)}>
               + Buat CTA Section{selectedEventIds.size > 0 ? ` (${selectedEventIds.size} Jadwal)` : ''}
             </Button>
           </div>
@@ -274,7 +279,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             ) : visibleCalendarEvents.length === 0 ? (
               <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line bg-card p-4 text-center text-[12px] text-ink-soft">
                 <p>Belum ada jadwal mendatang yang tersedia di Kalender Event.</p>
-                <Button variant="primary" size="sm" onClick={openCreateSectionModal}>
+                <Button variant="primary" size="sm" onClick={() => openCreateSectionModal(true)}>
                   + Buat CTA Section Manual
                 </Button>
               </div>
@@ -521,7 +526,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
               disabled={!newSectionName.trim()}
               onClick={confirmCreateSectionName}
             >
-              {selectedEventIds.size > 0
+              {!createManualOnly && selectedEventIds.size > 0
                 ? `Lanjut Susun ${selectedEventIds.size} Jadwal →`
                 : 'Lanjut Isi Jadwal Manual →'}
             </Button>
@@ -561,9 +566,9 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
             />
           )}
           <div className="rounded bg-soft px-3 py-2 text-[12px] text-ink-soft">
-            {selectedEventIds.size > 0
-              ? `${selectedEventIds.size} jadwal dari hasil Cek Kalender Event akan otomatis masuk ke grup ini.`
-              : 'Belum ada jadwal dipilih dari kalender — Anda bisa mengisi jadwal secara manual atau cek kalender di langkah berikutnya.'}
+            {!createManualOnly && selectedEventIds.size > 0
+              ? `${selectedEventIds.size} jadwal dari hasil Cek Kalender Event akan otomatis masuk ke grup ini (tetap bisa ditambah jadwal manual di dalam editor).`
+              : 'Mode manual: 1 kontainer jadwal manual langsung siap diisi (tetap bisa tambah jadwal manual lain atau ambil dari kalender di langkah berikutnya).'}
           </div>
         </div>
       </Modal>
