@@ -303,8 +303,10 @@ export function renameLpMedia(id: string, title: string): Promise<{ asset: LpMed
   return authorizedRequest<{ asset: LpMediaItem }>(`/api/lp/media/${id}`, { method: 'PATCH', body: { title } })
 }
 
-export function deleteLpMedia(id: string): Promise<{ deleted: boolean; id: string }> {
-  return authorizedRequest<{ deleted: boolean; id: string }>(`/api/lp/media/${id}`, { method: 'DELETE' })
+export function deleteLpMedia(id: string): Promise<{ deleted: boolean; id: string; affected_lp_count?: number }> {
+  return authorizedRequest<{ deleted: boolean; id: string; affected_lp_count?: number }>(`/api/lp/media/${id}`, {
+    method: 'DELETE',
+  })
 }
 
 export function formatBytes(bytes: number): string {

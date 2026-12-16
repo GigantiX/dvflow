@@ -208,6 +208,14 @@ export type LpImageConfig = {
   meta_description?: string | null
 }
 
+export type LpMediaUsageRef = {
+  id: string
+  title: string
+  advertiser_code: string
+  slug: string
+  status: LpStatus
+}
+
 export type LpMediaAsset = {
   id: string
   r2_key: string
@@ -223,6 +231,7 @@ export type LpMediaAsset = {
   uploader_name: string | null
   uploader_username: string | null
   usage_count: number
+  used_by?: LpMediaUsageRef[]
   created_at: string
 }
 

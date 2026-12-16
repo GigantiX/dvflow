@@ -211,7 +211,7 @@ describe('Landing Page & R2 Media Library API', () => {
     expect((await call(adv02Token, 'DELETE', `/api/lp/media/${body1.data.asset.id}`)).status).toBe(403)
   })
 
-  it('publish LP Gambar + Pixel ke lp.divination.my.id/<kode>/<slug>, proteksi hapus gambar, ganti slug atomik, dan unpublish', async () => {
+  it('publish LP Gambar + Pixel ke lp.divination.my.id/<kode>/<slug>, info pemakaian & hapus gambar terpakai, ganti slug atomik, dan unpublish', async () => {
     const gh = createMockGitHubFetch()
     vi.stubGlobal('fetch', gh.fetchMock)
     const { api, r2, call, adv01Token, adv02Token, manajerToken } = await setup()
@@ -270,10 +270,26 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(committedHtml.indexOf(img1.r2_key)).toBeLessThan(committedHtml.indexOf(img2.r2_key))
     expect(committedHtml).toContain('fbq("track","PageView")')
 
-    // Gambar yang dipakai LP tidak boleh dihapus (bahkan oleh Manajer)
-    const delBlocked = await call(manajerToken, 'DELETE', `/api/lp/media/${img1.id}`)
-    expect(delBlocked.status).toBe(409)
-    expect(r2.objects.has(img1.r2_key)).toBe(true)
+    // Daftar media melaporkan daftar LP yang memakai img1 (untuk modal konfirmasi hapus)
+    const mediaListBefore = await readBody<{
+      data: { items: Array<{ id: string; usage_count: number; used_by?: Array<{ id: string; slug: string; advertiser_code: string; status: string }> }> }
+    }>(await call(manajerToken, 'GET', '/api/lp/media'))
+    const img1Item = mediaListBefore.data.items.find((m) => m.id === img1.id)
+    expect(img1Item?.usage_count).toBe(1)
+    expect(img1Item?.used_by).toEqual([
+      expect.objectContaining({ id: created.id, advertiser_code: '01', slug: 'shopee-jakarta', status: 'published' }),
+    ])
+
+    // Gambar yang masih dipakai LP tetap boleh dihapus dan membersihkan referensi pada LP terkait
+    const delUsedRes = await call(manajerToken, 'DELETE', `/api/lp/media/${img1.id}`)
+    expect(delUsedRes.status).toBe(200)
+    const delUsedBody = await readBody<{ data: { deleted: boolean; id: string; affected_lp_count: number } }>(delUsedRes)
+    expect(delUsedBody.data).toEqual({ deleted: true, id: img1.id, affected_lp_count: 1 })
+    expect(r2.objects.has(img1.r2_key)).toBe(false)
+    const lpAfterDel = await readBody<{ data: { page: { image_config: { items: Array<{ media_id: string }> } | null } } }>(
+      await call(manajerToken, 'GET', `/api/lp/pages/${created.id}`),
+    )
+    expect(lpAfterDel.data.page.image_config?.items.map((i) => i.media_id)).toEqual([img2.id])
 
     // Advertiser 02 boleh memakai slug sama 'shopee-jakarta' (namespace 02/shopee-jakarta) dengan mode HTML + Pixel
     const adv2Res = await call(adv02Token, 'POST', '/api/lp/pages', {
@@ -333,9 +349,9 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(gh.files.has('public/01/shopee-jakarta/index.html')).toBe(false)
     expect(gh.files.has('public/01/shopee-bandung/index.html')).toBe(true)
 
-    // Sekarang img1 tidak dipakai LP mana pun -> boleh dihapus dan objek R2 ikut terhapus
-    expect((await call(manajerToken, 'DELETE', `/api/lp/media/${img1.id}`)).status).toBe(200)
-    expect(r2.objects.has(img1.r2_key)).toBe(false)
+    // Hapus img2 yang masih dipakai LP bandung -> tetap sukses & hapus objek R2
+    expect((await call(manajerToken, 'DELETE', `/api/lp/media/${img2.id}`)).status).toBe(200)
+    expect(r2.objects.has(img2.r2_key)).toBe(false)
 
     // Unpublish menghapus file dari branch lp-pages dan mengembalikan status ke draft
     const unpub = await call(adv01Token, 'POST', `/api/lp/pages/${created.id}/unpublish`)

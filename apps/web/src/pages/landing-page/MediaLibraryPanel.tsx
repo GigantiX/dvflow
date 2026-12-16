@@ -395,7 +395,6 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
                           <Button
                             variant="ghost"
                             size="sm"
-                            disabled={asset.usage_count > 0}
                             onClick={() => setDeleting(asset)}
                           >
                             Hapus
@@ -492,14 +491,72 @@ export function MediaLibraryPanel({ mode, onPickConfirm, onPickCancel }: MediaLi
               Batal
             </Button>
             <Button variant="danger" size="sm" disabled={actionBusy} onClick={() => void confirmDelete()}>
-              {actionBusy ? 'Menghapus…' : 'Hapus Permanen'}
+              {actionBusy
+                ? 'Menghapus…'
+                : (deleting?.usage_count ?? 0) > 0
+                  ? 'Tetap Hapus Permanen'
+                  : 'Hapus Permanen'}
             </Button>
           </>
         }
       >
-        <p className="text-[13px] text-ink-soft">
-          Gambar <strong className="text-ink">{deleting?.title}</strong> akan dihapus permanen dari Galeri dan Cloudflare R2.
-        </p>
+        <div className="flex flex-col gap-3">
+          <p className="text-[13px] text-ink-soft">
+            Gambar <strong className="text-ink">{deleting?.title}</strong> akan dihapus permanen dari Galeri dan Cloudflare R2.
+          </p>
+
+          {(deleting?.usage_count ?? 0) > 0 ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-700/70 dark:bg-amber-950/30">
+              <p className="text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">
+                Sedang dipakai di {deleting?.used_by?.length || deleting?.usage_count} Landing Page:
+              </p>
+              <p className="mt-0.5 text-[11.5px] text-amber-800/90 dark:text-amber-300/90">
+                Jika tetap dihapus, gambar pada LP berikut tidak akan tampil lagi sampai kamu menggantinya.
+              </p>
+
+              {(deleting?.used_by?.length ?? 0) > 0 ? (
+                <>
+                  <ul
+                    data-testid="lp-media-delete-usage-list"
+                    className="mt-2 max-h-[252px] divide-y divide-amber-200/80 overflow-y-auto rounded-md border border-amber-200 bg-card dark:divide-amber-800/60 dark:border-amber-800/60"
+                  >
+                    {deleting?.used_by?.map((lp) => (
+                      <li
+                        key={lp.id}
+                        className="flex min-h-[36px] items-center justify-between gap-2 px-2.5 py-1.5 text-[12px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-ink" title={lp.title}>
+                            {lp.title}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-ink-muted">
+                          /{lp.advertiser_code}/{lp.slug}
+                        </span>
+                        <Badge
+                          tone={
+                            lp.status === 'published'
+                              ? 'success'
+                              : lp.status === 'archived'
+                                ? 'neutral'
+                                : 'warning'
+                          }
+                        >
+                          {lp.status === 'published' ? 'Published' : lp.status === 'archived' ? 'Arsip' : 'Draft'}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                  {(deleting?.used_by?.length ?? 0) > 7 ? (
+                    <p className="mt-1.5 text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                      Menampilkan maks. 7 baris — scroll daftar untuk melihat seluruh {deleting?.used_by?.length} LP.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </Modal>
     </div>
   )

@@ -279,4 +279,98 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     expect(screen.getByDisplayValue('Hotel Aston, Jakarta')).toBeTruthy()
     expect(screen.getByTestId('cta-live-preview-host')).toBeTruthy()
   })
+
+  it('tetap mengizinkan hapus gambar yang dipakai banyak LP dengan daftar LP scrollable maks 7 baris', async () => {
+    const usedBy = Array.from({ length: 9 }, (_, i) => ({
+      id: `lp-${i + 1}`,
+      title: `Promo Kelas ${i + 1}`,
+      advertiser_code: '01',
+      slug: `promo-kelas-${i + 1}`,
+      status: i % 3 === 0 ? 'published' : i % 3 === 1 ? 'draft' : 'archived',
+    }))
+    let deleteCalled = false
+
+    mockAuthorizedRequest.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path.startsWith('/api/lp/pages')) {
+        return {
+          pages: [],
+          counts: { active: 0, archived: 0 },
+          categories: [],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
+          cta_batches: [],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+          public_base_url: 'https://lp.divination.my.id',
+          media_base_url: 'https://cdn.divination.my.id',
+        }
+      }
+      if (path === '/api/lp/media/m-used' && opts?.method === 'DELETE') {
+        deleteCalled = true
+        return { deleted: true, id: 'm-used', affected_lp_count: 9 }
+      }
+      if (path.startsWith('/api/lp/media')) {
+        return {
+          items: deleteCalled
+            ? []
+            : [
+                {
+                  id: 'm-used',
+                  r2_key: 'media/used.webp',
+                  url: 'https://cdn.divination.my.id/media/used.webp',
+                  sha256: 'b'.repeat(64),
+                  title: 'Banner Promo Utama',
+                  original_filename: 'promo.webp',
+                  content_type: 'image/webp',
+                  size_bytes: 95_000,
+                  width: 1080,
+                  height: 1080,
+                  uploaded_by: 'u-1',
+                  uploader_name: 'Zul',
+                  uploader_username: 'zul',
+                  usage_count: 9,
+                  used_by: usedBy,
+                  created_at: '2026-12-16T00:00:00Z',
+                  can_delete: true,
+                },
+              ],
+          total: deleteCalled ? 0 : 1,
+          page: 1,
+          page_size: 40,
+          uploaders: [{ id: 'u-1', display_name: 'Zul', username: 'zul', count: 1 }],
+          can_manage_all: true,
+          media_base_url: 'https://cdn.divination.my.id',
+        }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <LandingPageHub />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Galeri Media R2' }))
+    expect(await screen.findByText('Banner Promo Utama')).toBeTruthy()
+
+    const delBtn = screen.getByRole('button', { name: 'Hapus' })
+    expect((delBtn as HTMLButtonElement).disabled).toBe(false)
+
+    fireEvent.click(delBtn)
+    expect(await screen.findByText(/Sedang dipakai di 9 Landing Page/i)).toBeTruthy()
+    const listEl = screen.getByTestId('lp-media-delete-usage-list')
+    expect(listEl.className).toContain('max-h-[252px]')
+    expect(listEl.className).toContain('overflow-y-auto')
+    expect(listEl.querySelectorAll('li')).toHaveLength(9)
+    expect(screen.getByText('Promo Kelas 1')).toBeTruthy()
+    expect(screen.getByText('/01/promo-kelas-9')).toBeTruthy()
+    expect(screen.getByText(/Menampilkan maks\. 7 baris/i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tetap Hapus Permanen' }))
+    await waitFor(() => {
+      expect(deleteCalled).toBe(true)
+    })
+  })
 })

@@ -2,8 +2,11 @@ import {
   LP_MAX_IMAGE_BYTES,
   buildLpMediaUrl,
   detectImageType,
+  type LpImageConfig,
   type LpImageContentType,
   type LpMediaAsset,
+  type LpMediaUsageRef,
+  type LpStatus,
 } from '@dvflow/shared'
 import { DbError } from '../db/types'
 import { ApiFailure } from '../http/errors'
@@ -40,20 +43,58 @@ type LpRefRow = {
   title: string
   advertiser_code: string
   slug: string
+  status?: LpStatus
+  mode?: string
+  image_config?: LpImageConfig | null
   referenced_media_ids: string[] | null
 }
 
 const MEDIA_SELECT =
   'id,r2_key,sha256,title,original_filename,content_type,size_bytes,width,height,uploaded_by,created_at'
+const LP_REF_SELECT = 'id,title,advertiser_code,slug,status,referenced_media_ids'
+
+function toUsageRef(lp: LpRefRow): LpMediaUsageRef {
+  return {
+    id: lp.id,
+    title: lp.title,
+    advertiser_code: lp.advertiser_code,
+    slug: lp.slug,
+    status: lp.status ?? 'draft',
+  }
+}
+
+function buildUsageMap(lpRefs: LpRefRow[]): Map<string, LpMediaUsageRef[]> {
+  const usageMap = new Map<string, LpMediaUsageRef[]>()
+  for (const lp of lpRefs) {
+    const ids = Array.isArray(lp.referenced_media_ids) ? lp.referenced_media_ids : []
+    const uniqueIds = new Set(ids)
+    const ref = toUsageRef(lp)
+    for (const mediaId of uniqueIds) {
+      const list = usageMap.get(mediaId)
+      if (list) {
+        list.push(ref)
+      } else {
+        usageMap.set(mediaId, [ref])
+      }
+    }
+  }
+  for (const list of usageMap.values()) {
+    list.sort((a, b) =>
+      `${a.advertiser_code}/${a.slug}`.localeCompare(`${b.advertiser_code}/${b.slug}`, 'id'),
+    )
+  }
+  return usageMap
+}
 
 function formatAsset(
   row: MediaRow,
   mediaBaseUrl: string,
   users: Map<string, UserLookupRow>,
-  usageCounts: Map<string, number>,
+  usageMap: Map<string, LpMediaUsageRef[]>,
   canDelete: boolean,
 ): LpMediaAsset & { can_delete: boolean } {
   const uploader = row.uploaded_by ? users.get(row.uploaded_by) : undefined
+  const usedBy = usageMap.get(row.id) ?? []
   return {
     id: row.id,
     r2_key: row.r2_key,
@@ -68,7 +109,8 @@ function formatAsset(
     uploaded_by: row.uploaded_by,
     uploader_name: uploader?.display_name ?? null,
     uploader_username: uploader?.username ?? null,
-    usage_count: usageCounts.get(row.id) ?? 0,
+    usage_count: usedBy.length,
+    used_by: usedBy,
     created_at: row.created_at,
     can_delete: canDelete,
   }
@@ -121,16 +163,10 @@ export async function listLpMedia(context: RouteContext): Promise<Response> {
   const [allRows, users, lpRefs] = await Promise.all([
     context.db.selectRows<MediaRow>('lp_media_assets', { order: 'created_at.desc', limit: '2000' }, MEDIA_SELECT),
     loadUsersLookup(context),
-    context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, 'id,title,advertiser_code,slug,referenced_media_ids'),
+    context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, LP_REF_SELECT),
   ])
 
-  const usageCounts = new Map<string, number>()
-  for (const lp of lpRefs) {
-    const ids = Array.isArray(lp.referenced_media_ids) ? lp.referenced_media_ids : []
-    for (const mediaId of ids) {
-      usageCounts.set(mediaId, (usageCounts.get(mediaId) ?? 0) + 1)
-    }
-  }
+  const usageMap = buildUsageMap(lpRefs)
 
   // Kumpulkan daftar pengupload unik agar filter dropdown hanya menampilkan user relevan.
   const uploaderCounts = new Map<string, number>()
@@ -169,7 +205,7 @@ export async function listLpMedia(context: RouteContext): Promise<Response> {
   const manageAll = canManageAllLp(actor)
   const items = filtered
     .slice(offset, offset + pageSize)
-    .map((row) => formatAsset(row, mediaBase, users, usageCounts, manageAll || row.uploaded_by === actor.id))
+    .map((row) => formatAsset(row, mediaBase, users, usageMap, manageAll || row.uploaded_by === actor.id))
 
   return ok({
     items,
@@ -225,9 +261,8 @@ export async function uploadLpMedia(context: RouteContext): Promise<Response> {
   const existingRows = await context.db.selectRows<MediaRow>('lp_media_assets', { sha256: `eq.${sha256}` }, MEDIA_SELECT)
   const existing = existingRows[0]
   if (existing) {
-    const lpRefs = await context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, 'id,referenced_media_ids')
-    const usageCount = lpRefs.filter((lp) => (lp.referenced_media_ids ?? []).includes(existing.id)).length
-    const usageMap = new Map<string, number>([[existing.id, usageCount]])
+    const lpRefs = await context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, LP_REF_SELECT)
+    const usageMap = buildUsageMap(lpRefs)
     return ok({
       asset: formatAsset(existing, mediaBase, users, usageMap, manageAll || existing.uploaded_by === actor.id),
       deduplicated: true,
@@ -310,15 +345,15 @@ export async function updateLpMedia(context: RouteContext): Promise<Response> {
 
   await context.db.updateRows('lp_media_assets', { id: `eq.${id}` }, { title })
   const users = await loadUsersLookup(context)
-  const lpRefs = await context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, 'id,referenced_media_ids')
-  const usageCount = lpRefs.filter((lp) => (lp.referenced_media_ids ?? []).includes(id)).length
+  const lpRefs = await context.db.selectRows<LpRefRow>('landing_pages', { limit: '2000' }, LP_REF_SELECT)
+  const usageMap = buildUsageMap(lpRefs)
 
   return ok({
     asset: formatAsset(
       { ...existing, title },
       lpMediaBaseUrl(context.env),
       users,
-      new Map([[id, usageCount]]),
+      usageMap,
       true,
     ),
   })
@@ -338,20 +373,23 @@ export async function deleteLpMedia(context: RouteContext): Promise<Response> {
   const lpRefs = await context.db.selectRows<LpRefRow>(
     'landing_pages',
     { limit: '2000' },
-    'id,title,advertiser_code,slug,referenced_media_ids',
+    'id,title,advertiser_code,slug,status,mode,image_config,referenced_media_ids',
   )
   const usedBy = lpRefs.filter((lp) => (lp.referenced_media_ids ?? []).includes(id))
-  if (usedBy.length > 0) {
-    const preview = usedBy
-      .slice(0, 3)
-      .map((lp) => `${lp.advertiser_code}/${lp.slug}`)
-      .join(', ')
-    const extra = usedBy.length > 3 ? ` dan ${usedBy.length - 3} LP lainnya` : ''
-    throw new ApiFailure(
-      'LP_MEDIA_IN_USE',
-      undefined,
-      `Gambar masih dipakai oleh LP: ${preview}${extra}. Lepaskan dari LP terkait terlebih dahulu.`,
-    )
+
+  // Bersihkan referensi media pada LP terkait agar tidak menyisakan ID yatim saat gambar dihapus paksa.
+  for (const lp of usedBy) {
+    const nextRefIds = (lp.referenced_media_ids ?? []).filter((mid) => mid !== id)
+    const patch: Record<string, unknown> = {
+      referenced_media_ids: nextRefIds,
+    }
+    if (lp.mode === 'image' && lp.image_config && Array.isArray(lp.image_config.items)) {
+      patch['image_config'] = {
+        ...lp.image_config,
+        items: lp.image_config.items.filter((item) => item.media_id !== id),
+      }
+    }
+    await context.db.updateRows('landing_pages', { id: `eq.${lp.id}` }, patch)
   }
 
   await context.db.deleteRows('lp_media_assets', { id: `eq.${id}` })
@@ -359,5 +397,5 @@ export async function deleteLpMedia(context: RouteContext): Promise<Response> {
     await context.env.LP_MEDIA_BUCKET.delete(existing.r2_key)
   }
 
-  return ok({ deleted: true, id })
+  return ok({ deleted: true, id, affected_lp_count: usedBy.length })
 }
