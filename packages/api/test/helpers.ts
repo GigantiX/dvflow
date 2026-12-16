@@ -166,6 +166,8 @@ export type FakeState = {
   /** Landing Page & Galeri Media R2. */
   lpMediaAssets: Array<Record<string, unknown>>
   landingPages: Array<Record<string, unknown>>
+  lpCtaBatches: Array<Record<string, unknown>>
+  lpCtaSessions: Array<Record<string, unknown>>
   /** Semua panggilan RPC, untuk memastikan handler tidak melewati database. */
   rpcCalls: Array<{ name: string; args: Record<string, unknown> }>
 }
@@ -226,6 +228,8 @@ export function createFakeState(
     performanceKpiTargets: [],
     lpMediaAssets: [],
     landingPages: [],
+    lpCtaBatches: [],
+    lpCtaSessions: [],
     rpcCalls: [],
   }
 }
@@ -1666,6 +1670,10 @@ function rowsOf(state: FakeState, table: string): Array<Record<string, unknown>>
       return state.lpMediaAssets
     case 'landing_pages':
       return state.landingPages
+    case 'lp_cta_batches':
+      return state.lpCtaBatches
+    case 'lp_cta_sessions':
+      return state.lpCtaSessions
     default:
       throw new Error(`tabel tidak dikenal di tiruan: ${table}`)
   }

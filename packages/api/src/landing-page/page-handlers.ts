@@ -10,6 +10,7 @@ import {
   normalizeLpCategory,
   normalizeLpHexColor,
   normalizeLpMaxWidth,
+  normalizeLpSlug,
   validateLpSlug,
   type LandingPageDetail,
   type LandingPageSummary,
@@ -52,12 +53,23 @@ type LandingPageRow = {
   html_content: string | null
   image_config: LpImageConfig | null
   referenced_media_ids: string[] | null
+  cta_batch_id: string | null
+  cta_sticky_enabled: boolean
   last_commit_sha: string | null
   created_by: string | null
   updated_by: string | null
   published_at: string | null
+  archived_at: string | null
   created_at: string
   updated_at: string
+}
+
+type CtaBatchLookupRow = {
+  id: string
+  batch_key: string
+  advertiser_code: string
+  name: string
+  status: 'active' | 'archived'
 }
 
 type MediaLookupRow = {
@@ -75,20 +87,36 @@ type MediaLookupRow = {
 }
 
 const LP_SELECT =
-  'id,advertiser_code,slug,title,category,mode,status,pixel_code,html_content,image_config,referenced_media_ids,last_commit_sha,created_by,updated_by,published_at,created_at,updated_at'
+  'id,advertiser_code,slug,title,category,mode,status,pixel_code,html_content,image_config,referenced_media_ids,cta_batch_id,cta_sticky_enabled,last_commit_sha,created_by,updated_by,published_at,archived_at,created_at,updated_at'
 
 const MEDIA_SELECT =
   'id,r2_key,sha256,title,original_filename,content_type,size_bytes,width,height,uploaded_by,created_at'
+
+const CTA_LOOKUP_SELECT = 'id,batch_key,advertiser_code,name,status'
+
+async function loadCtaBatchLookup(context: RouteContext): Promise<{
+  list: CtaBatchLookupRow[]
+  byId: Map<string, CtaBatchLookupRow>
+}> {
+  const list = await context.db.selectRows<CtaBatchLookupRow>(
+    'lp_cta_batches',
+    { order: 'updated_at.desc', limit: '500' },
+    CTA_LOOKUP_SELECT,
+  )
+  return { list, byId: new Map(list.map((b) => [b.id, b])) }
+}
 
 function toSummary(
   row: LandingPageRow,
   publicBase: string,
   advertisersByCode: Map<string, AdvertiserMasterRow>,
   users: Map<string, UserLookupRow>,
+  ctaById: Map<string, CtaBatchLookupRow>,
   canEdit: boolean,
 ): LandingPageSummary {
   const adv = advertisersByCode.get(row.advertiser_code)
   const creator = row.created_by ? users.get(row.created_by) : undefined
+  const cta = row.cta_batch_id ? ctaById.get(row.cta_batch_id) : undefined
   const items = Array.isArray(row.image_config?.items) ? row.image_config.items : []
   return {
     id: row.id,
@@ -102,11 +130,16 @@ function toSummary(
     status: row.status,
     has_pixel: (row.pixel_code ?? '').trim() !== '',
     image_count: row.mode === 'image' ? items.length : 0,
+    cta_batch_id: row.cta_batch_id ?? null,
+    cta_batch_key: cta?.batch_key ?? null,
+    cta_batch_name: cta?.name ?? null,
+    cta_sticky_enabled: row.cta_sticky_enabled === true,
     last_commit_sha: row.last_commit_sha,
     created_by: row.created_by,
     creator_name: creator?.display_name ?? null,
     updated_by: row.updated_by,
     published_at: row.published_at,
+    archived_at: row.archived_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     can_edit: canEdit,
@@ -118,10 +151,11 @@ function toDetail(
   publicBase: string,
   advertisersByCode: Map<string, AdvertiserMasterRow>,
   users: Map<string, UserLookupRow>,
+  ctaById: Map<string, CtaBatchLookupRow>,
   canEdit: boolean,
 ): LandingPageDetail {
   return {
-    ...toSummary(row, publicBase, advertisersByCode, users, canEdit),
+    ...toSummary(row, publicBase, advertisersByCode, users, ctaById, canEdit),
     pixel_code: row.pixel_code,
     html_content: row.html_content,
     image_config: row.image_config,
@@ -143,6 +177,9 @@ type ValidatedLpPayload = {
   htmlContent: string | null
   imageConfig: LpImageConfig | null
   referencedMediaIds: string[]
+  ctaBatchId: string | null
+  ctaBatchKey: string | null
+  ctaStickyEnabled: boolean
   publishNow: boolean
 }
 
@@ -183,6 +220,24 @@ async function parseAndValidateLpInput(
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kode Tracking Pixel maksimal 32 KB.')
   }
 
+  const rawCtaId = (readString(body, 'cta_batch_id') ?? '').trim()
+  let ctaBatchId: string | null = null
+  let ctaBatchKey: string | null = null
+  if (rawCtaId !== '') {
+    if (!UUID_PATTERN.test(rawCtaId)) {
+      throw new ApiFailure('INVALID_ARGUMENT', undefined, 'ID Batch CTA tidak valid.')
+    }
+    const found = (
+      await context.db.selectRows<CtaBatchLookupRow>('lp_cta_batches', { id: `eq.${rawCtaId}` }, CTA_LOOKUP_SELECT)
+    )[0]
+    if (!found) {
+      throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Batch CTA yang dipilih tidak ditemukan.')
+    }
+    ctaBatchId = found.id
+    ctaBatchKey = found.batch_key
+  }
+  const ctaStickyEnabled = body['cta_sticky_enabled'] === true && ctaBatchId !== null
+
   const publishNow = body['publish'] === true
 
   if (mode === 'html') {
@@ -203,11 +258,13 @@ async function parseAndValidateLpInput(
       htmlContent: rawHtml,
       imageConfig: null,
       referencedMediaIds: [],
+      ctaBatchId,
+      ctaBatchKey,
+      ctaStickyEnabled,
       publishNow,
     }
   }
 
-  // Mode LP Gambar: verifikasi setiap media_id terhadap tabel lp_media_assets.
   const rawConfig = body['image_config']
   const configObj =
     rawConfig !== null && typeof rawConfig === 'object' && !Array.isArray(rawConfig)
@@ -245,9 +302,7 @@ async function parseAndValidateLpInput(
       { id: `in.(${uniqueIds.join(',')})` },
       MEDIA_SELECT,
     )
-    for (const media of mediaRows) {
-      mediaById.set(media.id, media)
-    }
+    for (const media of mediaRows) mediaById.set(media.id, media)
     for (const id of uniqueIds) {
       if (!mediaById.has(id)) {
         throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Salah satu gambar yang dipilih sudah tidak tersedia di Galeri R2.')
@@ -286,6 +341,9 @@ async function parseAndValidateLpInput(
     htmlContent: null,
     imageConfig,
     referencedMediaIds: uniqueIds,
+    ctaBatchId,
+    ctaBatchKey,
+    ctaStickyEnabled,
     publishNow,
   }
 }
@@ -301,13 +359,12 @@ async function assertSlugAvailable(
     { advertiser_code: `eq.${advertiserCode}`, slug: `eq.${slug}` },
     'id',
   )
-  const conflict = rows.some((row) => row.id !== excludeId)
-  if (conflict) {
+  if (rows.some((row) => row.id !== excludeId)) {
     throw new ApiFailure('LP_SLUG_TAKEN')
   }
 }
 
-/** GET /api/lp/pages?search=&category=&advertiser_code=&mode=&status=&created_by= */
+/** GET /api/lp/pages?search=&category=&advertiser_code=&mode=&status=active|published|draft|archived|all */
 export async function listLandingPages(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
   const params = context.url.searchParams
@@ -315,13 +372,14 @@ export async function listLandingPages(context: RouteContext): Promise<Response>
   const categoryFilter = (params.get('category') ?? '').trim().toLowerCase()
   const advertiserFilter = (params.get('advertiser_code') ?? '').trim()
   const modeFilter = (params.get('mode') ?? '').trim()
-  const statusFilter = (params.get('status') ?? '').trim()
+  const statusFilter = (params.get('status') ?? 'active').trim()
   const createdByParam = (params.get('created_by') ?? 'all').trim()
 
-  const [rows, advertisersData, users] = await Promise.all([
+  const [rows, advertisersData, users, ctaLookup] = await Promise.all([
     context.db.selectRows<LandingPageRow>('landing_pages', { order: 'updated_at.desc', limit: '2000' }, LP_SELECT),
     loadAdvertisersMap(context),
     loadUsersLookup(context),
+    loadCtaBatchLookup(context),
   ])
 
   const lockedAdvertiserCode = actor.advertiser_id ? (advertisersData.byId.get(actor.advertiser_id)?.code ?? null) : null
@@ -329,7 +387,6 @@ export async function listLandingPages(context: RouteContext): Promise<Response>
   const publicBase = lpPublicBaseUrl(context.env)
   const mediaBase = lpMediaBaseUrl(context.env)
 
-  // Kategori unik untuk filter & autocomplete di UI.
   const categoryMap = new Map<string, string>()
   for (const row of rows) {
     if (row.category) {
@@ -342,11 +399,18 @@ export async function listLandingPages(context: RouteContext): Promise<Response>
   const targetCreator =
     createdByParam === 'me' ? actor.id : createdByParam === 'all' || createdByParam === '' ? null : createdByParam
 
+  const archivedCount = rows.filter((r) => r.status === 'archived').length
+  const activeCount = rows.length - archivedCount
+
   const pages = rows
     .filter((row) => {
+      if (statusFilter === 'active' || statusFilter === '') {
+        if (row.status === 'archived') return false
+      } else if (statusFilter !== 'all' && row.status !== statusFilter) {
+        return false
+      }
       if (advertiserFilter !== '' && row.advertiser_code !== advertiserFilter) return false
       if (modeFilter !== '' && row.mode !== modeFilter) return false
-      if (statusFilter !== '' && row.status !== statusFilter) return false
       if (categoryFilter !== '' && (row.category ?? '').toLowerCase() !== categoryFilter) return false
       if (targetCreator !== null && row.created_by !== targetCreator) return false
       if (search !== '') {
@@ -357,12 +421,16 @@ export async function listLandingPages(context: RouteContext): Promise<Response>
       }
       return true
     })
-    .map((row) => toSummary(row, publicBase, advertisersData.byCode, users, manageAll || row.created_by === actor.id))
+    .map((row) =>
+      toSummary(row, publicBase, advertisersData.byCode, users, ctaLookup.byId, manageAll || row.created_by === actor.id),
+    )
 
   return ok({
     pages,
+    counts: { active: activeCount, archived: archivedCount },
     categories,
     advertisers: advertisersData.list.filter((adv) => adv.active !== false),
+    cta_batches: ctaLookup.list.filter((b) => b.status === 'active'),
     locked_advertiser_code: lockedAdvertiserCode,
     can_manage_all: manageAll,
     public_base_url: publicBase,
@@ -374,10 +442,11 @@ export async function listLandingPages(context: RouteContext): Promise<Response>
 export async function getLandingPage(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
   const id = assertUuidParam(context.params['id'], 'landing page')
-  const [rows, advertisersData, users] = await Promise.all([
+  const [rows, advertisersData, users, ctaLookup] = await Promise.all([
     context.db.selectRows<LandingPageRow>('landing_pages', { id: `eq.${id}` }, LP_SELECT),
     loadAdvertisersMap(context),
     loadUsersLookup(context),
+    loadCtaBatchLookup(context),
   ])
   const row = rows[0]
   if (!row) {
@@ -419,9 +488,10 @@ export async function getLandingPage(context: RouteContext): Promise<Response> {
   }
 
   return ok({
-    page: toDetail(row, publicBase, advertisersData.byCode, users, manageAll || row.created_by === actor.id),
+    page: toDetail(row, publicBase, advertisersData.byCode, users, ctaLookup.byId, manageAll || row.created_by === actor.id),
     media_assets: mediaAssets,
     advertisers: advertisersData.list.filter((adv) => adv.active !== false),
+    cta_batches: ctaLookup.list.filter((b) => b.status === 'active'),
     locked_advertiser_code: actor.advertiser_id ? (advertisersData.byId.get(actor.advertiser_id)?.code ?? null) : null,
   })
 }
@@ -446,6 +516,9 @@ export async function createLandingPage(context: RouteContext): Promise<Response
         htmlContent: input.htmlContent,
         imageConfig: input.imageConfig,
         pixelCode: input.pixelCode,
+        ctaBatchKey: input.ctaBatchKey,
+        ctaStickyEnabled: input.ctaStickyEnabled,
+        publicBaseUrl: lpPublicBaseUrl(context.env),
       },
       lpMediaBaseUrl(context.env),
     )
@@ -473,18 +546,25 @@ export async function createLandingPage(context: RouteContext): Promise<Response
       html_content: input.htmlContent,
       image_config: input.imageConfig,
       referenced_media_ids: input.referencedMediaIds,
+      cta_batch_id: input.ctaBatchId,
+      cta_sticky_enabled: input.ctaStickyEnabled,
       last_commit_sha: lastCommitSha,
       created_by: actor.id,
       updated_by: actor.id,
       published_at: publishedAt,
+      archived_at: null,
     },
     LP_SELECT,
   )
 
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
   return ok(
     {
-      page: toDetail(created, lpPublicBaseUrl(context.env), advertisersData.byCode, users, true),
+      page: toDetail(created, lpPublicBaseUrl(context.env), advertisersData.byCode, users, ctaLookup.byId, true),
     },
     { status: 201 },
   )
@@ -510,6 +590,7 @@ export async function updateLandingPage(context: RouteContext): Promise<Response
 
   let nextStatus: LpStatus = existing.status
   let publishedAt: string | null = existing.published_at
+  let archivedAt: string | null = existing.archived_at ?? null
   let lastCommitSha: string | null = existing.last_commit_sha
 
   if (shouldPublish) {
@@ -520,6 +601,9 @@ export async function updateLandingPage(context: RouteContext): Promise<Response
         htmlContent: input.htmlContent,
         imageConfig: input.imageConfig,
         pixelCode: input.pixelCode,
+        ctaBatchKey: input.ctaBatchKey,
+        ctaStickyEnabled: input.ctaStickyEnabled,
+        publicBaseUrl: lpPublicBaseUrl(context.env),
       },
       lpMediaBaseUrl(context.env),
     )
@@ -536,6 +620,7 @@ export async function updateLandingPage(context: RouteContext): Promise<Response
     )
     nextStatus = 'published'
     publishedAt = context.now.toISOString()
+    archivedAt = null
     lastCommitSha = committed.commitSha
   }
 
@@ -550,17 +635,24 @@ export async function updateLandingPage(context: RouteContext): Promise<Response
     html_content: input.htmlContent,
     image_config: input.imageConfig,
     referenced_media_ids: input.referencedMediaIds,
+    cta_batch_id: input.ctaBatchId,
+    cta_sticky_enabled: input.ctaStickyEnabled,
     last_commit_sha: lastCommitSha,
     updated_by: actor.id,
     published_at: publishedAt,
+    archived_at: archivedAt,
     updated_at: context.now.toISOString(),
   }
   await context.db.updateRows('landing_pages', { id: `eq.${id}` }, patch)
 
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
   const updated: LandingPageRow = { ...existing, ...patch }
   return ok({
-    page: toDetail(updated, lpPublicBaseUrl(context.env), advertisersData.byCode, users, true),
+    page: toDetail(updated, lpPublicBaseUrl(context.env), advertisersData.byCode, users, ctaLookup.byId, true),
   })
 }
 
@@ -581,6 +673,9 @@ export async function publishLandingPage(context: RouteContext): Promise<Respons
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Pilih minimal 1 gambar dari Galeri R2 sebelum publish.')
   }
 
+  const ctaLookup = await loadCtaBatchLookup(context)
+  const ctaBatch = existing.cta_batch_id ? ctaLookup.byId.get(existing.cta_batch_id) : undefined
+
   const finalHtml = buildFinalLandingPageHtml(
     {
       mode: existing.mode,
@@ -588,6 +683,9 @@ export async function publishLandingPage(context: RouteContext): Promise<Respons
       htmlContent: existing.html_content,
       imageConfig: existing.image_config,
       pixelCode: existing.pixel_code,
+      ctaBatchKey: ctaBatch?.batch_key ?? null,
+      ctaStickyEnabled: existing.cta_sticky_enabled,
+      publicBaseUrl: lpPublicBaseUrl(context.env),
     },
     lpMediaBaseUrl(context.env),
   )
@@ -601,6 +699,7 @@ export async function publishLandingPage(context: RouteContext): Promise<Respons
   const patch = {
     status: 'published' as const,
     published_at: context.now.toISOString(),
+    archived_at: null,
     last_commit_sha: committed.commitSha,
     updated_by: actor.id,
     updated_at: context.now.toISOString(),
@@ -609,7 +708,14 @@ export async function publishLandingPage(context: RouteContext): Promise<Respons
 
   const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
   return ok({
-    page: toDetail({ ...existing, ...patch }, lpPublicBaseUrl(context.env), advertisersData.byCode, users, true),
+    page: toDetail(
+      { ...existing, ...patch },
+      lpPublicBaseUrl(context.env),
+      advertisersData.byCode,
+      users,
+      ctaLookup.byId,
+      true,
+    ),
   })
 }
 
@@ -642,10 +748,175 @@ export async function unpublishLandingPage(context: RouteContext): Promise<Respo
   }
   await context.db.updateRows('landing_pages', { id: `eq.${id}` }, patch)
 
-  const [advertisersData, users] = await Promise.all([loadAdvertisersMap(context), loadUsersLookup(context)])
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
   return ok({
-    page: toDetail({ ...existing, ...patch }, lpPublicBaseUrl(context.env), advertisersData.byCode, users, true),
+    page: toDetail(
+      { ...existing, ...patch },
+      lpPublicBaseUrl(context.env),
+      advertisersData.byCode,
+      users,
+      ctaLookup.byId,
+      true,
+    ),
   })
+}
+
+/** POST /api/lp/pages/:id/archive — Unpublish otomatis jika sedang live, lalu pindahkan ke Arsip */
+export async function archiveLandingPage(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, LP_PERMISSION)
+  const id = assertUuidParam(context.params['id'], 'landing page')
+  const existing = (await context.db.selectRows<LandingPageRow>('landing_pages', { id: `eq.${id}` }, LP_SELECT))[0]
+  if (!existing) {
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Landing Page tidak ditemukan.')
+  }
+  assertCanEditLpResource(actor, existing.created_by, 'Landing Page')
+
+  let lastCommitSha = existing.last_commit_sha
+  if (existing.status === 'published') {
+    const filePath = buildLpRepoFilePath(existing.advertiser_code, existing.slug)
+    const committed = await commitLpFilesToGitHub(
+      context.env,
+      [{ path: filePath, content: null }],
+      `lp: archive ${existing.advertiser_code}/${existing.slug}`,
+    )
+    lastCommitSha = committed.commitSha
+  }
+
+  const nowIso = context.now.toISOString()
+  const patch = {
+    status: 'archived' as const,
+    archived_at: nowIso,
+    last_commit_sha: lastCommitSha,
+    updated_by: actor.id,
+    updated_at: nowIso,
+  }
+  await context.db.updateRows('landing_pages', { id: `eq.${id}` }, patch)
+
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
+  return ok({
+    page: toDetail(
+      { ...existing, ...patch },
+      lpPublicBaseUrl(context.env),
+      advertisersData.byCode,
+      users,
+      ctaLookup.byId,
+      true,
+    ),
+  })
+}
+
+/** POST /api/lp/pages/:id/restore — Pulihkan LP dari Arsip ke Draft */
+export async function restoreLandingPage(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, LP_PERMISSION)
+  const id = assertUuidParam(context.params['id'], 'landing page')
+  const existing = (await context.db.selectRows<LandingPageRow>('landing_pages', { id: `eq.${id}` }, LP_SELECT))[0]
+  if (!existing) {
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Landing Page tidak ditemukan.')
+  }
+  assertCanEditLpResource(actor, existing.created_by, 'Landing Page')
+
+  const nowIso = context.now.toISOString()
+  const patch = {
+    status: 'draft' as const,
+    archived_at: null,
+    updated_by: actor.id,
+    updated_at: nowIso,
+  }
+  await context.db.updateRows('landing_pages', { id: `eq.${id}` }, patch)
+
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
+  return ok({
+    page: toDetail(
+      { ...existing, ...patch },
+      lpPublicBaseUrl(context.env),
+      advertisersData.byCode,
+      users,
+      ctaLookup.byId,
+      true,
+    ),
+  })
+}
+
+/** POST /api/lp/pages/:id/duplicate — Kloning LP menjadi draft baru dengan slug unik */
+export async function duplicateLandingPage(context: RouteContext): Promise<Response> {
+  const actor = await requirePermission(context, LP_PERMISSION)
+  const id = assertUuidParam(context.params['id'], 'landing page')
+  const source = (await context.db.selectRows<LandingPageRow>('landing_pages', { id: `eq.${id}` }, LP_SELECT))[0]
+  if (!source) {
+    throw new ApiFailure('RESOURCE_NOT_FOUND', undefined, 'Landing Page tidak ditemukan.')
+  }
+
+  // Advertiser hanya boleh menduplikasi ke namespace kode pengiklannya sendiri.
+  const targetAdv = await resolveAndAssertAdvertiserCode(
+    context,
+    actor,
+    actor.advertiser_id ? null : source.advertiser_code,
+  )
+
+  const existingSameAdv = await context.db.selectRows<{ slug: string }>(
+    'landing_pages',
+    { advertiser_code: `eq.${targetAdv.code}` },
+    'slug',
+  )
+  const taken = new Set(existingSameAdv.map((r) => r.slug))
+
+  const baseCopy = normalizeLpSlug(`${source.slug}-copy`) || 'lp-copy'
+  let nextSlug = baseCopy
+  let counter = 2
+  while (taken.has(nextSlug)) {
+    const suffix = `-${counter}`
+    nextSlug = `${baseCopy.slice(0, Math.max(2, 80 - suffix.length))}${suffix}`
+    counter += 1
+  }
+
+  const nextTitle = `Salinan ${source.title}`.slice(0, 160)
+  const created = await context.db.insertRow<LandingPageRow>(
+    'landing_pages',
+    {
+      advertiser_code: targetAdv.code,
+      slug: nextSlug,
+      title: nextTitle,
+      category: source.category,
+      mode: source.mode,
+      status: 'draft',
+      pixel_code: source.pixel_code,
+      html_content: source.html_content,
+      image_config: source.image_config,
+      referenced_media_ids: Array.isArray(source.referenced_media_ids) ? source.referenced_media_ids : [],
+      cta_batch_id: source.cta_batch_id ?? null,
+      cta_sticky_enabled: source.cta_sticky_enabled === true,
+      last_commit_sha: null,
+      created_by: actor.id,
+      updated_by: actor.id,
+      published_at: null,
+      archived_at: null,
+    },
+    LP_SELECT,
+  )
+
+  const [advertisersData, users, ctaLookup] = await Promise.all([
+    loadAdvertisersMap(context),
+    loadUsersLookup(context),
+    loadCtaBatchLookup(context),
+  ])
+  return ok(
+    {
+      page: toDetail(created, lpPublicBaseUrl(context.env), advertisersData.byCode, users, ctaLookup.byId, true),
+    },
+    { status: 201 },
+  )
 }
 
 /** DELETE /api/lp/pages/:id */

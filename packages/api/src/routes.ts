@@ -42,14 +42,27 @@ import { getDataSummary, purgeExpiredUnmapped, resetData } from './developer/han
 import { markPresensiPresent, resetPresensi } from './presensi/handlers'
 import { deleteLpMedia, listLpMedia, updateLpMedia, uploadLpMedia } from './landing-page/media-handlers'
 import {
+  archiveLandingPage,
   createLandingPage,
   deleteLandingPage,
+  duplicateLandingPage,
   getLandingPage,
   listLandingPages,
   publishLandingPage,
+  restoreLandingPage,
   unpublishLandingPage,
   updateLandingPage,
 } from './landing-page/page-handlers'
+import {
+  archiveCtaBatch,
+  checkCalendarEventsForCta,
+  createCtaBatch,
+  deleteCtaBatch,
+  listCtaBatches,
+  restoreCtaBatch,
+  toggleCtaSessionStatus,
+  updateCtaBatch,
+} from './landing-page/cta-handlers'
 import {
   deleteWaBotProductGroup,
   deleteWaBotSchedule,
@@ -246,7 +259,19 @@ export const ROUTES: Route[] = [
   { method: 'PATCH', path: '/api/lp/pages/:id', handler: updateLandingPage, auth: 'access' },
   { method: 'POST', path: '/api/lp/pages/:id/publish', handler: publishLandingPage, auth: 'access' },
   { method: 'POST', path: '/api/lp/pages/:id/unpublish', handler: unpublishLandingPage, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages/:id/archive', handler: archiveLandingPage, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages/:id/restore', handler: restoreLandingPage, auth: 'access' },
+  { method: 'POST', path: '/api/lp/pages/:id/duplicate', handler: duplicateLandingPage, auth: 'access' },
   { method: 'DELETE', path: '/api/lp/pages/:id', handler: deleteLandingPage, auth: 'access' },
+  // CTA Jadwal Batch (statis /calendar-events sebelum :id — A15).
+  { method: 'GET', path: '/api/lp/cta-batches/calendar-events', handler: checkCalendarEventsForCta, auth: 'access' },
+  { method: 'GET', path: '/api/lp/cta-batches', handler: listCtaBatches, auth: 'access' },
+  { method: 'POST', path: '/api/lp/cta-batches', handler: createCtaBatch, auth: 'access' },
+  { method: 'PATCH', path: '/api/lp/cta-batches/:id', handler: updateCtaBatch, auth: 'access' },
+  { method: 'PATCH', path: '/api/lp/cta-batches/:id/sessions/:sessionId/status', handler: toggleCtaSessionStatus, auth: 'access' },
+  { method: 'POST', path: '/api/lp/cta-batches/:id/archive', handler: archiveCtaBatch, auth: 'access' },
+  { method: 'POST', path: '/api/lp/cta-batches/:id/restore', handler: restoreCtaBatch, auth: 'access' },
+  { method: 'DELETE', path: '/api/lp/cta-batches/:id', handler: deleteCtaBatch, auth: 'access' },
 
   // Konfigurasi (tulis saja; baca langsung lewat RLS).
   // Rute statis sebelum :resource (A15).

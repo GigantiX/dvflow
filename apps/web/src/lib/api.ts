@@ -41,6 +41,7 @@ export type ApiErrorCode =
   | 'AD_SPEND_NO_REPORTS'
   | 'WA_LOG_NOT_FOUND'
   | 'LP_SLUG_TAKEN'
+  | 'LP_CTA_KEY_TAKEN'
   | 'LP_MEDIA_IN_USE'
   | 'LP_MEDIA_TOO_LARGE'
   | 'LP_UNSUPPORTED_MEDIA'

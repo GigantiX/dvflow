@@ -2,6 +2,7 @@ import { useState } from 'react'
 import {
   LP_DEFAULT_BG_COLOR,
   LP_DEFAULT_MAX_WIDTH,
+  buildCtaEmbedSnippet,
   buildLpPublicUrl,
   normalizeLpSlug,
   validateLpSlug,
@@ -15,13 +16,15 @@ import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
 import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
-import { createLp, updateLp, type LpAdvertiserOption } from './api'
+import { createLp, updateLp, type LpAdvertiserOption, type LpCtaBatchOption } from './api'
 import { HtmlLpEditor } from './HtmlLpEditor'
 import { ImageLpBuilder } from './ImageLpBuilder'
 
 export function LpEditorView({
   initialPage,
+  initialMode = 'image',
   advertisers,
+  ctaBatches,
   lockedAdvertiserCode,
   existingCategories,
   publicBaseUrl,
@@ -30,7 +33,9 @@ export function LpEditorView({
   onCancel,
 }: {
   initialPage: LandingPageDetail | null
+  initialMode?: LpMode
   advertisers: LpAdvertiserOption[]
+  ctaBatches: LpCtaBatchOption[]
   lockedAdvertiserCode: string | null
   existingCategories: string[]
   publicBaseUrl: string
@@ -49,8 +54,10 @@ export function LpEditorView({
   const [slug, setSlug] = useState(initialPage?.slug ?? '')
   const [slugTouched, setSlugTouched] = useState(isEditing)
   const [category, setCategory] = useState(initialPage?.category ?? '')
-  const [mode, setMode] = useState<LpMode>(initialPage?.mode ?? 'image')
+  const [mode, setMode] = useState<LpMode>(initialPage?.mode ?? initialMode)
   const [pixelCode, setPixelCode] = useState(initialPage?.pixel_code ?? '')
+  const [ctaBatchId, setCtaBatchId] = useState(initialPage?.cta_batch_id ?? '')
+  const [ctaStickyEnabled, setCtaStickyEnabled] = useState(initialPage?.cta_sticky_enabled ?? false)
   const [htmlContent, setHtmlContent] = useState(initialPage?.html_content ?? '')
   const [imageConfig, setImageConfig] = useState<LpImageConfig>(
     initialPage?.image_config ?? {
@@ -64,6 +71,7 @@ export function LpEditorView({
   const [formError, setFormError] = useState<string | null>(null)
 
   const validSlug = validateLpSlug(slug)
+  const selectedCta = ctaBatches.find((b) => b.id === ctaBatchId) ?? null
   const previewUrl =
     advertiserCode && validSlug
       ? buildLpPublicUrl(publicBaseUrl, advertiserCode, validSlug)
@@ -112,6 +120,8 @@ export function LpEditorView({
         pixel_code: pixelCode.trim() || null,
         html_content: mode === 'html' ? htmlContent : null,
         image_config: mode === 'image' ? imageConfig : null,
+        cta_batch_id: ctaBatchId || null,
+        cta_sticky_enabled: ctaBatchId !== '' && ctaStickyEnabled,
         publish,
       }
       const res = isEditing ? await updateLp(initialPage.id, payload) : await createLp(payload)
@@ -137,6 +147,11 @@ export function LpEditorView({
     label: `${adv.code} — ${adv.name}`,
   }))
 
+  const ctaOptions = ctaBatches.map((b) => ({
+    value: b.id,
+    label: `${b.name} (${b.batch_key})`,
+  }))
+
   return (
     <Card className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
@@ -151,8 +166,20 @@ export function LpEditorView({
         </div>
         <div className="flex items-center gap-2">
           {isEditing ? (
-            <Badge tone={initialPage.status === 'published' ? 'success' : 'neutral'}>
-              {initialPage.status === 'published' ? 'Published' : 'Draft'}
+            <Badge
+              tone={
+                initialPage.status === 'published'
+                  ? 'success'
+                  : initialPage.status === 'archived'
+                    ? 'neutral'
+                    : 'warning'
+              }
+            >
+              {initialPage.status === 'published'
+                ? 'Published'
+                : initialPage.status === 'archived'
+                  ? 'Arsip'
+                  : 'Draft'}
             </Badge>
           ) : null}
           <Button variant="secondary" size="sm" disabled={saving} onClick={onCancel}>
@@ -294,6 +321,55 @@ export function LpEditorView({
         />
       )}
 
+      {/* Pilihan CTA Jadwal Batch (dinamis tanpa bongkar LP saat Sold Out / Hide) */}
+      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-soft/40 p-3">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+          <Select
+            id="lp-cta-batch"
+            label="CTA Jadwal Batch (opsional — toggle Sold Out / Hide tanpa bongkar LP)"
+            value={ctaBatchId}
+            placeholder="Tidak pakai CTA Jadwal"
+            options={ctaOptions}
+            disabled={saving}
+            onChange={(val) => {
+              setCtaBatchId(val)
+              if (val === '') setCtaStickyEnabled(false)
+            }}
+          />
+          {ctaBatchId !== '' ? (
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-sm border border-line bg-card px-3 text-[12px] font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={ctaStickyEnabled}
+                disabled={saving}
+                onChange={(e) => setCtaStickyEnabled(e.target.checked)}
+                className="h-4 w-4 accent-primary"
+              />
+              Tombol melayang &ldquo;Pilih Jadwal&rdquo; di HP
+            </label>
+          ) : null}
+        </div>
+        {selectedCta ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-card px-2.5 py-2 text-[11px] text-ink-soft">
+            <span>
+              Widget jadwal <strong className="font-mono text-ink">{selectedCta.batch_key}</strong> otomatis disisipkan saat publish.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(
+                  buildCtaEmbedSnippet(publicBaseUrl, selectedCta.batch_key, { sticky: ctaStickyEnabled }),
+                )
+                toast.show('Embed code CTA disalin (untuk penempatan manual di HTML).', 'success')
+              }}
+              className="font-semibold text-primary hover:underline"
+            >
+              Salin Embed Code
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       {/* Tracking Pixel — tersedia untuk SEMUA jenis LP */}
       <div className="rounded-lg border border-line bg-soft/40 p-3">
         <Textarea
@@ -312,7 +388,7 @@ export function LpEditorView({
         <Button variant="secondary" disabled={saving} onClick={onCancel}>
           Batal
         </Button>
-        {!isEditing || initialPage.status === 'draft' ? (
+        {!isEditing || initialPage.status !== 'published' ? (
           <Button variant="secondary" disabled={saving} onClick={() => void submit(false)}>
             {saving ? 'Menyimpan…' : 'Simpan Draft'}
           </Button>

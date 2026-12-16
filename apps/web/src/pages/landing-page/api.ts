@@ -1,4 +1,13 @@
-import type { LandingPageDetail, LandingPageSummary, LpImageConfig, LpMediaAsset, LpMode } from '@dvflow/shared'
+import type {
+  CalendarEventCandidate,
+  CtaBatchSummary,
+  CtaSessionStatus,
+  LandingPageDetail,
+  LandingPageSummary,
+  LpImageConfig,
+  LpMediaAsset,
+  LpMode,
+} from '@dvflow/shared'
 import { authorizedRequest, authorizedUpload } from '../../lib/session'
 
 export type LpMediaItem = LpMediaAsset & { can_delete: boolean }
@@ -17,10 +26,20 @@ export type LpAdvertiserOption = {
   active: boolean
 }
 
+export type LpCtaBatchOption = {
+  id: string
+  batch_key: string
+  advertiser_code: string
+  name: string
+  status: 'active' | 'archived'
+}
+
 export type LpPagesResponse = {
   pages: LandingPageSummary[]
+  counts: { active: number; archived: number }
   categories: string[]
   advertisers: LpAdvertiserOption[]
+  cta_batches: LpCtaBatchOption[]
   locked_advertiser_code: string | null
   can_manage_all: boolean
   public_base_url: string
@@ -31,6 +50,7 @@ export type LpPageDetailResponse = {
   page: LandingPageDetail
   media_assets: LpMediaAsset[]
   advertisers: LpAdvertiserOption[]
+  cta_batches: LpCtaBatchOption[]
   locked_advertiser_code: string | null
 }
 
@@ -53,7 +73,48 @@ export type LpSavePayload = {
   pixel_code: string | null
   html_content?: string | null
   image_config?: LpImageConfig | null
+  cta_batch_id?: string | null
+  cta_sticky_enabled?: boolean
   publish?: boolean
+}
+
+export type CtaBatchesResponse = {
+  batches: CtaBatchSummary[]
+  advertisers: LpAdvertiserOption[]
+  locked_advertiser_code: string | null
+  can_manage_all: boolean
+  public_base_url: string
+  media_base_url: string
+}
+
+export type CtaCalendarCheckResponse = {
+  advertiser_code: string | null
+  assigned_product_codes: string[]
+  matched_events: CalendarEventCandidate[]
+  other_events: CalendarEventCandidate[]
+}
+
+export type CtaSessionDraftInput = {
+  title: string
+  subtitle?: string | null
+  price_label?: string | null
+  original_price_label?: string | null
+  badge_text?: string | null
+  button_text?: string | null
+  checkout_url: string
+  status: CtaSessionStatus
+  source_event_id?: string | null
+}
+
+export type CtaBatchSavePayload = {
+  advertiser_code: string
+  name: string
+  batch_key: string
+  heading: string
+  subheading?: string | null
+  default_button_text: string
+  accent_color: string
+  sessions: CtaSessionDraftInput[]
 }
 
 export function fetchLpPages(filters: {
@@ -95,8 +156,82 @@ export function unpublishLp(id: string): Promise<{ page: LandingPageDetail }> {
   return authorizedRequest<{ page: LandingPageDetail }>(`/api/lp/pages/${id}/unpublish`, { method: 'POST' })
 }
 
+export function archiveLp(id: string): Promise<{ page: LandingPageDetail }> {
+  return authorizedRequest<{ page: LandingPageDetail }>(`/api/lp/pages/${id}/archive`, { method: 'POST' })
+}
+
+export function restoreLp(id: string): Promise<{ page: LandingPageDetail }> {
+  return authorizedRequest<{ page: LandingPageDetail }>(`/api/lp/pages/${id}/restore`, { method: 'POST' })
+}
+
+export function duplicateLp(id: string): Promise<{ page: LandingPageDetail }> {
+  return authorizedRequest<{ page: LandingPageDetail }>(`/api/lp/pages/${id}/duplicate`, { method: 'POST' })
+}
+
 export function deleteLp(id: string): Promise<{ deleted: boolean; id: string }> {
   return authorizedRequest<{ deleted: boolean; id: string }>(`/api/lp/pages/${id}`, { method: 'DELETE' })
+}
+
+export function fetchCtaBatches(filters: {
+  status?: string
+  advertiser_code?: string
+  search?: string
+}): Promise<CtaBatchesResponse> {
+  const params = new URLSearchParams()
+  if (filters.status) params.set('status', filters.status)
+  if (filters.advertiser_code) params.set('advertiser_code', filters.advertiser_code)
+  if (filters.search) params.set('search', filters.search)
+  const qs = params.toString()
+  return authorizedRequest<CtaBatchesResponse>(`/api/lp/cta-batches${qs ? `?${qs}` : ''}`)
+}
+
+export function checkCtaCalendarEvents(advertiserCode?: string): Promise<CtaCalendarCheckResponse> {
+  const qs = advertiserCode ? `?advertiser_code=${encodeURIComponent(advertiserCode)}` : ''
+  return authorizedRequest<CtaCalendarCheckResponse>(`/api/lp/cta-batches/calendar-events${qs}`)
+}
+
+export function createCtaBatch(payload: CtaBatchSavePayload): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>('/api/lp/cta-batches', {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function updateCtaBatch(
+  id: string,
+  payload: CtaBatchSavePayload,
+): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(`/api/lp/cta-batches/${id}`, {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export function toggleCtaSessionStatus(
+  batchId: string,
+  sessionId: string,
+  status: CtaSessionStatus,
+): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(
+    `/api/lp/cta-batches/${batchId}/sessions/${sessionId}/status`,
+    { method: 'PATCH', body: { status } },
+  )
+}
+
+export function archiveCtaBatch(id: string): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(`/api/lp/cta-batches/${id}/archive`, {
+    method: 'POST',
+  })
+}
+
+export function restoreCtaBatch(id: string): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {
+  return authorizedRequest<{ batch: CtaBatchSummary; synced_to_r2: boolean }>(`/api/lp/cta-batches/${id}/restore`, {
+    method: 'POST',
+  })
+}
+
+export function deleteCtaBatch(id: string): Promise<{ deleted: boolean; id: string }> {
+  return authorizedRequest<{ deleted: boolean; id: string }>(`/api/lp/cta-batches/${id}`, { method: 'DELETE' })
 }
 
 export function fetchLpMedia(filters: {

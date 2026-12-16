@@ -376,4 +376,160 @@ describe('Landing Page & R2 Media Library API', () => {
     )
     expect(res.status).toBe(503)
   })
+
+  it('CRUD lengkap LP (Duplikat, Arsip otomatis unpublish, Pulihkan) & CTA Jadwal Batch (Cek Kalender Event + Quick Toggle Sold Out/Hide ke R2)', async () => {
+    const gh = createMockGitHubFetch()
+    vi.stubGlobal('fetch', gh.fetchMock)
+    const { state, r2, call, adv01Token, adv02Token, manajerToken } = await setup()
+
+    // Seed produk + penugasan produk ke adv01 + jadwal kalender event mendatang
+    state.config.products = [
+      { id: 'prod-shp', code: 'SHPE', name: 'Kelas Shopee', active: true },
+      { id: 'prod-tt', code: 'TKTK', name: 'Kelas TikTok', active: true },
+    ]
+    state.productAdvertisers = [{ product_id: 'prod-shp', advertiser_id: 'adv-01' }]
+    state.eventCalendar = [
+      {
+        id: '11111111-1111-4111-8111-111111111101',
+        product_code: 'SHPE',
+        category: 'Seminar',
+        event_date: '2026-12-20',
+        start_time: '10:00:00',
+        location: 'Hotel Aston',
+        city: 'Jakarta',
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111102',
+        product_code: 'TKTK',
+        category: 'Webinar',
+        event_date: '2026-12-22',
+        start_time: '19:30:00',
+        location: 'Zoom',
+        city: null,
+      },
+    ]
+
+    // 1. Tombol "Cek Kalender Event" untuk adv01 -> SHPE masuk matched_events, TKTK masuk other_events
+    const calRes = await readBody<{
+      data: {
+        assigned_product_codes: string[]
+        matched_events: Array<{ id: string; product_code: string; suggested_title: string }>
+        other_events: Array<{ id: string; product_code: string }>
+      }
+    }>(await call(adv01Token, 'GET', '/api/lp/cta-batches/calendar-events'))
+    expect(calRes.data.assigned_product_codes).toEqual(['SHPE'])
+    expect(calRes.data.matched_events).toHaveLength(1)
+    expect(calRes.data.matched_events[0]?.product_code).toBe('SHPE')
+    expect(calRes.data.matched_events[0]?.suggested_title).toContain('Seminar Jakarta')
+    expect(calRes.data.other_events).toHaveLength(1)
+
+    // 2. Buat Batch CTA gabungan dari Kalender Event + Manual -> JSON otomatis disinkron ke R2
+    const batchRes = await call(adv01Token, 'POST', '/api/lp/cta-batches', {
+      advertiser_code: '01',
+      name: 'Batch 15 Kelas Shopee',
+      batch_key: 'shopee-b15',
+      heading: 'Pilih Jadwal Kelas Shopee',
+      default_button_text: 'Daftar Sekarang',
+      accent_color: '#2563eb',
+      sessions: [
+        {
+          title: 'Seminar Jakarta — Minggu, 20 Des 2026',
+          subtitle: '10:00 WIB • Jakarta — Hotel Aston',
+          checkout_url: 'https://orderonline.id/shopee-jkt',
+          status: 'open',
+          source_event_id: '11111111-1111-4111-8111-111111111101',
+        },
+        {
+          title: 'Sesi 2 Manual — Online',
+          subtitle: '19:30 WIB • Live Zoom',
+          checkout_url: 'https://orderonline.id/shopee-online',
+          status: 'open',
+        },
+      ],
+    })
+    expect(batchRes.status).toBe(201)
+    const createdBatch = (
+      await readBody<{
+        data: { batch: { id: string; batch_key: string; embed_code: string; sessions: Array<{ id: string }> }; synced_to_r2: boolean }
+      }>(batchRes)
+    ).data
+    expect(createdBatch.synced_to_r2).toBe(true)
+    expect(createdBatch.batch.embed_code).toContain('data-dv-cta="shopee-b15"')
+    expect(r2.objects.has('cta/shopee-b15.json')).toBe(true)
+
+    // 3. Quick Toggle 1-klik dari HP: tandai sesi 1 Sold Out dan sesi 2 Hidden -> JSON R2 langsung berubah
+    const s1Id = createdBatch.batch.sessions[0]!.id
+    const s2Id = createdBatch.batch.sessions[1]!.id
+    expect(
+      (await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/sessions/${s1Id}/status`, { status: 'sold_out' }))
+        .status,
+    ).toBe(200)
+    expect(
+      (await call(adv01Token, 'PATCH', `/api/lp/cta-batches/${createdBatch.batch.id}/sessions/${s2Id}/status`, { status: 'hidden' }))
+        .status,
+    ).toBe(200)
+
+    const r2Json = JSON.parse(new TextDecoder().decode(r2.objects.get('cta/shopee-b15.json')!.bytes)) as {
+      sessions: Array<{ id: string; status: string }>
+    }
+    expect(r2Json.sessions).toHaveLength(1)
+    expect(r2Json.sessions[0]).toMatchObject({ id: s1Id, status: 'sold_out' })
+
+    // 4. Publish LP yang memilih CTA Batch tersebut -> embed CTA otomatis disisipkan di HTML
+    const lpRes = await call(adv01Token, 'POST', '/api/lp/pages', {
+      advertiser_code: '01',
+      slug: 'shopee-cta',
+      title: 'Shopee + CTA',
+      category: 'shopee',
+      mode: 'html',
+      html_content: '<!doctype html><html><head></head><body><h1>Promo</h1></body></html>',
+      cta_batch_id: createdBatch.batch.id,
+      cta_sticky_enabled: true,
+      publish: true,
+    })
+    expect(lpRes.status).toBe(201)
+    const lpId = (await readBody<{ data: { page: { id: string } } }>(lpRes)).data.page.id
+    const publishedHtml = gh.files.get('public/01/shopee-cta/index.html') ?? ''
+    expect(publishedHtml).toContain('data-dv-cta="shopee-b15"')
+    expect(publishedHtml).toContain('data-dv-sticky="true"')
+
+    // 5. Duplikat LP -> menghasilkan draft baru dengan slug unik + membawa CTA & kategori
+    const dupRes = await call(adv01Token, 'POST', `/api/lp/pages/${lpId}/duplicate`)
+    expect(dupRes.status).toBe(201)
+    const dupPage = (
+      await readBody<{ data: { page: { id: string; slug: string; status: string; cta_batch_id: string } } }>(dupRes)
+    ).data.page
+    expect(dupPage.slug).toBe('shopee-cta-copy')
+    expect(dupPage.status).toBe('draft')
+    expect(dupPage.cta_batch_id).toBe(createdBatch.batch.id)
+
+    // adv02 duplikat LP milik adv01 -> otomatis masuk namespace adv02 (02)
+    const dupAdv2 = await readBody<{ data: { page: { advertiser_code: string; slug: string } } }>(
+      await call(adv02Token, 'POST', `/api/lp/pages/${lpId}/duplicate`),
+    )
+    expect(dupAdv2.data.page.advertiser_code).toBe('02')
+
+    // 6. Arsip LP published -> otomatis unpublish dari lp-pages & pindah ke filter status=archived
+    const arcRes = await call(manajerToken, 'POST', `/api/lp/pages/${lpId}/archive`)
+    expect(arcRes.status).toBe(200)
+    expect(gh.files.has('public/01/shopee-cta/index.html')).toBe(false)
+
+    const activeList = await readBody<{ data: { pages: Array<{ id: string }>; counts: { active: number; archived: number } } }>(
+      await call(manajerToken, 'GET', '/api/lp/pages?status=active'),
+    )
+    expect(activeList.data.pages.some((p) => p.id === lpId)).toBe(false)
+    expect(activeList.data.counts.archived).toBe(1)
+
+    const archivedList = await readBody<{ data: { pages: Array<{ id: string; status: string }> } }>(
+      await call(manajerToken, 'GET', '/api/lp/pages?status=archived'),
+    )
+    expect(archivedList.data.pages).toHaveLength(1)
+    expect(archivedList.data.pages[0]?.status).toBe('archived')
+
+    // 7. Pulihkan dari Arsip -> kembali jadi Draft
+    const restored = await readBody<{ data: { page: { status: string } } }>(
+      await call(manajerToken, 'POST', `/api/lp/pages/${lpId}/restore`),
+    )
+    expect(restored.data.page.status).toBe('draft')
+  })
 })

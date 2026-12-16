@@ -45,6 +45,7 @@ export type ApiErrorCode =
   | 'AD_CALENDAR_EXISTS'
   | 'WA_LOG_NOT_FOUND'
   | 'LP_SLUG_TAKEN'
+  | 'LP_CTA_KEY_TAKEN'
   | 'LP_MEDIA_IN_USE'
   | 'LP_MEDIA_TOO_LARGE'
   | 'LP_UNSUPPORTED_MEDIA'
@@ -118,6 +119,7 @@ export const ERROR_CATALOG: Record<ApiErrorCode, { status: number; message: stri
   WA_LOG_NOT_FOUND: { status: 404, message: 'Riwayat pengiriman WhatsApp tidak ditemukan.' },
   // Landing Page & Galeri Media R2.
   LP_SLUG_TAKEN: { status: 409, message: 'Slug ini sudah dipakai untuk kode pengiklan tersebut.' },
+  LP_CTA_KEY_TAKEN: { status: 409, message: 'Kode batch CTA ini sudah dipakai. Gunakan kode lain.' },
   LP_MEDIA_IN_USE: {
     status: 409,
     message: 'Gambar masih dipakai oleh Landing Page. Lepaskan dari LP terkait terlebih dahulu sebelum menghapus.',

@@ -6,6 +6,8 @@
  * dan unit test.
  */
 
+import { buildCtaEmbedSnippet } from './cta-batch'
+
 export const LP_MAX_IMAGE_BYTES = 10 * 1024 * 1024 // 10 MB
 export const LP_MAX_HTML_BYTES = 1024 * 1024 // 1 MB
 export const LP_MAX_PIXEL_BYTES = 32 * 1024 // 32 KB
@@ -23,7 +25,7 @@ export const LP_ALLOWED_IMAGE_TYPES = [
 
 export type LpImageContentType = (typeof LP_ALLOWED_IMAGE_TYPES)[number]
 export type LpMode = 'html' | 'image'
-export type LpStatus = 'draft' | 'published'
+export type LpStatus = 'draft' | 'published' | 'archived'
 
 export type LpImageItem = {
   media_id: string
@@ -68,11 +70,16 @@ export type LandingPageSummary = {
   status: LpStatus
   has_pixel: boolean
   image_count: number
+  cta_batch_id: string | null
+  cta_batch_key: string | null
+  cta_batch_name: string | null
+  cta_sticky_enabled: boolean
   last_commit_sha: string | null
   created_by: string | null
   creator_name: string | null
   updated_by: string | null
   published_at: string | null
+  archived_at: string | null
   created_at: string
   updated_at: string
   can_edit: boolean
@@ -258,6 +265,25 @@ export function injectPixelIntoHtml(html: string, pixelCode: string | null | und
   return `${wrapped}\n${html}`
 }
 
+export function injectCtaIntoHtml(
+  html: string,
+  ctaBatchKey: string | null | undefined,
+  publicBaseUrl: string,
+  options: { sticky?: boolean } = {},
+): string {
+  const key = (ctaBatchKey ?? '').trim()
+  if (key === '') return html
+  // Jika user sudah menempel manual tag data-dv-cta di kode HTML-nya, jangan duplikasi.
+  if (/data-dv-cta\s*=/i.test(html)) return html
+
+  const snippet = `<!-- lp:cta:start -->\n${buildCtaEmbedSnippet(publicBaseUrl, key, options)}\n<!-- lp:cta:end -->`
+  const bodyClose = /<\/body>/i
+  if (bodyClose.test(html)) {
+    return html.replace(bodyClose, `${snippet}\n</body>`)
+  }
+  return `${html}\n${snippet}`
+}
+
 /**
  * Merakit kode HTML statis mobile-first dari daftar gambar R2 terpilih.
  * Urutan gambar mengikuti `imageConfig.items` dan link CDN R2 diambil otomatis dari `mediaBaseUrl`.
@@ -267,6 +293,9 @@ export function renderImageLandingPageHtml(
     title: string
     imageConfig: LpImageConfig
     pixelCode?: string | null
+    ctaBatchKey?: string | null
+    ctaStickyEnabled?: boolean
+    publicBaseUrl?: string
   },
   mediaBaseUrl: string,
 ): string {
@@ -287,6 +316,12 @@ export function renderImageLandingPageHtml(
     })
     .join('\n')
 
+  const ctaKey = (input.ctaBatchKey ?? '').trim()
+  const ctaBlock =
+    ctaKey !== ''
+      ? `\n    <!-- lp:cta:start -->\n    ${buildCtaEmbedSnippet(input.publicBaseUrl ?? 'https://lp.divination.my.id', ctaKey, { sticky: input.ctaStickyEnabled }).replace('\n', '\n    ')}\n    <!-- lp:cta:end -->`
+      : ''
+
   const baseHtml = `<!doctype html>
 <html lang="id">
 <head>
@@ -302,7 +337,7 @@ export function renderImageLandingPageHtml(
 </head>
 <body>
   <main class="lp-stack">
-${imageTags}
+${imageTags}${ctaBlock}
   </main>
 </body>
 </html>`
@@ -317,15 +352,28 @@ export function buildFinalLandingPageHtml(
     htmlContent?: string | null
     imageConfig?: LpImageConfig | null
     pixelCode?: string | null
+    ctaBatchKey?: string | null
+    ctaStickyEnabled?: boolean
+    publicBaseUrl?: string
   },
   mediaBaseUrl: string,
 ): string {
   if (input.mode === 'image') {
     const config = input.imageConfig ?? { items: [] }
     return renderImageLandingPageHtml(
-      { title: input.title, imageConfig: config, pixelCode: input.pixelCode },
+      {
+        title: input.title,
+        imageConfig: config,
+        pixelCode: input.pixelCode,
+        ctaBatchKey: input.ctaBatchKey,
+        ctaStickyEnabled: input.ctaStickyEnabled,
+        publicBaseUrl: input.publicBaseUrl,
+      },
       mediaBaseUrl,
     )
   }
-  return injectPixelIntoHtml(input.htmlContent ?? '', input.pixelCode)
+  const withPixel = injectPixelIntoHtml(input.htmlContent ?? '', input.pixelCode)
+  return injectCtaIntoHtml(withPixel, input.ctaBatchKey, input.publicBaseUrl ?? 'https://lp.divination.my.id', {
+    sticky: input.ctaStickyEnabled,
+  })
 }

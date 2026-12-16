@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { LandingPageDetail, LandingPageSummary } from '@dvflow/shared'
+import type { LandingPageDetail, LandingPageSummary, LpMode } from '@dvflow/shared'
 import { PageHeader } from '../../layout/PageHeader'
 import { ApiError } from '../../lib/api'
 import { Badge } from '../../ui/Badge'
@@ -11,20 +11,25 @@ import { Modal } from '../../ui/Overlay'
 import { DataTable, TableCell, TableRow } from '../../ui/Table'
 import { useToast } from '../../ui/Toast'
 import {
+  archiveLp,
   deleteLp,
+  duplicateLp,
   fetchLpDetail,
   fetchLpPages,
   publishLp,
+  restoreLp,
   unpublishLp,
   type LpAdvertiserOption,
+  type LpCtaBatchOption,
 } from './api'
+import { CtaBatchesTab } from './CtaBatchesTab'
 import { LpEditorView } from './LpEditorView'
 import { MediaLibraryPanel } from './MediaLibraryPanel'
 
 const columns = [
   { key: 'lp', header: 'Landing Page & URL' },
   { key: 'category', header: 'Kategori' },
-  { key: 'mode', header: 'Metode' },
+  { key: 'mode', header: 'Metode & CTA' },
   { key: 'status', header: 'Status' },
   { key: 'owner', header: 'Pembuat' },
   { key: 'actions', header: 'Aksi' },
@@ -33,7 +38,9 @@ const columns = [
 export function LandingPageHub() {
   const toast = useToast()
 
-  const [tab, setTab] = useState<'pages' | 'media'>('pages')
+  const [tab, setTab] = useState<'pages' | 'cta' | 'media'>('pages')
+  const [createPickerOpen, setCreatePickerOpen] = useState(false)
+  const [createMode, setCreateMode] = useState<LpMode>('image')
   const [editorMode, setEditorMode] = useState<'closed' | 'create' | 'edit'>('closed')
   const [editingDetail, setEditingDetail] = useState<LandingPageDetail | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
@@ -44,12 +51,14 @@ export function LandingPageHub() {
   const [categoryFilter, setCategoryFilter] = useState('')
   const [advertiserFilter, setAdvertiserFilter] = useState('')
   const [modeFilter, setModeFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('active')
 
   // Data daftar LP
   const [pages, setPages] = useState<LandingPageSummary[]>([])
+  const [counts, setCounts] = useState<{ active: number; archived: number }>({ active: 0, archived: 0 })
   const [categories, setCategories] = useState<string[]>([])
   const [advertisers, setAdvertisers] = useState<LpAdvertiserOption[]>([])
+  const [ctaBatches, setCtaBatches] = useState<LpCtaBatchOption[]>([])
   const [lockedAdvCode, setLockedAdvCode] = useState<string | null>(null)
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://lp.divination.my.id')
   const [mediaBaseUrl, setMediaBaseUrl] = useState('https://media.divination.my.id')
@@ -79,8 +88,10 @@ export function LandingPageHub() {
       .then((res) => {
         if (cancelled) return
         setPages(res.pages)
+        setCounts(res.counts ?? { active: res.pages.length, archived: 0 })
         setCategories(res.categories)
         setAdvertisers(res.advertisers)
+        setCtaBatches(res.cta_batches ?? [])
         setLockedAdvCode(res.locked_advertiser_code)
         setPublicBaseUrl(res.public_base_url)
         setMediaBaseUrl(res.media_base_url)
@@ -97,16 +108,40 @@ export function LandingPageHub() {
     }
   }, [debouncedSearch, categoryFilter, advertiserFilter, modeFilter, statusFilter, reloadTick])
 
+  function startCreate(mode: LpMode) {
+    setCreatePickerOpen(false)
+    setCreateMode(mode)
+    setEditingDetail(null)
+    setEditorMode('create')
+  }
+
   async function openEdit(page: LandingPageSummary) {
     setLoadingDetail(true)
     try {
       const res = await fetchLpDetail(page.id)
       setEditingDetail(res.page)
+      setCtaBatches(res.cta_batches ?? ctaBatches)
       setEditorMode('edit')
     } catch (err: unknown) {
       toast.show(err instanceof ApiError ? err.message : 'Gagal membuka detail LP.', 'danger')
     } finally {
       setLoadingDetail(false)
+    }
+  }
+
+  async function handleDuplicate(page: LandingPageSummary) {
+    if (busyId) return
+    setBusyId(page.id)
+    try {
+      const res = await duplicateLp(page.id)
+      toast.show(`LP diduplikasi ke /${res.page.advertiser_code}/${res.page.slug} (Draft).`, 'success')
+      setEditingDetail(res.page)
+      setEditorMode('edit')
+      setReloadTick((t) => t + 1)
+    } catch (err: unknown) {
+      toast.show(err instanceof ApiError ? err.message : 'Gagal menduplikasi LP.', 'danger')
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -124,6 +159,25 @@ export function LandingPageHub() {
       setReloadTick((t) => t + 1)
     } catch (err: unknown) {
       toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah status publish LP.', 'danger')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleArchiveOrRestore(page: LandingPageSummary) {
+    if (busyId) return
+    setBusyId(page.id)
+    try {
+      if (page.status === 'archived') {
+        await restoreLp(page.id)
+        toast.show(`LP ${page.advertiser_code}/${page.slug} dipulihkan ke Draft.`, 'success')
+      } else {
+        await archiveLp(page.id)
+        toast.show(`LP ${page.advertiser_code}/${page.slug} dipindahkan ke Arsip.`, 'success')
+      }
+      setReloadTick((t) => t + 1)
+    } catch (err: unknown) {
+      toast.show(err instanceof ApiError ? err.message : 'Gagal memproses arsip LP.', 'danger')
     } finally {
       setBusyId(null)
     }
@@ -148,23 +202,17 @@ export function LandingPageHub() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Landing Page"
-        description={`Publish LP statis ke ${publicBaseUrl.replace(/^https?:\/\//, '')}/<kodepengiklan>/<slug> dan kelola Galeri Media R2 bersama.`}
+        description={`Publish LP statis ke ${publicBaseUrl.replace(/^https?:\/\//, '')}/<kodepengiklan>/<slug>, atur CTA Jadwal Batch, dan kelola Galeri Media R2.`}
         action={
           editorMode === 'closed' && tab === 'pages' ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                setEditingDetail(null)
-                setEditorMode('create')
-              }}
-            >
+            <Button variant="primary" onClick={() => setCreatePickerOpen(true)}>
               + Buat Landing Page
             </Button>
           ) : undefined
         }
       />
 
-      {/* Tab Utama (sembunyikan saat editor terbuka agar fokus penuh) */}
+      {/* 3 Tab Utama */}
       {editorMode === 'closed' ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-2">
           <button
@@ -174,7 +222,16 @@ export function LandingPageHub() {
               tab === 'pages' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
             }`}
           >
-            Daftar Landing Page ({pages.length})
+            Daftar Landing Page ({counts.active})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('cta')}
+            className={`rounded-sm px-3 py-1.5 text-[13px] font-semibold transition-colors ${
+              tab === 'cta' ? 'bg-primary text-white' : 'text-ink-soft hover:bg-soft hover:text-ink'
+            }`}
+          >
+            CTA Jadwal (Batch)
           </button>
           <button
             type="button"
@@ -191,7 +248,9 @@ export function LandingPageHub() {
       {editorMode !== 'closed' ? (
         <LpEditorView
           initialPage={editorMode === 'edit' ? editingDetail : null}
+          initialMode={createMode}
           advertisers={advertisers}
+          ctaBatches={ctaBatches}
           lockedAdvertiserCode={lockedAdvCode}
           existingCategories={categories}
           publicBaseUrl={publicBaseUrl}
@@ -206,12 +265,38 @@ export function LandingPageHub() {
             setReloadTick((t) => t + 1)
           }}
         />
+      ) : tab === 'cta' ? (
+        <CtaBatchesTab onBatchesChanged={() => setReloadTick((t) => t + 1)} />
       ) : tab === 'media' ? (
         <Card>
           <MediaLibraryPanel mode="manage" />
         </Card>
       ) : (
         <Card className="flex flex-col gap-4">
+          {/* Pill Cepat Aktif vs Arsip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('active')}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${
+                  statusFilter !== 'archived' ? 'bg-primary text-white' : 'bg-soft text-ink-soft hover:text-ink'
+                }`}
+              >
+                Aktif ({counts.active})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('archived')}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold transition-colors ${
+                  statusFilter === 'archived' ? 'bg-primary text-white' : 'bg-soft text-ink-soft hover:text-ink'
+                }`}
+              >
+                Arsip ({counts.archived})
+              </button>
+            </div>
+          </div>
+
           {/* Filter Bar: cari slug/kategori/judul + filter kategori, kode pengiklan, mode, status */}
           <div className="flex flex-wrap items-center gap-2.5">
             <SearchInput
@@ -253,15 +338,17 @@ export function LandingPageHub() {
                 onChange={setModeFilter}
               />
             </div>
-            <div className="w-[145px] max-w-full">
+            <div className="w-[155px] max-w-full">
               <Select
                 id="lp-filter-status"
                 ariaLabel="Filter status publish"
                 value={statusFilter}
-                placeholder="Semua Status"
                 options={[
-                  { value: 'published', label: 'Published' },
-                  { value: 'draft', label: 'Draft' },
+                  { value: 'active', label: 'Aktif (Publish & Draft)' },
+                  { value: 'published', label: 'Published saja' },
+                  { value: 'draft', label: 'Draft saja' },
+                  { value: 'archived', label: 'Arsip saja' },
+                  { value: 'all', label: 'Semua Status' },
                 ]}
                 onChange={setStatusFilter}
               />
@@ -281,11 +368,13 @@ export function LandingPageHub() {
             />
           ) : pages.length === 0 ? (
             <EmptyState
-              title="Belum ada Landing Page"
+              title={statusFilter === 'archived' ? 'Belum ada LP di Arsip' : 'Belum ada Landing Page'}
               description={
-                debouncedSearch || categoryFilter || advertiserFilter || modeFilter || statusFilter
+                debouncedSearch || categoryFilter || advertiserFilter || modeFilter
                   ? 'Tidak ada LP yang cocok dengan filter atau pencarian slug/kategori.'
-                  : 'Klik "Buat Landing Page" untuk mempublish LP HTML atau LP Gambar dari Galeri R2.'
+                  : statusFilter === 'archived'
+                    ? 'Landing Page yang diarsipkan akan tersimpan rapi di sini.'
+                    : 'Klik "+ Buat Landing Page" untuk memilih metode HTML Code atau LP Gambar.'
               }
             />
           ) : (
@@ -328,11 +417,24 @@ export function LandingPageHub() {
                         {page.mode === 'image' ? `Gambar (${page.image_count})` : 'HTML Code'}
                       </Badge>
                       {page.has_pixel ? <Badge tone="success">Pixel</Badge> : null}
+                      {page.cta_batch_key ? <Badge tone="webinar">CTA: {page.cta_batch_key}</Badge> : null}
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge tone={page.status === 'published' ? 'success' : 'warning'}>
-                      {page.status === 'published' ? 'Published' : 'Draft'}
+                    <Badge
+                      tone={
+                        page.status === 'published'
+                          ? 'success'
+                          : page.status === 'archived'
+                            ? 'neutral'
+                            : 'warning'
+                      }
+                    >
+                      {page.status === 'published'
+                        ? 'Published'
+                        : page.status === 'archived'
+                          ? 'Arsip'
+                          : 'Draft'}
                     </Badge>
                   </TableCell>
                   <TableCell>
@@ -344,39 +446,90 @@ export function LandingPageHub() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1">
-                      {page.can_edit ? (
+                      {page.status === 'archived' ? (
                         <>
+                          {page.can_edit ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyId === page.id}
+                              onClick={() => void handleArchiveOrRestore(page)}
+                            >
+                              Pulihkan
+                            </Button>
+                          ) : null}
                           <Button
                             variant="ghost"
                             size="sm"
                             disabled={busyId === page.id}
-                            onClick={() => void openEdit(page)}
+                            onClick={() => void handleDuplicate(page)}
                           >
-                            Edit
+                            Duplikat
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyId === page.id}
-                            onClick={() => void handleTogglePublish(page)}
-                          >
-                            {busyId === page.id
-                              ? '…'
-                              : page.status === 'published'
-                                ? 'Unpublish'
-                                : 'Publish'}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyId === page.id}
-                            onClick={() => setDeletingPage(page)}
-                          >
-                            Hapus
-                          </Button>
+                          {page.can_edit ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyId === page.id}
+                              onClick={() => setDeletingPage(page)}
+                            >
+                              Hapus
+                            </Button>
+                          ) : null}
                         </>
                       ) : (
-                        <span className="text-[11px] text-ink-muted">Lihat saja</span>
+                        <>
+                          {page.can_edit ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyId === page.id}
+                              onClick={() => void openEdit(page)}
+                            >
+                              Edit
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyId === page.id}
+                            onClick={() => void handleDuplicate(page)}
+                          >
+                            Duplikat
+                          </Button>
+                          {page.can_edit ? (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={busyId === page.id}
+                                onClick={() => void handleTogglePublish(page)}
+                              >
+                                {busyId === page.id
+                                  ? '…'
+                                  : page.status === 'published'
+                                    ? 'Unpublish'
+                                    : 'Publish'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={busyId === page.id}
+                                onClick={() => void handleArchiveOrRestore(page)}
+                              >
+                                Arsipkan
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={busyId === page.id}
+                                onClick={() => setDeletingPage(page)}
+                              >
+                                Hapus
+                              </Button>
+                            </>
+                          ) : null}
+                        </>
                       )}
                     </div>
                   </TableCell>
@@ -386,6 +539,40 @@ export function LandingPageHub() {
           )}
         </Card>
       )}
+
+      {/* Modal Create Page: Pilih Metode LP Gambar atau LP HTML Code */}
+      <Modal
+        open={createPickerOpen}
+        title="Buat Landing Page — Pilih Metode"
+        onClose={() => setCreatePickerOpen(false)}
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-[12px] text-ink-soft">
+            Pilih metode pembuatan LP yang ingin digunakan. Keduanya menghasilkan halaman statis cepat di{' '}
+            <code className="font-mono">{publicBaseUrl.replace(/^https?:\/\//, '')}</code> dan mendukung Tracking Pixel serta CTA Jadwal.
+          </p>
+          <button
+            type="button"
+            onClick={() => startCreate('image')}
+            className="rounded-lg border border-line bg-card p-3.5 text-left transition-colors hover:border-primary hover:bg-primary/5"
+          >
+            <p className="text-[14px] font-bold text-ink">LP Gambar (Galeri R2)</p>
+            <p className="mt-0.5 text-[12px] text-ink-soft">
+              Pilih & urutkan gambar dari Cloudflare R2. Link CDN gambar dan HTML dirakit otomatis di balik layar.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => startCreate('html')}
+            className="rounded-lg border border-line bg-card p-3.5 text-left transition-colors hover:border-primary hover:bg-primary/5"
+          >
+            <p className="text-[14px] font-bold text-ink">LP HTML Code</p>
+            <p className="mt-0.5 text-[12px] text-ink-soft">
+              Paste langsung kode HTML custom Anda untuk dipublish ke Cloudflare Pages.
+            </p>
+          </button>
+        </div>
+      </Modal>
 
       {/* Modal Konfirmasi Hapus LP */}
       <Modal
@@ -403,7 +590,7 @@ export function LandingPageHub() {
               disabled={busyId !== null}
               onClick={() => void confirmDelete()}
             >
-              {busyId ? 'Menghapus…' : 'Hapus LP'}
+              {busyId ? 'Menghapus…' : 'Hapus Permanen'}
             </Button>
           </>
         }
