@@ -32,7 +32,6 @@ import { MediaLibraryPanel } from './MediaLibraryPanel'
 const columns = [
   { key: 'lp', header: 'Judul' },
   { key: 'product', header: 'Produk' },
-  { key: 'category', header: 'Kategori' },
   { key: 'mode', header: 'Metode & CTA' },
   { key: 'status', header: 'Status' },
   { key: 'owner', header: 'Pembuat' },
@@ -54,7 +53,6 @@ export function LandingPageHub() {
   // Filter daftar LP
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [categoryFilter, setCategoryFilter] = useState('')
   const [advertiserFilter, setAdvertiserFilter] = useState('')
   const [modeFilter, setModeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('active')
@@ -62,7 +60,6 @@ export function LandingPageHub() {
   // Data daftar LP
   const [pages, setPages] = useState<LandingPageSummary[]>([])
   const [counts, setCounts] = useState<{ active: number; archived: number }>({ active: 0, archived: 0 })
-  const [categories, setCategories] = useState<string[]>([])
   const [advertisers, setAdvertisers] = useState<LpAdvertiserOption[]>([])
   const [products, setProducts] = useState<LpProductOption[]>([])
   const [ctaBatches, setCtaBatches] = useState<LpCtaBatchOption[]>([])
@@ -87,7 +84,6 @@ export function LandingPageHub() {
     setError(null)
     fetchLpPages({
       search: debouncedSearch,
-      category: categoryFilter,
       advertiser_code: advertiserFilter,
       product_code: scopeCode || undefined,
       mode: modeFilter,
@@ -97,7 +93,6 @@ export function LandingPageHub() {
         if (cancelled) return
         setPages(res.pages)
         setCounts(res.counts ?? { active: res.pages.length, archived: 0 })
-        setCategories(res.categories)
         setAdvertisers(res.advertisers)
         setProducts(res.products ?? [])
         setCtaBatches(res.cta_batches ?? [])
@@ -115,7 +110,7 @@ export function LandingPageHub() {
     return () => {
       cancelled = true
     }
-  }, [debouncedSearch, categoryFilter, advertiserFilter, scopeCode, modeFilter, statusFilter, reloadTick])
+  }, [debouncedSearch, advertiserFilter, scopeCode, modeFilter, statusFilter, reloadTick])
 
   const effectiveProducts: LpProductOption[] =
     products.length > 0
@@ -271,7 +266,6 @@ export function LandingPageHub() {
           scopedProductCode={scopeCode}
           ctaBatches={ctaBatches}
           lockedAdvertiserCode={lockedAdvCode}
-          existingCategories={categories}
           publicBaseUrl={publicBaseUrl}
           mediaBaseUrl={mediaBaseUrl}
           onCancel={() => {
@@ -314,24 +308,14 @@ export function LandingPageHub() {
             </div>
           </div>
 
-          {/* Filter Bar: cari slug/kategori/judul + filter kategori, kode pengiklan, mode, status */}
+          {/* Filter Bar: cari slug/judul + filter kode pengiklan, mode, status */}
           <div className="flex flex-wrap items-center gap-2.5">
             <SearchInput
               id="lp-search"
               value={search}
               onChange={setSearch}
-              placeholder="Cari slug, kategori, atau judul LP…"
+              placeholder="Cari slug atau judul LP…"
             />
-            <div className="w-[170px] max-w-full">
-              <Select
-                id="lp-filter-category"
-                ariaLabel="Filter kategori"
-                value={categoryFilter}
-                placeholder="Semua Kategori"
-                options={categories.map((cat) => ({ value: cat, label: cat }))}
-                onChange={setCategoryFilter}
-              />
-            </div>
             <div className="w-[175px] max-w-full">
               <Select
                 id="lp-filter-advertiser"
@@ -387,8 +371,8 @@ export function LandingPageHub() {
             <EmptyState
               title={statusFilter === 'archived' ? 'Belum ada LP di Arsip' : 'Belum ada Landing Page'}
               description={
-                debouncedSearch || categoryFilter || advertiserFilter || modeFilter
-                  ? 'Tidak ada LP yang cocok dengan filter atau pencarian slug/kategori.'
+                debouncedSearch || advertiserFilter || modeFilter
+                  ? 'Tidak ada LP yang cocok dengan filter atau pencarian.'
                   : statusFilter === 'archived'
                     ? 'Landing Page yang diarsipkan akan tersimpan rapi di sini.'
                     : 'Klik "+ Buat Landing Page" untuk memilih metode HTML Code atau LP Gambar.'
@@ -404,13 +388,6 @@ export function LandingPageHub() {
                   <TableCell>
                     {page.product_code ? (
                       <Badge tone="primary">{page.product_code}</Badge>
-                    ) : (
-                      <span className="text-[12px] text-ink-muted">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {page.category ? (
-                      <Badge tone="neutral">{page.category}</Badge>
                     ) : (
                       <span className="text-[12px] text-ink-muted">—</span>
                     )}

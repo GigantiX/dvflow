@@ -125,6 +125,9 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     // Kolom Pembuat hanya nama pengiklan tanpa kode dan tidak double
     expect(within(table).queryByText(/01\s*—\s*Zul/)).toBeNull()
     expect(within(table).getAllByText('Zul')).toHaveLength(1)
+    // Tidak ada kolom/filter Kategori di daftar LP
+    expect(screen.queryByLabelText('Filter kategori')).toBeNull()
+    expect(within(table).queryByText('Kategori')).toBeNull()
     // Kolom Aksi memakai tombol ikon tanpa teks dengan urutan yang benar
     const actionButtons = [
       screen.getByRole('button', { name: 'Salin URL' }),
@@ -165,6 +168,7 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       expect(screen.getByText('Buat LP HTML')).toBeTruthy()
     })
     expect(screen.queryByText('Metode Pembuatan LP')).toBeNull()
+    expect(screen.queryByLabelText(/Kategori/i)).toBeNull()
     expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
 
     // Saklar CTA Section default OFF -> dropdown tersembunyi; klik ON -> dropdown muncul
@@ -405,10 +409,83 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
     const requestedPaths: string[] = []
     mockAuthorizedRequest.mockImplementation(async (path: string) => {
       requestedPaths.push(path)
+      if (path.startsWith('/api/lp/pages/lp-km-1')) {
+        return {
+          page: {
+            id: 'lp-km-1',
+            advertiser_code: '01',
+            advertiser_name: 'Zul',
+            product_code: 'KM',
+            product_name: 'Kuliner Mastery',
+            slug: 'promo-km',
+            public_url: 'https://lp.divination.my.id/01/promo-km',
+            title: 'Promo KM',
+            category: null,
+            mode: 'html',
+            status: 'draft',
+            has_pixel: false,
+            image_count: 0,
+            cta_batch_id: null,
+            cta_batch_key: null,
+            cta_batch_name: null,
+            cta_sticky_enabled: false,
+            last_commit_sha: null,
+            created_by: 'u-1',
+            creator_name: 'Zul',
+            updated_by: 'u-1',
+            published_at: null,
+            archived_at: null,
+            created_at: '2026-12-16T00:00:00Z',
+            updated_at: '2026-12-16T00:00:00Z',
+            can_edit: true,
+            pixel_code: null,
+            html_content: '<h1>KM</h1>',
+            image_config: null,
+            referenced_media_ids: [],
+          },
+          media_assets: [],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
+          products: [
+            { id: 'p-1', code: 'KM', name: 'Kuliner Mastery', active: true },
+            { id: 'p-2', code: 'SO', name: 'Seminar Online', active: true },
+          ],
+          cta_batches: [],
+          locked_advertiser_code: null,
+        }
+      }
       if (path.startsWith('/api/lp/pages')) {
         return {
-          pages: [],
-          counts: { active: 0, archived: 0 },
+          pages: [
+            {
+              id: 'lp-km-1',
+              advertiser_code: '01',
+              advertiser_name: 'Zul',
+              product_code: 'KM',
+              product_name: 'Kuliner Mastery',
+              slug: 'promo-km',
+              public_url: 'https://lp.divination.my.id/01/promo-km',
+              title: 'Promo KM',
+              category: null,
+              mode: 'html',
+              status: 'draft',
+              has_pixel: false,
+              image_count: 0,
+              cta_batch_id: null,
+              cta_batch_key: null,
+              cta_batch_name: null,
+              cta_sticky_enabled: false,
+              last_commit_sha: null,
+              created_by: 'u-1',
+              creator_name: 'Zul',
+              updated_by: 'u-1',
+              published_at: null,
+              archived_at: null,
+              created_at: '2026-12-16T00:00:00Z',
+              updated_at: '2026-12-16T00:00:00Z',
+              can_edit: true,
+            },
+          ],
+          counts: { active: 1, archived: 0 },
           categories: [],
           advertisers: [{ id: 'adv-1', code: '01', name: 'Zul', active: true }],
           products: [
@@ -494,11 +571,39 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       expect(mediaCalls.every((p) => !p.includes('product_code'))).toBe(true)
     })
 
-    // Buka editor LP -> Produk terkunci ke KM — Kuliner Mastery
+    // Buka editor Buat LP -> Produk terkunci ke KM — Kuliner Mastery
     fireEvent.click(screen.getByRole('button', { name: /Daftar Landing Page/i }))
     fireEvent.click(screen.getByRole('button', { name: '+ Buat Landing Page' }))
     fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
     expect((await screen.findByText('KM — Kuliner Mastery')).id).toBe('lp-product-locked')
+
+    // Kembali ke daftar -> Edit LP yang sudah ada -> Produk BISA diganti meski sedang di scope KM
+    fireEvent.click(screen.getByRole('button', { name: 'Kembali ke Daftar' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const editProdSelect = (await screen.findByLabelText('Produk')) as HTMLSelectElement
+    expect(editProdSelect.value).toBe('KM')
+    expect(editProdSelect.disabled).toBe(false)
+    fireEvent.change(editProdSelect, { target: { value: 'SO' } })
+    expect(editProdSelect.value).toBe('SO')
+
+    cleanup()
+    requestedPaths.length = 0
+
+    // Saat scope "Semua Produk" (code: ''), buat LP baru mengharuskan pilih Produk manual
+    render(
+      <MemoryRouter>
+        <ProductScopeContext.Provider value={{ ...scopedValue, code: '', selectedLabel: 'Semua Produk' }}>
+          <ToastProvider>
+            <LandingPageHub />
+          </ToastProvider>
+        </ProductScopeContext.Provider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '+ Buat Landing Page' }))
+    fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
+    const allScopeProdSelect = (await screen.findByLabelText('Produk')) as HTMLSelectElement
+    expect(allScopeProdSelect.value).toBe('')
+    expect(allScopeProdSelect.disabled).toBe(false)
 
     cleanup()
     requestedPaths.length = 0

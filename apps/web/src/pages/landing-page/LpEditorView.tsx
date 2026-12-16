@@ -34,7 +34,6 @@ export function LpEditorView({
   scopedProductCode = '',
   ctaBatches,
   lockedAdvertiserCode,
-  existingCategories,
   publicBaseUrl,
   mediaBaseUrl,
   onSaved,
@@ -47,7 +46,6 @@ export function LpEditorView({
   scopedProductCode?: string
   ctaBatches: LpCtaBatchOption[]
   lockedAdvertiserCode: string | null
-  existingCategories: string[]
   publicBaseUrl: string
   mediaBaseUrl: string
   onSaved: (page: LandingPageDetail, wasPublished: boolean) => void
@@ -55,13 +53,17 @@ export function LpEditorView({
 }) {
   const toast = useToast()
   const isEditing = initialPage !== null
-  const isProductLocked = scopedProductCode !== ''
+  // Saat membuat LP baru dalam scope 1 produk spesifik, produk otomatis terisi & terkunci.
+  // Saat Edit LP yang sudah jadi (atau buat di "Semua Produk"), produk bebas dipilih/diganti.
+  const isProductLocked = !isEditing && scopedProductCode !== ''
 
   const defaultAdv =
     initialPage?.advertiser_code ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
-  const defaultProduct = isProductLocked
-    ? scopedProductCode
-    : (initialPage?.product_code ?? (products.length === 1 ? (products[0]?.code ?? '') : ''))
+  const defaultProduct = isEditing
+    ? (initialPage?.product_code ?? '')
+    : isProductLocked
+      ? scopedProductCode
+      : ''
 
   const initialPixelParsed = parseLpMetaPixelConfig(initialPage?.pixel_code)
   const initialLegacyPixel =
@@ -72,7 +74,6 @@ export function LpEditorView({
   const [title, setTitle] = useState(initialPage?.title ?? '')
   const [slug, setSlug] = useState(initialPage?.slug ?? '')
   const [slugTouched, setSlugTouched] = useState(isEditing)
-  const [category, setCategory] = useState(initialPage?.category ?? '')
   const mode: LpMode = initialPage?.mode ?? initialMode
   const [metaPixelIdsInput, setMetaPixelIdsInput] = useState(
     initialPixelParsed ? initialPixelParsed.pixel_ids.join(', ') : '',
@@ -170,7 +171,7 @@ export function LpEditorView({
         product_code: productCode || null,
         slug: validSlug,
         title: title.trim(),
-        category: category.trim() || null,
+        category: initialPage?.category ?? null,
         mode,
         pixel_code: serializedPixelCode,
         html_content: mode === 'html' ? htmlContent : null,
@@ -287,7 +288,7 @@ export function LpEditorView({
       ) : null}
 
       {/* Metadata Utama */}
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
         {lockedAdvertiserCode ? (
           <div>
             <FieldLabel htmlFor="lp-adv-locked">Kode Pengiklan</FieldLabel>
@@ -366,25 +367,6 @@ export function LpEditorView({
             setSlug(raw.toLowerCase().replace(/[^a-z0-9-]/g, '-'))
           }}
         />
-
-        <div>
-          <FieldLabel htmlFor="lp-category">Kategori (bebas)</FieldLabel>
-          <input
-            id="lp-category"
-            list="lp-category-suggestions"
-            value={category}
-            maxLength={60}
-            disabled={saving}
-            placeholder="mis. shopee"
-            onChange={(e) => setCategory(e.target.value)}
-            className="h-9 w-full rounded-sm border border-line bg-card px-3 text-[13px] text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none disabled:bg-soft"
-          />
-          <datalist id="lp-category-suggestions">
-            {existingCategories.map((cat) => (
-              <option key={cat} value={cat} />
-            ))}
-          </datalist>
-        </div>
       </div>
 
       {/* Konten sesuai Mode yang sudah dipilih */}

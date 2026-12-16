@@ -540,14 +540,11 @@ export async function getLandingPage(context: RouteContext): Promise<Response> {
     })
   }
 
-  const rowProductCode = normalizeLpProductCode(row.product_code)
   const visibleCtaBatches = ctaLookup.list.filter((b) => {
     if (b.id === row.cta_batch_id) return true
     if (b.status !== 'active') return false
     const ctaProd = normalizeLpProductCode(b.product_code)
-    if (!canViewLpScopedRow(access, ctaProd)) return false
-    if (rowProductCode !== null && ctaProd !== rowProductCode) return false
-    return true
+    return canViewLpScopedRow(access, ctaProd)
   })
 
   return ok({

@@ -107,12 +107,16 @@ export function CtaBatchEditor({
 }) {
   const toast = useToast()
   const isEditing = initialBatch !== null
-  const isProductLocked = scopedProductCode !== ''
+  // Saat buat CTA Section baru di scope 1 produk spesifik, produk otomatis terisi & terkunci.
+  // Saat Edit CTA Section yang sudah jadi (atau di "Semua Produk"), produk tetap bisa diganti.
+  const isProductLocked = !isEditing && scopedProductCode !== ''
   const defaultAdv =
     initialBatch?.advertiser_code ?? prefill?.advertiserCode ?? lockedAdvertiserCode ?? advertisers[0]?.code ?? ''
-  const defaultProduct = isProductLocked
-    ? scopedProductCode
-    : (initialBatch?.product_code ?? prefill?.productCode ?? (products.length === 1 ? (products[0]?.code ?? '') : ''))
+  const defaultProduct = isEditing
+    ? (initialBatch?.product_code ?? '')
+    : isProductLocked
+      ? scopedProductCode
+      : (prefill?.productCode ?? '')
   const defaultName = initialBatch?.name ?? prefill?.name ?? ''
   const defaultKey = initialBatch?.batch_key ?? (prefill?.name ? normalizeCtaBatchKey(prefill.name) : '')
 
