@@ -93,6 +93,7 @@ export type CtaBatchesResponse = {
 
 export type CtaCalendarCheckResponse = {
   advertiser_code: string | null
+  scoped_product_code?: string | null
   assigned_product_codes: string[]
   matched_events: CalendarEventCandidate[]
   other_events: CalendarEventCandidate[]
@@ -192,9 +193,15 @@ export function fetchCtaBatches(filters: {
   return authorizedRequest<CtaBatchesResponse>(`/api/lp/cta-batches${qs ? `?${qs}` : ''}`)
 }
 
-export function checkCtaCalendarEvents(advertiserCode?: string): Promise<CtaCalendarCheckResponse> {
-  const qs = advertiserCode ? `?advertiser_code=${encodeURIComponent(advertiserCode)}` : ''
-  return authorizedRequest<CtaCalendarCheckResponse>(`/api/lp/cta-batches/calendar-events${qs}`)
+export function checkCtaCalendarEvents(
+  advertiserCode?: string,
+  productCode?: string,
+): Promise<CtaCalendarCheckResponse> {
+  const params = new URLSearchParams()
+  if (advertiserCode) params.set('advertiser_code', advertiserCode)
+  if (productCode) params.set('product_code', productCode)
+  const qs = params.toString()
+  return authorizedRequest<CtaCalendarCheckResponse>(`/api/lp/cta-batches/calendar-events${qs ? `?${qs}` : ''}`)
 }
 
 export function createCtaBatch(payload: CtaBatchSavePayload): Promise<{ batch: CtaBatchSummary; synced_to_r2: boolean }> {

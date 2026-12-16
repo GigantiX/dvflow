@@ -404,6 +404,7 @@ export async function saveCtaSettings(context: RouteContext): Promise<Response> 
 export async function checkCalendarEventsForCta(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, LP_PERMISSION)
   const reqCode = (context.url.searchParams.get('advertiser_code') ?? '').trim()
+  const reqProductCode = (context.url.searchParams.get('product_code') ?? '').trim().toUpperCase()
   const [advertisersData, products, links, events] = await Promise.all([
     loadAdvertisersMap(context),
     context.db.selectRows<ProductRow>('products', { order: 'code.asc' }, 'id,code,name,active'),
@@ -475,17 +476,33 @@ export async function checkCalendarEventsForCta(context: RouteContext): Promise<
 
   const matchedEvents: CalendarEventCandidate[] = []
   const otherEvents: CalendarEventCandidate[] = []
-  for (const ev of upcoming) {
-    const candidate = toCandidate(ev)
-    if (assignedCodes.size === 0 || assignedCodes.has(ev.product_code.toUpperCase())) {
-      matchedEvents.push(candidate)
-    } else {
-      otherEvents.push(candidate)
+
+  // Jika pengguna sedang membuka Product Scope spesifik (bukan "Semua Produk"),
+  // scan HANYA jadwal milik produk tersebut tanpa mencampur produk lain.
+  if (reqProductCode !== '') {
+    const allowedByScope =
+      actor.has_all_product_access || assignedCodes.size === 0 || assignedCodes.has(reqProductCode)
+    if (allowedByScope) {
+      for (const ev of upcoming) {
+        if (ev.product_code.toUpperCase() === reqProductCode) {
+          matchedEvents.push(toCandidate(ev))
+        }
+      }
+    }
+  } else {
+    for (const ev of upcoming) {
+      const candidate = toCandidate(ev)
+      if (assignedCodes.size === 0 || assignedCodes.has(ev.product_code.toUpperCase())) {
+        matchedEvents.push(candidate)
+      } else {
+        otherEvents.push(candidate)
+      }
     }
   }
 
   return ok({
     advertiser_code: targetAdv?.code ?? null,
+    scoped_product_code: reqProductCode !== '' ? reqProductCode : null,
     assigned_product_codes: Array.from(assignedCodes).sort(),
     matched_events: matchedEvents,
     other_events: otherEvents,

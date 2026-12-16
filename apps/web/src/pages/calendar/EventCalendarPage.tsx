@@ -109,10 +109,13 @@ export function EventCalendarTab() {
 
   const events = useMemo(() => {
     const list = data?.events ?? []
-    return scopeCode === '' ? list : list.filter((event) => event.product_code === scopeCode)
+    if (scopeCode === '') return list
+    const target = scopeCode.toUpperCase()
+    return list.filter((event) => event.product_code.toUpperCase() === target)
   }, [data, scopeCode])
   const products = data?.products ?? []
-  const scopedProducts = scopeCode === '' ? products : products.filter((product) => product.code === scopeCode)
+  const scopedProducts =
+    scopeCode === '' ? products : products.filter((product) => product.code.toUpperCase() === scopeCode.toUpperCase())
   const cells = useMemo(() => monthGrid(month.getFullYear(), month.getMonth()), [month])
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>()

@@ -30,6 +30,7 @@ export const PRODUCT_SCOPED_PATHS = new Set([
   '/report-tax',
   '/performa',
   '/template-follow-up',
+  '/cta-jadwal',
 ])
 
 export function isProductScopedPath(pathname: string): boolean {

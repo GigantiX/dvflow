@@ -12,6 +12,7 @@ import {
   type CtaThemeMode,
 } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
+import { useProductScope } from '../../layout/ProductScope'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
@@ -42,6 +43,8 @@ const STATUS_BUTTONS: Array<{ value: CtaSessionStatus; label: string; activeClas
 
 export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => void }) {
   const toast = useToast()
+  const productScope = useProductScope()
+  const scopeCode = productScope !== null && productScope.chosen ? productScope.code : ''
 
   // Filter daftar CTA Section yang sudah dibuat
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active')
@@ -131,7 +134,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     setCalendarLoading(true)
     setCalendarError(null)
     setSelectedEventIds(new Set())
-    checkCtaCalendarEvents(newSectionAdvCode || lockedAdvCode || undefined)
+    checkCtaCalendarEvents(newSectionAdvCode || lockedAdvCode || undefined, scopeCode || undefined)
       .then((res) => {
         if (cancelled) return
         setMatchedEvents(res.matched_events)
@@ -149,7 +152,7 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
     return () => {
       cancelled = true
     }
-  }, [createMode, newSectionAdvCode, lockedAdvCode])
+  }, [createMode, newSectionAdvCode, lockedAdvCode, scopeCode])
 
   function openAutoModal() {
     setNewSectionName('')
@@ -692,9 +695,11 @@ export function CtaBatchesTab({ onBatchesChanged }: { onBatchesChanged?: () => v
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[12px] text-ink-soft">
             <span>
-              {assignedProducts.length > 0
-                ? `Jadwal mendatang (WIB/WITA/WIT) untuk produk pengiklan (${assignedProducts.join(', ')}):`
-                : 'Jadwal mendatang (WIB/WITA/WIT) dari Kalender Event:'}
+              {scopeCode !== ''
+                ? `Jadwal mendatang produk ${scopeCode} dari Kalender Event:`
+                : assignedProducts.length > 0
+                  ? `Jadwal mendatang (WIB/WITA/WIT) untuk produk pengiklan (${assignedProducts.join(', ')}):`
+                  : 'Jadwal mendatang (WIB/WITA/WIT) dari Kalender Event:'}
             </span>
             {otherEvents.length > 0 ? (
               <button

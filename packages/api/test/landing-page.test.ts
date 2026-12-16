@@ -449,6 +449,26 @@ describe('Landing Page & R2 Media Library API', () => {
     expect(calRes.data.matched_events[0]?.suggested_title).toContain('Seminar Jakarta')
     expect(calRes.data.other_events).toHaveLength(1)
 
+    // 1b. Saat Product Scope spesifik dipilih (product_code=SHPE), scan HANYA produk itu (other_events kosong)
+    const scopedRes = await readBody<{
+      data: {
+        scoped_product_code: string | null
+        matched_events: Array<{ id: string; product_code: string }>
+        other_events: Array<{ id: string; product_code: string }>
+      }
+    }>(await call(adv01Token, 'GET', '/api/lp/cta-batches/calendar-events?product_code=SHPE'))
+    expect(scopedRes.data.scoped_product_code).toBe('SHPE')
+    expect(scopedRes.data.matched_events).toHaveLength(1)
+    expect(scopedRes.data.matched_events[0]?.product_code).toBe('SHPE')
+    expect(scopedRes.data.other_events).toHaveLength(0)
+
+    // Akun advertiser terbatas tidak boleh menarik produk di luar aksesnya lewat product_code manual
+    const forbiddenScopedRes = await readBody<{
+      data: { matched_events: Array<{ id: string }>; other_events: Array<{ id: string }> }
+    }>(await call(adv01Token, 'GET', '/api/lp/cta-batches/calendar-events?product_code=TKTK'))
+    expect(forbiddenScopedRes.data.matched_events).toHaveLength(0)
+    expect(forbiddenScopedRes.data.other_events).toHaveLength(0)
+
     // 2. Ubah pengaturan default template ke ticket-pass + dark -> CTA Section baru otomatis mewarisinya
     const setDefRes = await call(manajerToken, 'PATCH', '/api/lp/cta-settings', {
       default_template_key: 'ticket-pass',
