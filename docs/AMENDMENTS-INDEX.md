@@ -3,7 +3,7 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Cari ID/topik amendemen di tabel ini, lalu baca **HANYA rentang barisnya** di `docs/AMENDMENTS.md` (jangan baca seluruh 200 KB file).
 
-- **Total entri:** 112 (dari `A1` sampai `A111`, total 2784 baris di `docs/AMENDMENTS.md`)
+- **Total entri:** 113 (dari `A1` sampai `A112`, total 2800 baris di `docs/AMENDMENTS.md`)
 
 | ID | Ringkasan | Baris di `docs/AMENDMENTS.md` |
 |---|---|---|
@@ -119,3 +119,4 @@
 | **A109** | Report Spend KPI Akurat per Entry Harian + Retensi Permanen Tiket, Perbandingan & Performa Analitik (7 Desember 2026) | L2731-L2753 |
 | **A110** | Status `completed` OrderOnline → `Paid` (`200 OK` No-Op Jika Sudah `Paid`) & Backup Re-Check 10 Menit (17 Desember 2026) | L2754-L2773 |
 | **A111** | Backup Sync OrderOnline Terjadwal 12 Jam & Independen dari Status Webhook (17 Desember 2026) | L2774-L2784 |
+| **A112** | Urutan & Default Tab Realtime Presensi + Filter Rentang Jam WIB (Tanpa Filter Sesi) (18 Desember 2026) | L2785-L2800 |

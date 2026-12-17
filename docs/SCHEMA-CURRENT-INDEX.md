@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 114 (`0001_extensions.sql` .. `20261217040000_orderonline_sync_state.sql`)
-- **`public.schema_version()` tertinggi:** **118** (`20261217040000_orderonline_sync_state.sql`)
+- **Total file migrasi:** 115 (`0001_extensions.sql` .. `20261218000000_presensi_realtime_time_range.sql`)
+- **`public.schema_version()` tertinggi:** **119** (`20261218000000_presensi_realtime_time_range.sql`)
 - **Tabel aktif:** 55 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -130,7 +130,7 @@
 | `delete_unmapped_orders` | `0051_delete_unmapped_orders.sql` | L7-L48 | 1x | `(p_actor_id uuid, p_order_ids text[])` |
 | `developer_reset_data` | `0028_master_configuration_rules.sql` | L140-L220 | 2x | `(p_scopes text[], p_actor_id uuid)` |
 | `export_orders_page` | `20261216210000_phone_search_orders_dashboard.sql` | L202-L331 | 8x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
-| `export_presensi_page` | `20261216210500_phone_search_presensi.sql` | L210-L409 | 9x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `export_presensi_page` | `20261218000000_presensi_realtime_time_range.sql` | L266-L512 | 10x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `export_refund_page` | `20261216211000_phone_search_refund_tax_ots.sql` | L126-L244 | 2x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `finish_ad_spend_card` | `20261121170000_ad_spend_resumes.sql` | L198-L224 | 1x | `(p_actor uuid, p_card_id uuid)` |
 | `has_permission` | `0027_permission_enforcement.sql` | L20-L22 | 1x | `(p_key text)` |
@@ -157,8 +157,8 @@
 | `performance_month_resume` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L725-L855 | 2x | `(p_month date)` |
 | `phone_search_pattern` | `20261216210000_phone_search_orders_dashboard.sql` | L39-L62 | 1x | `(p_search text)` |
 | `platform_fee_percent` | `0031_platform_fee_and_epayment_tax.sql` | L48-L55 | 1x | `()` |
-| `presensi_page` | `20261216210500_phone_search_presensi.sql` | L6-L208 | 11x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
-| `presensi_summary` | `20261216210500_phone_search_presensi.sql` | L411-L544 | 8x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `presensi_page` | `20261218000000_presensi_realtime_time_range.sql` | L14-L263 | 12x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
+| `presensi_summary` | `20261218000000_presensi_realtime_time_range.sql` | L515-L687 | 9x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
 | `product_status_list` | `0059_status_pages.sql` | L83-L126 | 1x | `()` |
 | `purge_ad_spend_drafts` | `20261121170000_ad_spend_resumes.sql` | L712-L742 | 1x | `()` |
 | `purge_expired_sessions` | `0026_master_features_and_stability.sql` | L185-L201 | 1x | `()` |
@@ -179,7 +179,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261217040000_orderonline_sync_state.sql` | L7-L8 | 86x | `()` |
+| `schema_version` | `20261218000000_presensi_realtime_time_range.sql` | L7-L8 | 87x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

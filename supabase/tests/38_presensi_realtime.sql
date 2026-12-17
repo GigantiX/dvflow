@@ -322,6 +322,85 @@ select throws_ok(
   'DF011', 'INVALID_DATE_MODE', 'mode tanggal tidak dikenal ditolak'
 );
 
+-- ---------------------------------------------------------------------------
+-- Filter rentang jam WIB pada Realtime Presensi (2 sesi dalam 1 hari)
+-- ---------------------------------------------------------------------------
+-- p38-online-a: 10:00 & 10:05 today
+-- p38-partial : 11:00 & 11:05 today + 11:00 yesterday
+-- OTS-380001  : 12:00 & 12:05 today
+-- p38-resched : 13:00 today (order asal S1 -> reschedule S2)
+-- p38-webinar : 14:00 today
+-- p38-yesterday: 15:00 yesterday
+select is((public.presensi_page(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_date_mode => 'attendance',
+    p_time_from => '09:30',
+    p_time_to => '11:30'
+  )->>'total')::int, 2, 'rentang jam pagi (09:30-11:30) hanya menyertakan p38-online-a dan p38-partial');
+
+select is((public.presensi_page(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_date_mode => 'attendance',
+    p_time_from => '12:00',
+    p_time_to => '15:00'
+  )->>'total')::int, 3, 'rentang jam siang (12:00-15:00) menyertakan OTS, p38-resched, dan p38-webinar');
+
+select is((public.presensi_page(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_date_mode => 'attendance',
+    p_time_from => '12:00',
+    p_time_to => '12:00'
+  )->'rows'->0->>'checked_in_in_range')::int, 1, 'batas menit akhir 12:00 inklusif hingga 12:00:59 (tiket 12:00 masuk, 12:05 tidak)');
+
+select is((public.presensi_page(
+    p_product_code => 'PRTD',
+    p_date_mode => 'attendance',
+    p_time_from => '10:30',
+    p_time_to => '11:30'
+  )->>'total')::int, 1, 'tanpa tanggal, rentang jam menyaring jam WIB per hari (today & yesterday)');
+
+select is((public.presensi_summary(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_date_mode => 'attendance',
+    p_time_from => '12:00',
+    p_time_to => '15:00'
+  )->>'sudah_hadir')::int, 4, 'summary mengikuti rentang jam (OTS 2 + resched 1 + webinar 1)');
+
+select is((public.export_presensi_page(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_date_mode => 'attendance',
+    p_time_from => '09:30',
+    p_time_to => '11:30'
+  )->>'total')::int, 2, 'export mengikuti rentang jam');
+
+select is((public.presensi_page(
+    p_product_code => 'PRTD',
+    p_date_from => (select today from t38_dates),
+    p_date_to => (select today from t38_dates),
+    p_time_from => '09:30',
+    p_time_to => '11:30'
+  )->>'total')::int, 2, 'mode order mengabaikan filter rentang jam');
+
+select throws_ok(
+  $$select public.presensi_page(p_date_mode => 'attendance', p_time_from => '15:00', p_time_to => '10:00')$$,
+  'DF011', 'INVALID_TIME_RANGE', 'jam mulai lebih besar dari jam selesai ditolak'
+);
+
+select throws_ok(
+  $$select public.presensi_page(p_date_mode => 'attendance', p_time_from => '25:00')$$,
+  'DF011', 'INVALID_TIME_RANGE', 'format jam tidak valid ditolak'
+);
+
 reset role;
 select * from finish();
 rollback;

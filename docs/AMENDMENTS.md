@@ -2780,4 +2780,20 @@ Pengguna meminta pilihan **Produk** pada halaman **Template Follow Up** (`/templ
 - Menghapus ketergantungan pada aktivitas webhook (`last_received_at` / *calm polling* 1 halaman): setiap putaran terjadwal selalu memindai penuh hingga `MAX_LIST_PAGES` (4 halaman / 200 order dalam batas *lookback* 48 jam) tanpa memandang apakah webhook aktif atau mati.
 - Mekanisme *round-robin* 1 toko per tick (`MAX_CONNECTIONS_PER_RUN = 1`), lanjutan instan untuk toko berstatus `needs_catchup`, cooldown `429` 15 menit, cache JWT 12 jam, dan tombol manual **Sync** di `/integrasi` tetap berlaku tanpa perubahan skema database (`schema_version` tetap `118`).
 
+---
+
+## A112 — Urutan & Default Tab Realtime Presensi + Filter Rentang Jam WIB (Tanpa Filter Sesi) (18 Desember 2026)
+
+**Mengamendemen:** `A68` (urutan/default tab Presensi Acara dan filter di tab *Realtime Presensi*).
+
+**Keputusan (dikonfirmasi pengguna 18 Desember 2026):**
+- Urutan tab di halaman **Presensi Acara** (`/presensi`) diubah menjadi **Realtime Presensi** di posisi pertama dan **Berdasarkan Orderan** di sampingnya; tab default saat halaman dibuka menjadi **Realtime Presensi** (`p_date_mode = 'attendance'`).
+- Di tab **Realtime Presensi**, **Filter sesi** dihapus dari UI (`StandardFilterBar` `hideSession`) dan `p_session` tidak dikirim (`null`), agar peserta yang berpindah antara Sesi 1 dan Sesi 2 pada hari yang sama tetap terlihat berdasarkan waktu check-in aktual.
+- Di tab **Realtime Presensi**, ditambahkan **Filter rentang jam** (`TimeRangeField`, format WIB `HH:MM`) di baris utama filter di samping *Tanggal presensi*; filter menyaring `attendance_events.clicked_at` dalam jam WIB per hari (batas atas menit inklusif hingga `:59.999999`) secara konsisten di `presensi_page`, `export_presensi_page`, dan `presensi_summary`.
+
+### Implementasi
+
+Migrasi `20261218000000_presensi_realtime_time_range.sql` (`schema_version` 118 → 119): menambah parameter trailing opsional `p_time_from text default null, p_time_to text default null` pada `presensi_page`, `export_presensi_page`, dan `presensi_summary` (kompatibel dengan pemanggil lama *shared-DB* `dvflow.pages.dev`). Web: `apps/web/src/lib/filters.ts`, `queries.ts`, `apps/web/src/pages/shared/TimeRangeField.tsx`, `FilterControls.tsx`, `StandardFilterBar.tsx`, `apps/web/src/pages/presensi/PresensiPage.tsx`. Tes: `supabase/tests/01_rls_and_grants.sql`, `38_presensi_realtime.sql`, `apps/web/test/filters.test.ts`, `filter-layout.test.tsx`, `presensi-realtime.test.tsx`, `render.test.tsx`.
+
+
 
