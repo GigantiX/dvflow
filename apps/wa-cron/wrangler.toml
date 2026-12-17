@@ -3,7 +3,7 @@
 # Masa transisi shared-DB & prioritas sync order/QR:
 #   - WA Admin Bot, Citta AI, & FU Queue ditahan dulu (`RUN_WA_ADMIN_BOT = "false"`,
 #     `RUN_FU_QUEUE = "false"`).
-#   - Backup re-check OrderOnline REST API 10 menit aktif (`RUN_ORDERONLINE_SYNC = "true"`).
+#   - Backup sync OrderOnline REST API tiap 12 jam (00:00 & 12:00 WIB) aktif (`RUN_ORDERONLINE_SYNC = "true"`).
 #
 # Deploy:
 #   npx wrangler deploy -c apps/wa-cron/wrangler.toml

@@ -32,7 +32,7 @@ function apiOrderDetail(orderId: string, overrides: Record<string, unknown> = {}
   }
 }
 
-describe('orderonline backup sync (10-minute re-check)', () => {
+describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
   it('cache JWT 12 jam, skip Paid/Refund, tarik order hilang ke DB', async () => {
     const state = createFakeState({ config: sampleConfig() })
     const apiTokenEnc = await encrypt('token-mtix', ENC_KEY)
@@ -91,17 +91,48 @@ describe('orderonline backup sync (10-minute re-check)', () => {
     expect(state.orderonlineSyncState).toHaveLength(1)
     expect(state.orderonlineSyncState[0]?.['last_missing_count']).toBe(1)
 
-    // Run kedua 11 menit kemudian memakai JWT cache tanpa hit /auth lagi.
+    // Sebelum slot 00:00 WIB (mis. 15:00 WIB) dilewati untuk koneksi yang sama.
+    const skippedRes = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date('2026-12-17T08:00:00Z'), // 15:00 WIB
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(skippedRes.checked).toBe(0)
+    expect(skippedRes.synced).toBe(0)
+
+    // Tepat di slot berikutnya (00:00 WIB = 17:00Z) tetap jalan dan memakai JWT cache tanpa hit /auth lagi.
     const res2 = await runOrderOnlineSyncBatch(
       db,
       env,
-      new Date(NOW.getTime() + 11 * 60 * 1000),
+      new Date('2026-12-17T17:00:00Z'), // 2026-12-18 00:00 WIB
       {},
       fetchMock as unknown as typeof fetch,
     )
     expect(res2.checked).toBe(1)
     expect(res2.synced).toBe(0)
     expect(authCalls).toHaveLength(1)
+
+    // 1 menit setelahnya di slot yang sama (00:01 WIB) tidak dijalankan ulang.
+    const skippedAfterSlot = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date('2026-12-17T17:01:00Z'), // 2026-12-18 00:01 WIB
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(skippedAfterSlot.checked).toBe(0)
+
+    // Slot siang berikutnya (12:00 WIB = 05:00Z) tetap dijalankan.
+    const res3 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date('2026-12-18T05:00:00Z'), // 2026-12-18 12:00 WIB
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(res3.checked).toBe(1)
   })
 
   it('429 auth memicu cooldown 15m di toko tsb tanpa memblokir toko lain', async () => {
@@ -240,7 +271,7 @@ describe('orderonline backup sync (10-minute re-check)', () => {
     expect(r3.results[0]?.needs_catchup).toBe(false)
   })
 
-  it('calm polling hanya menarik 1 halaman bila webhook baru saja aktif dan mendukung sync per order_id', async () => {
+  it('tetap memindai penuh (tanpa bergantung webhook aktif) dan mendukung sync per order_id', async () => {
     const state = createFakeState({ config: sampleConfig() })
     state.orderonlineConnections.push({
       id: '11111111-1111-1111-1111-111111111111',
@@ -302,7 +333,7 @@ describe('orderonline backup sync (10-minute re-check)', () => {
     const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
     const db = createFakeDb(state)
     await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
-    expect(listPages).toHaveLength(1)
+    expect(listPages).toHaveLength(4)
 
     // Sync manual 1 Order ID spesifik tanpa scan list.
     const singleRes = await runOrderOnlineSyncBatch(
@@ -314,7 +345,7 @@ describe('orderonline backup sync (10-minute re-check)', () => {
     )
     expect(singleRes.synced).toBe(1)
     expect(state.orders.find((o) => o['order_id'] === 'CLM-777')?.['app_status']).toBe('Paid')
-    expect(listPages).toHaveLength(1)
+    expect(listPages).toHaveLength(4)
   })
 
   it('pending re-check memeriksa order Pending lama dan upgrade ke Paid bila sudah processing', async () => {
@@ -396,5 +427,55 @@ describe('orderonline backup sync (10-minute re-check)', () => {
       }),
     )
     expect(forbidden.status).toBe(403)
+  })
+
+  it('tetap menjalankan sync pada jam jadwal meski sebelumnya sempat manual sync dan mendukung override jam WIB', async () => {
+    const state = createFakeState({ config: sampleConfig() })
+    state.orderonlineConnections.push({
+      id: '11111111-1111-1111-1111-111111111111',
+      name: 'SchedStore',
+      slug: 'SCH',
+      active: true,
+      api_token_encrypted: await encrypt('tok-sch', ENC_KEY),
+      webhook_secret_encrypted: 'x',
+      webhook_secret_hash: 'y',
+      last_received_at: null,
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    state.orderonlineSyncState.push({
+      connection_id: '11111111-1111-1111-1111-111111111111',
+      api_jwt_encrypted: await encrypt('jwt-cached', ENC_KEY),
+      api_jwt_expires_at: '2026-12-18T18:00:00Z',
+      last_checked_at: '2026-12-17T07:00:00Z', // 14:00 WIB (mis. hasil manual sync)
+      last_synced_order_at: null,
+      needs_catchup: false,
+      cooldown_until: null,
+      last_missing_count: 0,
+      last_error: null,
+    })
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }))
+    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY, ORDERONLINE_SYNC_HOURS_WIB: '3,15' })
+    const db = createFakeDb(state)
+
+    // Sebelum 15:00 WIB (14:59 WIB) masih belum masuk slot baru -> skip.
+    const beforeSlot = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date('2026-12-17T07:59:00Z'), // 14:59 WIB
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(beforeSlot.checked).toBe(0)
+
+    // Tepat di slot 15:00 WIB (08:00Z) tetap jalan meski jam 14:00 WIB sempat sync.
+    const atSlot = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date('2026-12-17T08:00:00Z'), // 15:00 WIB
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(atSlot.checked).toBe(1)
   })
 })

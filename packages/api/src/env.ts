@@ -77,4 +77,6 @@ export type Env = {
   LP_GITHUB_API_BASE?: string
   /** Override base URL OrderOnline API v1 (dipakai unit test). */
   ORDERONLINE_API_BASE?: string
+  /** Daftar jam WIB (0..23) dipisah koma untuk jadwal backup sync OrderOnline (default `0,12`). */
+  ORDERONLINE_SYNC_HOURS_WIB?: string
 }

@@ -2769,4 +2769,15 @@ Pengguna meminta pilihan **Produk** pada halaman **Template Follow Up** (`/templ
    - Tabel additive `public.orderonline_sync_state` (`schema_version = 118`) menyimpan cache JWT terenkripsi (`12` jam), cursor waktu per koneksi, status `needs_catchup`, dan `cooldown_until` bila terkena `429`.
    - Worker `apps/wa-cron` memicu `POST /api/internal/orderonline-sync/run` setiap menit dengan pola *round-robin* (maks 2 toko/menit yang melewati interval 10 menit atau berstatus `needs_catchup`), pagination otomatis hingga 4 halaman (200 order) saat terjadi lonjakan, batas *lookback* 48 jam, dan budget detail maks 12 order per putaran memakai `upsert_connected_order`.
 
+---
+
+## A111 — Backup Sync OrderOnline Terjadwal 12 Jam & Independen dari Status Webhook (17 Desember 2026)
+
+**Mengamendemen:** `A110` (jadwal & mode *calm polling* backup sync OrderOnline REST API).
+
+**Keputusan (dikonfirmasi pengguna 17 Desember 2026):**
+- Backup sync OrderOnline dijalankan pada **jadwal tetap 12 jam sekali** dalam waktu WIB (default `00:00` & `12:00 WIB`, dapat disesuaikan lewat env `ORDERONLINE_SYNC_HOURS_WIB`), sehingga pasti berjalan di jam tersebut meskipun sebelumnya sempat dilakukan sync manual.
+- Menghapus ketergantungan pada aktivitas webhook (`last_received_at` / *calm polling* 1 halaman): setiap putaran terjadwal selalu memindai penuh hingga `MAX_LIST_PAGES` (4 halaman / 200 order dalam batas *lookback* 48 jam) tanpa memandang apakah webhook aktif atau mati.
+- Mekanisme *round-robin* 1 toko per tick (`MAX_CONNECTIONS_PER_RUN = 1`), lanjutan instan untuk toko berstatus `needs_catchup`, cooldown `429` 15 menit, cache JWT 12 jam, dan tombol manual **Sync** di `/integrasi` tetap berlaku tanpa perubahan skema database (`schema_version` tetap `118`).
+
 

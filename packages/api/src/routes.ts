@@ -227,7 +227,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/follow-up/queue/:id/retry', handler: retryFollowUpQueueItem, auth: 'access' },
   // Dipanggil cron Worker khusus antrean Follow-Up (`X-WA-Cron-Secret`, bukan JWT).
   { method: 'POST', path: '/api/internal/follow-up-queue/run', handler: runFollowUpQueue, auth: 'none' },
-  // Backup re-check OrderOnline REST API tiap 10 menit per toko aktif (`X-WA-Cron-Secret`).
+  // Backup re-check OrderOnline REST API terjadwal tiap 12 jam (00:00 & 12:00 WIB) per toko aktif (`X-WA-Cron-Secret`).
   { method: 'POST', path: '/api/internal/orderonline-sync/run', handler: runOrderOnlineSync, auth: 'none' },
   // A29: pendaftaran peserta OTS (bayar di lokasi).
   { method: 'GET', path: '/api/ots/duplicates', handler: otsDuplicates, auth: 'access' },

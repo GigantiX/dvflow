@@ -7,7 +7,7 @@
  *   - `RUN_FU_QUEUE` (default `'false'`, diset `'true'` di Divination untuk memproses
  *     Priority Queue Follow-Up per produk dengan jeda manusiawi 15-25 detik);
  *   - `RUN_ORDERONLINE_SYNC` (default `'false'`, diset `'true'` di Divination untuk
- *     backup re-check OrderOnline REST API tiap 10 menit per toko aktif).
+ *     backup sync OrderOnline REST API terjadwal tiap 12 jam / 00:00 & 12:00 WIB per toko aktif).
  */
 export type WaCronEnv = {
   APP_BASE_URL: string

@@ -16,21 +16,52 @@ import { buildEffectiveOrderId, ingestCanonicalOrder } from './handlers'
 const DEFAULT_ORDERONLINE_API_BASE = 'https://api.orderonline.id/v1'
 const ORDERONLINE_USER_AGENT = 'dvflow-orderonline-sync/1.0'
 const MAX_CONNECTIONS_PER_RUN = 1
-const RECHECK_INTERVAL_MS = 10 * 60 * 1000
-const CALM_WEBHOOK_WINDOW_MS = 15 * 60 * 1000
+const DEFAULT_SYNC_HOURS_WIB = [0, 12] as const
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+const RECHECK_INTERVAL_MS = 12 * 60 * 60 * 1000
 const JWT_TTL_MS = 12 * 60 * 60 * 1000
 const COOLDOWN_MS = 15 * 60 * 1000
 const LOOKBACK_CAP_MS = 48 * 60 * 60 * 1000
 const PENDING_LOOKBACK_CAP_MS = 72 * 60 * 60 * 1000
 const CURSOR_OVERLAP_MS = 30 * 60 * 1000
 const LIST_PAGE_LIMIT = 50
-const CALM_LIST_PAGES = 1
 const MAX_LIST_PAGES = 4
 const MAX_DETAIL_FETCHES = 6
 const PENDING_RECHECK_MIN_AGE_MS = 15 * 60 * 1000
 const PENDING_QUERY_LIMIT = 300
 const PENDING_RECHECK_LIMIT = 4
 const HTTP_TIMEOUT_MS = 15_000
+
+export function parseSyncHoursWib(raw: string | undefined): number[] {
+  if (!raw || raw.trim() === '') return [...DEFAULT_SYNC_HOURS_WIB]
+  const parsed = Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((part) => Number(part.trim()))
+        .filter((h) => Number.isInteger(h) && h >= 0 && h <= 23),
+    ),
+  ).sort((a, b) => a - b)
+  return parsed.length > 0 ? parsed : [...DEFAULT_SYNC_HOURS_WIB]
+}
+
+export function getLatestScheduleSlotStartMs(nowMs: number, hoursWib: readonly number[]): number {
+  const wib = new Date(nowMs + WIB_OFFSET_MS)
+  const year = wib.getUTCFullYear()
+  const month = wib.getUTCMonth()
+  const day = wib.getUTCDate()
+  const hour = wib.getUTCHours()
+
+  for (let i = hoursWib.length - 1; i >= 0; i -= 1) {
+    const slotHour = hoursWib[i] as number
+    if (slotHour <= hour) {
+      return Date.UTC(year, month, day, slotHour, 0, 0, 0) - WIB_OFFSET_MS
+    }
+  }
+
+  const lastSlotPrevDay = hoursWib[hoursWib.length - 1] as number
+  return Date.UTC(year, month, day - 1, lastSlotPrevDay, 0, 0, 0) - WIB_OFFSET_MS
+}
 
 type ConnectionRow = {
   id: string
@@ -387,17 +418,12 @@ async function syncSingleConnection(
   }
 
   // Batas maksimal lookback selalu 48 jam agar toko lama tidak menarik arsip berbulan-bulan.
+  // Tidak tergantung status webhook (`last_received_at`): setiap jadwal sync selalu memindai hingga `MAX_LIST_PAGES`.
   const floor48hMs = nowMs - LOOKBACK_CAP_MS
   const lastSyncedMs = parseTimestampMs(existingState?.last_synced_order_at)
   const cutoffMs =
     lastSyncedMs !== null ? Math.max(floor48hMs, lastSyncedMs - CURSOR_OVERLAP_MS) : floor48hMs
-  const lastWebhookMs = parseTimestampMs(conn.last_received_at)
-  const webhookRecentlyHealthy =
-    lastWebhookMs !== null &&
-    lastWebhookMs >= nowMs - CALM_WEBHOOK_WINDOW_MS &&
-    !existingState?.needs_catchup &&
-    (existingState?.last_missing_count ?? 0) === 0
-  const maxListPages = webhookRecentlyHealthy ? CALM_LIST_PAGES : MAX_LIST_PAGES
+  const maxListPages = MAX_LIST_PAGES
 
   const candidates: ListCandidate[] = []
   let newestOrderIso: string | null = null
@@ -627,13 +653,15 @@ export async function runOrderOnlineSyncBatch(
       return cooldownMs === null || cooldownMs <= nowMs
     })
   } else {
+    const syncHoursWib = parseSyncHoursWib(env.ORDERONLINE_SYNC_HOURS_WIB)
+    const slotStartMs = getLatestScheduleSlotStartMs(nowMs, syncHoursWib)
     const due = withToken.filter((c) => {
       const st = stateById.get(c.id)
       const cooldownMs = parseTimestampMs(st?.cooldown_until)
       if (cooldownMs !== null && cooldownMs > nowMs) return false
       if (st?.needs_catchup) return true
       const lastCheckedMs = parseTimestampMs(st?.last_checked_at)
-      return lastCheckedMs === null || lastCheckedMs <= nowMs - RECHECK_INTERVAL_MS
+      return lastCheckedMs === null || lastCheckedMs < slotStartMs
     })
 
     due.sort((a, b) => {
@@ -668,8 +696,8 @@ export async function runOrderOnlineSyncBatch(
  * POST /api/internal/orderonline-sync/run
  *
  * Dipanggil cron Worker setiap 1 menit (dengan header `X-WA-Cron-Secret`); di dalamnya
- * memproses maksimal 1 toko per tick yang melewati interval re-check 10 menit / `needs_catchup`
- * agar tetap jauh di bawah batas subrequest & CPU Cloudflare Workers Free Plan.
+ * memproses maksimal 1 toko per tick pada jadwal tetap 12 jam (default 00:00 & 12:00 WIB)
+ * atau lanjutan `needs_catchup` agar tetap jauh di bawah batas subrequest & CPU Workers Free Plan.
  */
 export async function runOrderOnlineSync(context: RouteContext): Promise<Response> {
   const expectedSecret = (context.env.WA_CRON_SECRET ?? '').trim()
