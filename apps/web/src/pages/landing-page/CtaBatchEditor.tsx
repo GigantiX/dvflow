@@ -673,11 +673,11 @@ export function CtaBatchEditor({
             )}
           </div>
 
-          {/* Preview Embed Code Singkat */}
+          {/* Preview CTA Section Code */}
           <div className="rounded-lg border border-line bg-soft/40 p-3">
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="text-[12px] font-semibold text-ink-soft">
-                Embed Code Singkat (Scalev, OrderOnline, Berdu, WordPress, Wix, HTML)
+                CTA Section Code
               </span>
               <Button
                 variant="ghost"
