@@ -152,15 +152,27 @@ describe('orderonline backup sync (10-minute re-check)', () => {
 
     const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
     const db = createFakeDb(state)
-    const res = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
-    expect(res.checked).toBe(2)
-    expect(res.synced).toBe(1)
-    expect(res.results.find((r) => r.slug === 'STA')?.cooldown).toBe(true)
-    expect(res.results.find((r) => r.slug === 'STB')?.synced).toBe(1)
+    // Tick 1: default 1 toko/tick memproses STA yang terkena 429 cooldown.
+    const r1 = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
+    expect(r1.checked).toBe(1)
+    expect(r1.results[0]?.slug).toBe('STA')
+    expect(r1.results[0]?.cooldown).toBe(true)
+
+    // Tick 2 (1 menit kemudian): STA dilewati (cooldown), langsung memproses STB.
+    const r2 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date(NOW.getTime() + 60 * 1000),
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(r2.checked).toBe(1)
+    expect(r2.synced).toBe(1)
+    expect(r2.results.find((r) => r.slug === 'STB')?.synced).toBe(1)
     expect(state.orders.find((o) => o['order_id'] === 'STB-900')).toBeDefined()
   })
 
-  it('mematuhi cap 12 detail/toko dan menandai needs_catchup untuk tick berikutnya', async () => {
+  it('mematuhi cap 6 detail/toko dan menandai needs_catchup untuk tick berikutnya', async () => {
     const state = createFakeState({ config: sampleConfig() })
     state.orderonlineConnections.push({
       id: '11111111-1111-1111-1111-111111111111',
@@ -204,7 +216,7 @@ describe('orderonline backup sync (10-minute re-check)', () => {
     const db = createFakeDb(state)
 
     const r1 = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
-    expect(r1.synced).toBe(12)
+    expect(r1.synced).toBe(6)
     expect(r1.results[0]?.needs_catchup).toBe(true)
 
     const r2 = await runOrderOnlineSyncBatch(
@@ -214,8 +226,95 @@ describe('orderonline backup sync (10-minute re-check)', () => {
       {},
       fetchMock as unknown as typeof fetch,
     )
-    expect(r2.synced).toBe(3)
-    expect(r2.results[0]?.needs_catchup).toBe(false)
+    expect(r2.synced).toBe(6)
+    expect(r2.results[0]?.needs_catchup).toBe(true)
+
+    const r3 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date(NOW.getTime() + 120 * 1000),
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(r3.synced).toBe(3)
+    expect(r3.results[0]?.needs_catchup).toBe(false)
+  })
+
+  it('calm polling hanya menarik 1 halaman bila webhook baru saja aktif dan mendukung sync per order_id', async () => {
+    const state = createFakeState({ config: sampleConfig() })
+    state.orderonlineConnections.push({
+      id: '11111111-1111-1111-1111-111111111111',
+      name: 'CalmStore',
+      slug: 'CLM',
+      active: true,
+      api_token_encrypted: await encrypt('tok', ENC_KEY),
+      webhook_secret_encrypted: 'x',
+      webhook_secret_hash: 'y',
+      last_received_at: '2026-12-17T05:55:00Z',
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    state.orderonlineSyncState.push({
+      connection_id: '11111111-1111-1111-1111-111111111111',
+      api_jwt_encrypted: await encrypt('jwt-cached', ENC_KEY),
+      api_jwt_expires_at: '2026-12-17T18:00:00Z',
+      last_checked_at: null,
+      last_synced_order_at: null,
+      needs_catchup: false,
+      cooldown_until: null,
+      last_missing_count: 0,
+      last_error: null,
+    })
+
+    const listPages: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/orders?sort=desc')) {
+        listPages.push(url)
+        return new Response(
+          JSON.stringify({
+            data: Array.from({ length: 50 }, (_, idx) => ({
+              order_id: `E${idx}`,
+              status: 'processing',
+              created_at: '2026-12-17 05:50:00',
+            })),
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/orders/777')) {
+        return new Response(JSON.stringify(apiOrderDetail('777')), { status: 200 })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    // Seed all E0..E49 as already Paid so there are 0 deltas.
+    for (let i = 0; i < 50; i += 1) {
+      state.orders.push({
+        id: `ord-${i}`,
+        order_id: `CLM-E${i}`,
+        raw_order_id: `E${i}`,
+        connection_id: '11111111-1111-1111-1111-111111111111',
+        app_status: 'Paid',
+        created_at: '2026-12-17T05:50:00Z',
+      })
+    }
+
+    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const db = createFakeDb(state)
+    await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
+    expect(listPages).toHaveLength(1)
+
+    // Sync manual 1 Order ID spesifik tanpa scan list.
+    const singleRes = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      { connectionId: '11111111-1111-1111-1111-111111111111', orderId: 'CLM-777' },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(singleRes.synced).toBe(1)
+    expect(state.orders.find((o) => o['order_id'] === 'CLM-777')?.['app_status']).toBe('Paid')
+    expect(listPages).toHaveLength(1)
   })
 
   it('pending re-check memeriksa order Pending lama dan upgrade ke Paid bila sudah processing', async () => {

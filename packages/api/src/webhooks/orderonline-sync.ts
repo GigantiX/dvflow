@@ -14,17 +14,22 @@ import { adaptOrderOnlineApiOrder, toIsoTimestamp } from './adapter'
 import { buildEffectiveOrderId, ingestCanonicalOrder } from './handlers'
 
 const DEFAULT_ORDERONLINE_API_BASE = 'https://api.orderonline.id/v1'
-const MAX_CONNECTIONS_PER_RUN = 2
+const ORDERONLINE_USER_AGENT = 'dvflow-orderonline-sync/1.0'
+const MAX_CONNECTIONS_PER_RUN = 1
 const RECHECK_INTERVAL_MS = 10 * 60 * 1000
+const CALM_WEBHOOK_WINDOW_MS = 15 * 60 * 1000
 const JWT_TTL_MS = 12 * 60 * 60 * 1000
 const COOLDOWN_MS = 15 * 60 * 1000
 const LOOKBACK_CAP_MS = 48 * 60 * 60 * 1000
+const PENDING_LOOKBACK_CAP_MS = 72 * 60 * 60 * 1000
 const CURSOR_OVERLAP_MS = 30 * 60 * 1000
 const LIST_PAGE_LIMIT = 50
+const CALM_LIST_PAGES = 1
 const MAX_LIST_PAGES = 4
-const MAX_DETAIL_FETCHES = 12
+const MAX_DETAIL_FETCHES = 6
 const PENDING_RECHECK_MIN_AGE_MS = 15 * 60 * 1000
-const PENDING_RECHECK_LIMIT = 3
+const PENDING_QUERY_LIMIT = 300
+const PENDING_RECHECK_LIMIT = 4
 const HTTP_TIMEOUT_MS = 15_000
 
 type ConnectionRow = {
@@ -33,6 +38,7 @@ type ConnectionRow = {
   slug: string
   active: boolean
   api_token_encrypted: string | null
+  last_received_at: string | null
   created_at: string
 }
 
@@ -178,7 +184,11 @@ async function authenticateOrderOnline(
     `${apiBase}/auth`,
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'user-agent': ORDERONLINE_USER_AGENT,
+      },
       body: JSON.stringify({ token: apiToken }),
     },
     fetchImpl,
@@ -255,6 +265,7 @@ async function syncSingleConnection(
   existingState: SyncStateRow | undefined,
   nowDate: Date,
   fetchImpl: typeof fetch,
+  targetOrderId?: string,
 ): Promise<ConnectionSyncSummary> {
   const nowMs = nowDate.getTime()
   const nowIso = nowDate.toISOString()
@@ -334,9 +345,14 @@ async function syncSingleConnection(
   }
 
   const authedGet = async <T>(pathAndQuery: string): Promise<ApiFetchResult<T>> => {
+    const authHeaders = {
+      authorization: `Bearer ${jwt}`,
+      accept: 'application/json',
+      'user-agent': ORDERONLINE_USER_AGENT,
+    }
     let res = await fetchJsonWithTimeout<T>(
       `${apiBase}${pathAndQuery}`,
-      { method: 'GET', headers: { authorization: `Bearer ${jwt}`, accept: 'application/json' } },
+      { method: 'GET', headers: authHeaders },
       fetchImpl,
     )
     if (!res.ok && res.unauthorized && !refreshedJwtThisRun) {
@@ -346,11 +362,28 @@ async function syncSingleConnection(
       }
       res = await fetchJsonWithTimeout<T>(
         `${apiBase}${pathAndQuery}`,
-        { method: 'GET', headers: { authorization: `Bearer ${jwt}`, accept: 'application/json' } },
+        { method: 'GET', headers: { ...authHeaders, authorization: `Bearer ${jwt}` } },
         fetchImpl,
       )
     }
     return res
+  }
+
+  // Jika permintaan manual menyertakan rawOrderId spesifik, langsung tarik 1 order tsb.
+  if (typeof targetOrderId === 'string' && targetOrderId.trim() !== '') {
+    const rawId = extractRawOrderId({ order_id: targetOrderId.trim(), raw_order_id: null, created_at: nowIso }, conn.slug)
+    const detailRes = await authedGet<unknown>(`/orders/${encodeURIComponent(rawId)}`)
+    if (!detailRes.ok) {
+      summary.error = `DETAIL_${detailRes.error}`
+      if (detailRes.rateLimited) summary.cooldown = true
+      return summary
+    }
+    summary.scanned = 1
+    summary.deltas = 1
+    const action = await ingestDetailPayload(db, conn, detailRes.data)
+    if (action === 'inserted' || action === 'updated') summary.synced = 1
+    else if (action === 'noop_already_paid') summary.noop = 1
+    return summary
   }
 
   // Batas maksimal lookback selalu 48 jam agar toko lama tidak menarik arsip berbulan-bulan.
@@ -358,6 +391,13 @@ async function syncSingleConnection(
   const lastSyncedMs = parseTimestampMs(existingState?.last_synced_order_at)
   const cutoffMs =
     lastSyncedMs !== null ? Math.max(floor48hMs, lastSyncedMs - CURSOR_OVERLAP_MS) : floor48hMs
+  const lastWebhookMs = parseTimestampMs(conn.last_received_at)
+  const webhookRecentlyHealthy =
+    lastWebhookMs !== null &&
+    lastWebhookMs >= nowMs - CALM_WEBHOOK_WINDOW_MS &&
+    !existingState?.needs_catchup &&
+    (existingState?.last_missing_count ?? 0) === 0
+  const maxListPages = webhookRecentlyHealthy ? CALM_LIST_PAGES : MAX_LIST_PAGES
 
   const candidates: ListCandidate[] = []
   let newestOrderIso: string | null = null
@@ -365,7 +405,7 @@ async function syncSingleConnection(
   let hitRateLimit = false
   let listError: string | null = null
 
-  for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+  for (let page = 1; page <= maxListPages; page += 1) {
     const listRes = await authedGet<{ data?: unknown[] }>(
       `/orders?sort=desc&limit=${LIST_PAGE_LIMIT}&page=${page}`,
     )
@@ -474,16 +514,20 @@ async function syncSingleConnection(
     }
   }
 
-  // Jika tidak ada delta baru dari list, lakukan re-check hingga 3 order Pending berusia 15m..48h.
-  if (deltas.length === 0 && !abortedDetail) {
+  // Jika tidak ada backlog catch-up dan masih ada kuota subrequest, putar hingga 4 order
+  // Pending berusia 15m..72h (cakupan hingga 300 baris agar toko padat tidak kelaparan rotasi).
+  const remainingBudget = Math.max(0, MAX_DETAIL_FETCHES - batch.length)
+  const pendingCheckCap = Math.min(PENDING_RECHECK_LIMIT, remainingBudget)
+  if (!hasMoreAfterBatch && !abortedDetail && pendingCheckCap > 0) {
+    const floor72hMs = nowMs - PENDING_LOOKBACK_CAP_MS
     const pendingRows = await db.selectRows<PendingOrderRow>(
       'orders',
       {
         connection_id: `eq.${conn.id}`,
         app_status: 'eq.Pending',
-        created_at: `gte.${new Date(floor48hMs).toISOString()}`,
+        created_at: `gte.${new Date(floor72hMs).toISOString()}`,
         order: 'created_at.asc',
-        limit: '25',
+        limit: String(PENDING_QUERY_LIMIT),
       },
       'order_id,raw_order_id,created_at',
     )
@@ -496,7 +540,7 @@ async function syncSingleConnection(
       const rotationStart =
         (Math.floor(nowMs / RECHECK_INTERVAL_MS) * PENDING_RECHECK_LIMIT) % agedPending.length
       const selected: PendingOrderRow[] = []
-      const count = Math.min(PENDING_RECHECK_LIMIT, agedPending.length)
+      const count = Math.min(pendingCheckCap, agedPending.length)
       for (let i = 0; i < count; i += 1) {
         const item = agedPending[(rotationStart + i) % agedPending.length]
         if (item) selected.push(item)
@@ -553,14 +597,14 @@ export async function runOrderOnlineSyncBatch(
   db: Db,
   env: Env,
   nowDate: Date,
-  options: { connectionId?: string; all?: boolean; limit?: number } = {},
+  options: { connectionId?: string; orderId?: string; all?: boolean; limit?: number } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ checked: number; synced: number; results: ConnectionSyncSummary[] }> {
   const [connections, states] = await Promise.all([
     db.selectRows<ConnectionRow>(
       'orderonline_connections',
       { active: 'is.true', order: 'created_at.asc,id.asc', limit: '500' },
-      'id,name,slug,active,api_token_encrypted,created_at',
+      'id,name,slug,active,api_token_encrypted,last_received_at,created_at',
     ),
     db.selectRows<SyncStateRow>(
       'orderonline_sync_state',
@@ -612,7 +656,7 @@ export async function runOrderOnlineSyncBatch(
   const results: ConnectionSyncSummary[] = []
   let syncedTotal = 0
   for (const conn of targets) {
-    const res = await syncSingleConnection(db, env, conn, stateById.get(conn.id), nowDate, fetchImpl)
+    const res = await syncSingleConnection(db, env, conn, stateById.get(conn.id), nowDate, fetchImpl, options.orderId)
     results.push(res)
     syncedTotal += res.synced
   }
@@ -624,7 +668,8 @@ export async function runOrderOnlineSyncBatch(
  * POST /api/internal/orderonline-sync/run
  *
  * Dipanggil cron Worker setiap 1 menit (dengan header `X-WA-Cron-Secret`); di dalamnya
- * memproses maksimal 2 toko per tick yang melewati interval re-check 10 menit / `needs_catchup`.
+ * memproses maksimal 1 toko per tick yang melewati interval re-check 10 menit / `needs_catchup`
+ * agar tetap jauh di bawah batas subrequest & CPU Cloudflare Workers Free Plan.
  */
 export async function runOrderOnlineSync(context: RouteContext): Promise<Response> {
   const expectedSecret = (context.env.WA_CRON_SECRET ?? '').trim()
@@ -641,18 +686,22 @@ export async function runOrderOnlineSync(context: RouteContext): Promise<Respons
 /**
  * POST /api/integrations/orderonline/sync
  *
- * Trigger manual backup sync / backfill oleh admin dengan izin `config.integrasi`.
+ * Trigger manual backup sync / backfill (atau per Order ID tertentu) oleh admin dengan izin `config.integrasi`.
  */
 export async function syncOrderOnlineNow(context: RouteContext): Promise<Response> {
   await requirePermission(context, 'config.integrasi')
 
   let connectionId: string | undefined
+  let orderId: string | undefined
   let all = false
   try {
     const raw = (await context.request.json()) as Record<string, unknown> | null
     if (raw && typeof raw === 'object') {
       if (typeof raw['connection_id'] === 'string' && /^[0-9a-f-]{36}$/i.test(raw['connection_id'])) {
         connectionId = raw['connection_id']
+      }
+      if (typeof raw['order_id'] === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw['order_id'].trim())) {
+        orderId = raw['order_id'].trim()
       }
       if (raw['all'] === true) all = true
     }
@@ -661,6 +710,10 @@ export async function syncOrderOnlineNow(context: RouteContext): Promise<Respons
   }
 
   const nowDate = context.env.ORDERONLINE_API_BASE ? context.now : new Date()
-  const result = await runOrderOnlineSyncBatch(context.db, context.env, nowDate, { connectionId, all })
+  const result = await runOrderOnlineSyncBatch(context.db, context.env, nowDate, {
+    connectionId,
+    orderId: connectionId ? orderId : undefined,
+    all,
+  })
   return ok(result)
 }

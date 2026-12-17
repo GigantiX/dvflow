@@ -22,3 +22,39 @@ it('saves a connection, clears its token and displays the generated webhook', as
   await screen.findByText(/1. URL Webhook OrderOnline/)
   expect((screen.getByLabelText(/Personal Access Token/) as HTMLInputElement).value).toBe('')
 })
+it('renders backup sync status and triggers manual sync per connection', async () => {
+  vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+    if (path === '/api/integrations/orderonline/sync' && options?.method === 'POST') {
+      return { checked: 1, synced: 2, results: [{ error: null }] }
+    }
+    return {
+      rows: [
+        {
+          id: 'conn-1',
+          name: 'Master TikTok',
+          slug: 'MTIX',
+          active: true,
+          has_api_token: true,
+          last_received_at: '2026-12-17T02:00:00Z',
+          sync_state: {
+            last_checked_at: '2026-12-17T02:05:00Z',
+            last_synced_order_at: '2026-12-17T01:55:00Z',
+            needs_catchup: false,
+            cooldown_until: null,
+            last_missing_count: 2,
+            last_error: null,
+          },
+        },
+      ],
+    }
+  })
+  render(<IntegrationsPage />)
+  await screen.findByText(/Menambal 2 order/)
+  fireEvent.click(screen.getByRole('button', { name: 'Sync' }))
+  await waitFor(() =>
+    expect(authorizedRequest).toHaveBeenCalledWith('/api/integrations/orderonline/sync', {
+      method: 'POST',
+      body: { connection_id: 'conn-1' },
+    }),
+  )
+})

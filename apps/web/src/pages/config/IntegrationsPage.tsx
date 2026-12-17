@@ -12,6 +12,15 @@ import { Modal } from '../../ui/Overlay'
 import { DataTable, TableRow, TableCell } from '../../ui/Table'
 import { useToast } from '../../ui/Toast'
 
+type SyncStateSummary = {
+  last_checked_at: string | null
+  last_synced_order_at: string | null
+  needs_catchup: boolean
+  cooldown_until: string | null
+  last_missing_count: number
+  last_error: string | null
+}
+
 type Connection = {
   id: string
   name: string
@@ -19,6 +28,18 @@ type Connection = {
   active: boolean
   has_api_token: boolean
   last_received_at: string | null
+  sync_state?: SyncStateSummary | null
+}
+
+function formatSyncLabel(row: Connection): string {
+  if (!row.has_api_token) return 'Perlu Token API'
+  const s = row.sync_state
+  if (!s) return 'Menunggu cek'
+  if (s.last_error) return `Gagal (${s.last_error})`
+  const checked = s.last_checked_at ? new Date(s.last_checked_at).toLocaleString('id-ID') : '-'
+  if (s.needs_catchup) return `Catch-up · ${checked}`
+  if (s.last_missing_count > 0) return `Menambal ${s.last_missing_count} order · ${checked}`
+  return `Normal · ${checked}`
 }
 
 const base = '/api/integrations/orderonline'
@@ -28,6 +49,7 @@ const columns = [
   { key: 'status', header: 'Status' },
   { key: 'api', header: 'Token API' },
   { key: 'received', header: 'Webhook Terakhir' },
+  { key: 'sync', header: 'Backup Sync' },
   { key: 'actions', header: 'Aksi' },
 ]
 
@@ -272,6 +294,7 @@ export function IntegrationsPage() {
                     status: row.active ? 'Aktif' : 'Nonaktif',
                     api: row.has_api_token ? 'Tersimpan' : 'Belum diisi',
                     received: row.last_received_at ?? 'Belum ada',
+                    sync: formatSyncLabel(row),
                   })),
               }}
             >
@@ -289,6 +312,19 @@ export function IntegrationsPage() {
                     {row.last_received_at
                       ? new Date(row.last_received_at).toLocaleString('id-ID')
                       : 'Belum ada'}
+                  </TableCell>
+                  <TableCell>
+                    <span
+                      className={
+                        row.sync_state?.last_error
+                          ? 'text-[12px] font-medium text-danger'
+                          : (row.sync_state?.last_missing_count ?? 0) > 0 || row.sync_state?.needs_catchup
+                            ? 'text-[12px] font-medium text-amber-700'
+                            : 'text-[12px] text-ink-soft'
+                      }
+                    >
+                      {formatSyncLabel(row)}
+                    </span>
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
@@ -324,6 +360,31 @@ export function IntegrationsPage() {
                         }
                       >
                         Tes API
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy || !row.active || !row.has_api_token}
+                        onClick={() =>
+                          void run(async () => {
+                            const result = await authorizedRequest<{
+                              checked: number
+                              synced: number
+                              results?: Array<{ error?: string | null; pending_checked?: number }>
+                            }>(`${base}/sync`, { method: 'POST', body: { connection_id: row.id } })
+                            const first = result.results?.[0]
+                            reload()
+                            if (first?.error) {
+                              toast.show(`Sync ${row.slug} gagal: ${first.error}`, 'danger')
+                            } else {
+                              toast.show(
+                                `Sync ${row.slug} selesai (${result.synced} diperbarui).`,
+                                'success',
+                              )
+                            }
+                          })
+                        }
+                      >
+                        Sync
                       </Button>
                       {hasPermission(profile, 'action.delete_master') ? <Button size="sm" variant="danger" disabled={busy} onClick={() => setDeleting(row)}>
                         Hapus

@@ -16,6 +16,15 @@ async function getConnection(context: RouteContext) {
   if (!row) throw new ApiFailure('NOT_FOUND')
   return row
 }
+type SyncStateRow = {
+  connection_id: string
+  last_checked_at: string | null
+  last_synced_order_at: string | null
+  needs_catchup: boolean
+  cooldown_until: string | null
+  last_missing_count: number
+  last_error: string | null
+}
 export async function listConnections(context: RouteContext): Promise<Response> {
   await requireAdmin(context)
   const rows: Connection[] = []
@@ -24,7 +33,38 @@ export async function listConnections(context: RouteContext): Promise<Response> 
     rows.push(...page)
     if (page.length < 500) break
   }
-  return ok({ rows: rows.map(row => ({ id: row.id, name: row.name, slug: row.slug, active: row.active, has_api_token: !!row.api_token_encrypted, last_received_at: row.last_received_at })) })
+  const syncRows = await context.db.selectRows<SyncStateRow>(
+    'orderonline_sync_state',
+    { limit: '500' },
+    'connection_id,last_checked_at,last_synced_order_at,needs_catchup,cooldown_until,last_missing_count,last_error',
+  )
+  const syncById = new Map<string, SyncStateRow>()
+  for (const s of syncRows) {
+    if (typeof s.connection_id === 'string') syncById.set(s.connection_id, s)
+  }
+  return ok({
+    rows: rows.map((row) => {
+      const sync = syncById.get(row.id)
+      return {
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        active: row.active,
+        has_api_token: !!row.api_token_encrypted,
+        last_received_at: row.last_received_at,
+        sync_state: sync
+          ? {
+              last_checked_at: sync.last_checked_at,
+              last_synced_order_at: sync.last_synced_order_at,
+              needs_catchup: Boolean(sync.needs_catchup),
+              cooldown_until: sync.cooldown_until,
+              last_missing_count: Number(sync.last_missing_count ?? 0),
+              last_error: sync.last_error ?? null,
+            }
+          : null,
+      }
+    }),
+  })
 }
 export async function saveConnection(context: RouteContext): Promise<Response> {
   await requireAdmin(context)
