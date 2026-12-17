@@ -2749,3 +2749,24 @@ Pengguna meminta pilihan **Produk** pada halaman **Template Follow Up** (`/templ
 - Web: perbarui teks keterangan subjudul `Tiket Paid per Sesi` di `apps/web/src/pages/report-spend/ReportSpendPage.tsx`.
 - Tes: `supabase/tests/48_ad_spend_cards.sql` ditambah regresi filter parsial pasca Selesai, retensi permanen Tiket/Perbandingan/Opsi A pasca purge 3 bulan, serta fallback `advertiser_performance`, `performance_month_resume`, dan `ad_calendar_publish_date`.
 
+---
+
+## A110 — Status `completed` OrderOnline → `Paid` (`200 OK` No-Op Jika Sudah `Paid`) & Backup Re-Check 10 Menit (17 Desember 2026)
+
+**Melengkapi & mengamandemen:** `K23` (`packages/shared/src/domain/status.ts`) dan ingestion webhook OrderOnline (`packages/api/src/webhooks/`).
+
+**Masalah di lapangan:**
+1. OrderOnline mengirimkan webhook dengan `status: "completed"` (selain `"complete"`). Penolakan `422 UNSUPPORTED_ORDER_STATUS` menimbulkan ribuan error `422` (`2.169` penolakan dalam 7 hari) serta menahan order bila `processing` terlewat.
+2. Pada 17 Desember 2026 pukul `04:29:19 WIB`, kiriman webhook OrderOnline terhenti tanpa log error di OrderOnline maupun `webhook_logs`, sehingga order baru seperti `MTIX-288397155` belum masuk ke `public.orders`.
+
+**Keputusan (dikonfirmasi pengguna 17 Desember 2026):**
+1. **Mapping Status `complete` / `completed` (`K23`):**
+   - `completed` dipetakan resmi ke `Paid` bersama `complete` dan `processing`.
+   - Jika order di `public.orders` **sudah berstatus `Paid`** (mis. dari `processing` sebelumnya) lalu datang webhook `complete` atau `completed`, sistem **tidak melakukan mutasi apa pun** di database dan tetap membalas **HTTP `200 OK`** (`action: 'noop_already_paid'`).
+   - Jika order belum ada atau masih `Pending` saat menerima `complete`/`completed`, order diproses normal menjadi `Paid`.
+2. **Backup Re-Check OrderOnline REST API (Interval 10 Menit, Skala Banyak Toko & Lonjakan Order):**
+   - `POST /v1/auth` memiliki rate-limit ketat (`429`), dan `GET /v1/orders?sort=desc` mengembalikan maksimal 50 order per halaman tanpa `product_data.name` (harus membaca detail `GET /v1/orders/{order_id}`).
+   - Tabel additive `public.orderonline_sync_state` (`schema_version = 118`) menyimpan cache JWT terenkripsi (`12` jam), cursor waktu per koneksi, status `needs_catchup`, dan `cooldown_until` bila terkena `429`.
+   - Worker `apps/wa-cron` memicu `POST /api/internal/orderonline-sync/run` setiap menit dengan pola *round-robin* (maks 2 toko/menit yang melewati interval 10 menit atau berstatus `needs_catchup`), pagination otomatis hingga 4 halaman (200 order) saat terjadi lonjakan, batas *lookback* 48 jam, dan budget detail maks 12 order per putaran memakai `upsert_connected_order`.
+
+

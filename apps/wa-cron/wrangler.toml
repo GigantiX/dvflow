@@ -18,3 +18,4 @@ crons = ["* * * * *"]
 APP_BASE_URL = "https://divination.my.id"
 RUN_WA_ADMIN_BOT = "false"
 RUN_FU_QUEUE = "true"
+RUN_ORDERONLINE_SYNC = "true"

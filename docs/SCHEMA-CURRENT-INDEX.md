@@ -3,9 +3,9 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 113 (`0001_extensions.sql` .. `20261217030000_cta_session_orderonline_tracking.sql`)
-- **`public.schema_version()` tertinggi:** **117** (`20261217030000_cta_session_orderonline_tracking.sql`)
-- **Tabel aktif:** 54 | **Fungsi/RPC aktif:** 124
+- **Total file migrasi:** 114 (`0001_extensions.sql` .. `20261217040000_orderonline_sync_state.sql`)
+- **`public.schema_version()` tertinggi:** **118** (`20261217040000_orderonline_sync_state.sql`)
+- **Tabel aktif:** 55 | **Fungsi/RPC aktif:** 124
 
 ---
 
@@ -47,6 +47,7 @@
 | `order_reschedules` | `0063_reschedule_and_refund.sql`#L49 | `0063_reschedule_and_refund.sql`#L67 (1x) |
 | `orderonline_connections` | `0022_orderonline_connections.sql`#L1 | `0041_ots_registrations.sql`#L18 (3x) |
 | `orderonline_order_sources` | `0022_orderonline_connections.sql`#L16 | `0025_product_aliases_and_multi_connection.sql`#L39 (3x) |
+| `orderonline_sync_state` | `20261217040000_orderonline_sync_state.sql`#L10 | `20261217040000_orderonline_sync_state.sql`#L31 (1x) |
 | `orders` | `0009_orders.sql`#L14 | `20261216210000_phone_search_orders_dashboard.sql`#L15 (10x) |
 | `payment_fee_rules` | `0008_payment_fee_rules.sql`#L8 | `0032_payment_methods_catalog.sql`#L9 (3x) |
 | `performance_frozen_months` | `20261120100000_performance_kpi_dan_snapshot.sql`#L76 | `20261120100000_performance_kpi_dan_snapshot.sql`#L82 (1x) |
@@ -178,7 +179,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261217030000_cta_session_orderonline_tracking.sql` | L10-L11 | 85x | `()` |
+| `schema_version` | `20261217040000_orderonline_sync_state.sql` | L7-L8 | 86x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

@@ -75,4 +75,6 @@ export type Env = {
   LP_GITHUB_BRANCH?: string
   /** Override base URL GitHub API (dipakai unit test). */
   LP_GITHUB_API_BASE?: string
+  /** Override base URL OrderOnline API v1 (dipakai unit test). */
+  ORDERONLINE_API_BASE?: string
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isCompletionRawStatus,
   isKnownRawStatus,
   isPaidStatus,
   normalizeAppStatus,
@@ -15,8 +16,9 @@ describe('mapping status kanonik (PRD §52)', () => {
     expect(normalizeAppStatus('processing')).toBe('Paid')
   })
 
-  it('C05 complete -> Paid', () => {
+  it('C05 complete & completed -> Paid', () => {
     expect(normalizeAppStatus('complete')).toBe('Paid')
+    expect(normalizeAppStatus('completed')).toBe('Paid')
   })
 
   it('C06 cancelled -> Cancelled', () => {
@@ -48,13 +50,21 @@ describe('mapping status kanonik (PRD §52)', () => {
 
   it('isKnownRawStatus sejalan dengan normalizeAppStatus', () => {
     expect(isKnownRawStatus('complete')).toBe(true)
+    expect(isKnownRawStatus('completed')).toBe(true)
     expect(isKnownRawStatus('paid')).toBe(false)
   })
 
-  it('Paid = processing OR complete', () => {
+  it('Paid = processing OR complete OR completed', () => {
     expect(isPaidStatus(normalizeAppStatus('processing'))).toBe(true)
     expect(isPaidStatus(normalizeAppStatus('complete'))).toBe(true)
+    expect(isPaidStatus(normalizeAppStatus('completed'))).toBe(true)
     expect(isPaidStatus(normalizeAppStatus('pending'))).toBe(false)
     expect(isPaidStatus(normalizeAppStatus('cancelled'))).toBe(false)
+  })
+
+  it('isCompletionRawStatus mengenali complete dan completed', () => {
+    expect(isCompletionRawStatus('complete')).toBe(true)
+    expect(isCompletionRawStatus(' COMPLETED ')).toBe(true)
+    expect(isCompletionRawStatus('processing')).toBe(false)
   })
 })

@@ -63,6 +63,7 @@ import { createAdCalendar, deleteAdCalendar, listAdCalendar, updateAdCalendar } 
 import { cancelAiDraft, confirmAiDraft, fonnteWebhook, getAiSettings, listAiDrafts, listAiRuns, saveAiSettings, testAiSettings } from './ai/handlers'
 import { getPerformanceKpi, savePerformanceKpi } from './performance/handlers'
 import { orderOnlineWebhook } from './webhooks/handlers'
+import { runOrderOnlineSync, syncOrderOnlineNow } from './webhooks/orderonline-sync'
 import { batchRemapOrders, deleteAlias, deleteUnmappedOrders, listAliases, listUnmappedOrders, saveAlias, syncUnmappedOrders } from './aliases/handlers'
 import { getDataSummary, purgeExpiredUnmapped, resetData } from './developer/handlers'
 import { markPresensiPresent, resetPresensi } from './presensi/handlers'
@@ -131,6 +132,7 @@ import {
 export const ROUTES: Route[] = [
   { method: 'GET', path: '/api/integrations/orderonline', handler: listConnections, auth: 'access' },
   { method: 'POST', path: '/api/integrations/orderonline', handler: saveConnection, auth: 'access' },
+  { method: 'POST', path: '/api/integrations/orderonline/sync', handler: syncOrderOnlineNow, auth: 'access' },
   { method: 'PATCH', path: '/api/integrations/orderonline/:id', handler: saveConnection, auth: 'access' },
   { method: 'DELETE', path: '/api/integrations/orderonline/:id', handler: deleteConnection, auth: 'access' },
   { method: 'GET', path: '/api/integrations/orderonline/:id/webhook', handler: connectionWebhookUrl, auth: 'access' },
@@ -225,6 +227,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/follow-up/queue/:id/retry', handler: retryFollowUpQueueItem, auth: 'access' },
   // Dipanggil cron Worker khusus antrean Follow-Up (`X-WA-Cron-Secret`, bukan JWT).
   { method: 'POST', path: '/api/internal/follow-up-queue/run', handler: runFollowUpQueue, auth: 'none' },
+  // Backup re-check OrderOnline REST API tiap 10 menit per toko aktif (`X-WA-Cron-Secret`).
+  { method: 'POST', path: '/api/internal/orderonline-sync/run', handler: runOrderOnlineSync, auth: 'none' },
   // A29: pendaftaran peserta OTS (bayar di lokasi).
   { method: 'GET', path: '/api/ots/duplicates', handler: otsDuplicates, auth: 'access' },
   { method: 'GET', path: '/api/ots/events', handler: listOtsEvents, auth: 'access' },

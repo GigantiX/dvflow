@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adaptOrderOnlineWebhook, toIsoTimestamp } from '../src/webhooks/adapter'
+import { adaptOrderOnlineApiOrder, adaptOrderOnlineWebhook, toIsoTimestamp } from '../src/webhooks/adapter'
 import { coFormOrder, storefrontOrder } from './fixtures/orderonline'
 
 function expectOk(outcome: ReturnType<typeof adaptOrderOnlineWebhook>) {
@@ -185,5 +185,32 @@ describe('adapter: jumlah tiket (A19)', () => {
   })
   it.each([[0], [-1], [1.5], ['abc'], [null], [20000]])('nilai tidak wajar %j -> null (tidak menebak)', (input) => {
     expect(expectOk(withQuantity(input)).value.quantity).toBeNull()
+  })
+})
+
+describe('adapter: dokumen REST API /v1/orders/{id}', () => {
+  it('memetakan detail order dengan gross_revenue saat total_price tidak dikirim', () => {
+    const adapted = expectOk(
+      adaptOrderOnlineApiOrder({
+        data: {
+          order_id: '288397155',
+          status: 'processing',
+          created_at: '2026-12-16 22:30:36',
+          gross_revenue: 150000,
+          product_data: { name: 'MTIX02SO61 - S1 - Malang' },
+          customer_data: { name: 'Siti', phone: '+628123', email: 'siti@example.com', quantity: 1 },
+          payment: { method: 'instant_payment', channels: ['other_qris'] },
+        },
+      }),
+    )
+
+    expect(adapted.shape).toBe('api_detail')
+    expect(adapted.value.orderId).toBe('288397155')
+    expect(adapted.value.rawStatus).toBe('processing')
+    expect(adapted.value.grossAmount).toBe(150000)
+    expect(adapted.value.productRaw).toBe('MTIX02SO61 - S1 - Malang')
+    expect(adapted.value.paymentIdentifier).toBe('instant_payment')
+    expect(adapted.paymentChannels).toEqual(['other_qris'])
+    expect(adapted.value.sourceCreatedAt).toBe('2026-12-16T22:30:36Z')
   })
 })

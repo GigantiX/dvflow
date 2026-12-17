@@ -1,0 +1,666 @@
+import {
+  isKnownRawStatus,
+  normalizeAppStatus,
+  validateCanonicalOrderWebhook,
+} from '@dvflow/shared'
+import type { Db } from '../db/types'
+import type { Env } from '../env'
+import { ApiFailure } from '../http/errors'
+import { ok } from '../http/response'
+import { decrypt, encrypt } from '../integrations/crypto'
+import { requirePermission } from '../permissions'
+import type { RouteContext } from '../router'
+import { adaptOrderOnlineApiOrder, toIsoTimestamp } from './adapter'
+import { buildEffectiveOrderId, ingestCanonicalOrder } from './handlers'
+
+const DEFAULT_ORDERONLINE_API_BASE = 'https://api.orderonline.id/v1'
+const MAX_CONNECTIONS_PER_RUN = 2
+const RECHECK_INTERVAL_MS = 10 * 60 * 1000
+const JWT_TTL_MS = 12 * 60 * 60 * 1000
+const COOLDOWN_MS = 15 * 60 * 1000
+const LOOKBACK_CAP_MS = 48 * 60 * 60 * 1000
+const CURSOR_OVERLAP_MS = 30 * 60 * 1000
+const LIST_PAGE_LIMIT = 50
+const MAX_LIST_PAGES = 4
+const MAX_DETAIL_FETCHES = 12
+const PENDING_RECHECK_MIN_AGE_MS = 15 * 60 * 1000
+const PENDING_RECHECK_LIMIT = 3
+const HTTP_TIMEOUT_MS = 15_000
+
+type ConnectionRow = {
+  id: string
+  name: string
+  slug: string
+  active: boolean
+  api_token_encrypted: string | null
+  created_at: string
+}
+
+type SyncStateRow = {
+  connection_id: string
+  api_jwt_encrypted: string | null
+  api_jwt_expires_at: string | null
+  last_checked_at: string | null
+  last_synced_order_at: string | null
+  needs_catchup: boolean
+  cooldown_until: string | null
+  last_missing_count: number
+  last_error: string | null
+}
+
+type ExistingOrderRow = {
+  order_id: string
+  app_status: string
+}
+
+type PendingOrderRow = {
+  order_id: string
+  raw_order_id: string | null
+  created_at: string
+}
+
+type ListCandidate = {
+  rawOrderId: string
+  effectiveOrderId: string
+  rawStatus: string
+  createdAtIso: string | null
+  createdAtMs: number | null
+}
+
+export type ConnectionSyncSummary = {
+  connection_id: string
+  slug: string
+  scanned: number
+  deltas: number
+  synced: number
+  noop: number
+  pending_checked: number
+  needs_catchup: boolean
+  cooldown: boolean
+  error: string | null
+}
+
+type ApiFetchResult<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; status: number; rateLimited: boolean; unauthorized: boolean; error: string }
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = new TextEncoder().encode(a)
+  const right = new TextEncoder().encode(b)
+  if (left.length !== right.length) return false
+  let diff = 0
+  for (let i = 0; i < left.length; i += 1) {
+    diff |= (left[i] as number) ^ (right[i] as number)
+  }
+  return diff === 0
+}
+
+function getApiBase(env: Env): string {
+  return (env.ORDERONLINE_API_BASE ?? DEFAULT_ORDERONLINE_API_BASE).trim().replace(/\/$/, '')
+}
+
+function parseTimestampMs(isoOrRaw: string | null | undefined): number | null {
+  if (!isoOrRaw) return null
+  const ms = Date.parse(isoOrRaw)
+  return Number.isFinite(ms) ? ms : null
+}
+
+async function saveSyncState(
+  db: Db,
+  exists: boolean,
+  connectionId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  if (!exists) {
+    await db.insertRow('orderonline_sync_state', { connection_id: connectionId, ...patch })
+    return
+  }
+  await db.updateRows('orderonline_sync_state', { connection_id: `eq.${connectionId}` }, patch)
+}
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch,
+): Promise<ApiFetchResult<T>> {
+  let response: Response
+  try {
+    response = await fetchImpl(url, {
+      ...init,
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    })
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      rateLimited: false,
+      unauthorized: false,
+      error: error instanceof Error ? error.message.slice(0, 120) : 'NETWORK_ERROR',
+    }
+  }
+
+  if (response.status === 429) {
+    return { ok: false, status: 429, rateLimited: true, unauthorized: false, error: 'HTTP_429' }
+  }
+  if (response.status === 401) {
+    return { ok: false, status: 401, rateLimited: false, unauthorized: true, error: 'HTTP_401' }
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      rateLimited: false,
+      unauthorized: false,
+      error: `HTTP_${response.status}`,
+    }
+  }
+
+  try {
+    const data = (await response.json()) as T
+    return { ok: true, status: response.status, data }
+  } catch {
+    return {
+      ok: false,
+      status: response.status,
+      rateLimited: false,
+      unauthorized: false,
+      error: 'INVALID_JSON',
+    }
+  }
+}
+
+async function authenticateOrderOnline(
+  apiBase: string,
+  apiToken: string,
+  fetchImpl: typeof fetch,
+): Promise<{ ok: true; jwt: string } | { ok: false; rateLimited: boolean; error: string }> {
+  const res = await fetchJsonWithTimeout<{ data?: { access_token?: unknown }; access_token?: unknown }>(
+    `${apiBase}/auth`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ token: apiToken }),
+    },
+    fetchImpl,
+  )
+  if (!res.ok) {
+    return { ok: false, rateLimited: res.rateLimited, error: `AUTH_${res.error}` }
+  }
+  const token =
+    typeof res.data?.data?.access_token === 'string'
+      ? res.data.data.access_token
+      : typeof res.data?.access_token === 'string'
+        ? res.data.access_token
+        : null
+  if (!token) {
+    return { ok: false, rateLimited: false, error: 'AUTH_MISSING_TOKEN' }
+  }
+  return { ok: true, jwt: token }
+}
+
+function shouldFetchDelta(existing: ExistingOrderRow | undefined, rawStatus: string): boolean {
+  if (!existing) return true
+  if (existing.app_status === 'Refund') return false
+
+  const normalizedRaw = rawStatus.trim().toLowerCase()
+  if (existing.app_status === 'Paid') {
+    // Jika DB sudah Paid dan OrderOnline masih processing/complete/completed, tidak perlu sentuh apa pun.
+    if (isKnownRawStatus(normalizedRaw) && normalizeAppStatus(normalizedRaw) === 'Paid') {
+      return false
+    }
+    return true
+  }
+  if (existing.app_status === 'Pending') {
+    return normalizedRaw !== 'pending'
+  }
+  if (existing.app_status === 'Cancelled') {
+    return normalizedRaw !== 'cancelled'
+  }
+  return true
+}
+
+function extractRawOrderId(row: PendingOrderRow, slug: string): string {
+  if (row.raw_order_id && row.raw_order_id.trim() !== '') return row.raw_order_id.trim()
+  const prefix = `${slug}-`
+  return row.order_id.startsWith(prefix) ? row.order_id.slice(prefix.length) : row.order_id
+}
+
+async function ingestDetailPayload(
+  db: Db,
+  conn: ConnectionRow,
+  detailBody: unknown,
+): Promise<'inserted' | 'updated' | 'noop_already_paid' | 'skipped'> {
+  const adapted = adaptOrderOnlineApiOrder(detailBody)
+  if (!adapted.ok) return 'skipped'
+
+  const validated = validateCanonicalOrderWebhook(adapted.value)
+  if (!validated.ok) return 'skipped'
+
+  const result = await ingestCanonicalOrder({
+    db,
+    canonical: validated.value,
+    shape: adapted.shape,
+    warnings: adapted.warnings,
+    paymentChannels: adapted.paymentChannels,
+    connection: { id: conn.id, slug: conn.slug },
+    logSource: 'backup_sync',
+  })
+  return result.ok ? result.action : 'skipped'
+}
+
+async function syncSingleConnection(
+  db: Db,
+  env: Env,
+  conn: ConnectionRow,
+  existingState: SyncStateRow | undefined,
+  nowDate: Date,
+  fetchImpl: typeof fetch,
+): Promise<ConnectionSyncSummary> {
+  const nowMs = nowDate.getTime()
+  const nowIso = nowDate.toISOString()
+  const apiBase = getApiBase(env)
+  let stateExists = Boolean(existingState)
+
+  const summary: ConnectionSyncSummary = {
+    connection_id: conn.id,
+    slug: conn.slug,
+    scanned: 0,
+    deltas: 0,
+    synced: 0,
+    noop: 0,
+    pending_checked: 0,
+    needs_catchup: false,
+    cooldown: false,
+    error: null,
+  }
+
+  if (!conn.api_token_encrypted) {
+    summary.error = 'MISSING_API_TOKEN'
+    return summary
+  }
+
+  let decryptedApiToken: string
+  try {
+    decryptedApiToken = await decrypt(conn.api_token_encrypted, env.INTEGRATION_ENCRYPTION_KEY)
+  } catch {
+    summary.error = 'DECRYPT_TOKEN_FAILED'
+    await saveSyncState(db, stateExists, conn.id, {
+      last_checked_at: nowIso,
+      last_error: 'DECRYPT_TOKEN_FAILED',
+    })
+    return summary
+  }
+
+  let jwt: string | null = null
+  let refreshedJwtThisRun = false
+  const cachedExpMs = parseTimestampMs(existingState?.api_jwt_expires_at)
+  if (existingState?.api_jwt_encrypted && cachedExpMs !== null && cachedExpMs > nowMs + 60_000) {
+    try {
+      jwt = await decrypt(existingState.api_jwt_encrypted, env.INTEGRATION_ENCRYPTION_KEY)
+    } catch {
+      jwt = null
+    }
+  }
+
+  const refreshJwt = async (): Promise<boolean> => {
+    const auth = await authenticateOrderOnline(apiBase, decryptedApiToken, fetchImpl)
+    if (!auth.ok) {
+      summary.error = auth.error
+      summary.cooldown = true
+      await saveSyncState(db, stateExists, conn.id, {
+        last_checked_at: nowIso,
+        cooldown_until: new Date(nowMs + COOLDOWN_MS).toISOString(),
+        last_error: auth.error,
+      })
+      stateExists = true
+      return false
+    }
+    jwt = auth.jwt
+    refreshedJwtThisRun = true
+    const encryptedJwt = await encrypt(jwt, env.INTEGRATION_ENCRYPTION_KEY)
+    const jwtExpiresAt = new Date(nowMs + JWT_TTL_MS).toISOString()
+    await saveSyncState(db, stateExists, conn.id, {
+      api_jwt_encrypted: encryptedJwt,
+      api_jwt_expires_at: jwtExpiresAt,
+      last_error: null,
+    })
+    stateExists = true
+    return true
+  }
+
+  if (!jwt) {
+    const okAuth = await refreshJwt()
+    if (!okAuth) return summary
+  }
+
+  const authedGet = async <T>(pathAndQuery: string): Promise<ApiFetchResult<T>> => {
+    let res = await fetchJsonWithTimeout<T>(
+      `${apiBase}${pathAndQuery}`,
+      { method: 'GET', headers: { authorization: `Bearer ${jwt}`, accept: 'application/json' } },
+      fetchImpl,
+    )
+    if (!res.ok && res.unauthorized && !refreshedJwtThisRun) {
+      const okAuth = await refreshJwt()
+      if (!okAuth) {
+        return { ok: false, status: 429, rateLimited: true, unauthorized: false, error: summary.error ?? 'AUTH_FAILED' }
+      }
+      res = await fetchJsonWithTimeout<T>(
+        `${apiBase}${pathAndQuery}`,
+        { method: 'GET', headers: { authorization: `Bearer ${jwt}`, accept: 'application/json' } },
+        fetchImpl,
+      )
+    }
+    return res
+  }
+
+  // Batas maksimal lookback selalu 48 jam agar toko lama tidak menarik arsip berbulan-bulan.
+  const floor48hMs = nowMs - LOOKBACK_CAP_MS
+  const lastSyncedMs = parseTimestampMs(existingState?.last_synced_order_at)
+  const cutoffMs =
+    lastSyncedMs !== null ? Math.max(floor48hMs, lastSyncedMs - CURSOR_OVERLAP_MS) : floor48hMs
+
+  const candidates: ListCandidate[] = []
+  let newestOrderIso: string | null = null
+  let newestOrderMs: number | null = null
+  let hitRateLimit = false
+  let listError: string | null = null
+
+  for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+    const listRes = await authedGet<{ data?: unknown[] }>(
+      `/orders?sort=desc&limit=${LIST_PAGE_LIMIT}&page=${page}`,
+    )
+    if (!listRes.ok) {
+      if (listRes.rateLimited) hitRateLimit = true
+      listError = `LIST_${listRes.error}`
+      break
+    }
+
+    const items = Array.isArray(listRes.data?.data) ? listRes.data.data : []
+    if (items.length === 0) break
+
+    let crossedCutoff = false
+    for (const rawItem of items) {
+      if (typeof rawItem !== 'object' || rawItem === null) continue
+      const item = rawItem as Record<string, unknown>
+      const rawOrderId =
+        typeof item['order_id'] === 'string'
+          ? item['order_id'].trim()
+          : typeof item['order_id'] === 'number' && Number.isSafeInteger(item['order_id'])
+            ? String(item['order_id'])
+            : ''
+      const rawStatus = typeof item['status'] === 'string' ? item['status'].trim() : ''
+      if (!rawOrderId || !rawStatus) continue
+
+      const createdAtIso = toIsoTimestamp(item['created_at'])
+      const createdAtMs = parseTimestampMs(createdAtIso)
+      if (createdAtMs !== null && (newestOrderMs === null || createdAtMs > newestOrderMs)) {
+        newestOrderMs = createdAtMs
+        newestOrderIso = createdAtIso
+      }
+      if (createdAtMs !== null && createdAtMs < cutoffMs) {
+        crossedCutoff = true
+        break
+      }
+
+      candidates.push({
+        rawOrderId,
+        effectiveOrderId: buildEffectiveOrderId(rawOrderId, conn.slug),
+        rawStatus,
+        createdAtIso,
+        createdAtMs,
+      })
+    }
+
+    if (items.length < LIST_PAGE_LIMIT || crossedCutoff) break
+  }
+
+  summary.scanned = candidates.length
+
+  if (listError) {
+    summary.error = listError
+    summary.cooldown = hitRateLimit
+    await saveSyncState(db, stateExists, conn.id, {
+      last_checked_at: nowIso,
+      last_error: listError,
+      ...(hitRateLimit ? { cooldown_until: new Date(nowMs + COOLDOWN_MS).toISOString() } : {}),
+    })
+    return summary
+  }
+
+  const existingById = new Map<string, ExistingOrderRow>()
+  const safeIds = Array.from(
+    new Set(candidates.map((c) => c.effectiveOrderId).filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id))),
+  )
+  for (let i = 0; i < safeIds.length; i += 200) {
+    const slice = safeIds.slice(i, i + 200)
+    const rows = await db.selectRows<ExistingOrderRow>(
+      'orders',
+      { order_id: `in.(${slice.join(',')})` },
+      'order_id,app_status',
+    )
+    for (const row of rows) existingById.set(row.order_id, row)
+  }
+
+  // Urutkan delta tertua ke terbaru supaya jika terkena cap 12 item per menit, cursor
+  // hanya maju sampai item yang selesai diproses dan sisanya langsung dilanjutkan menit berikutnya.
+  const deltas = candidates
+    .filter((c) => shouldFetchDelta(existingById.get(c.effectiveOrderId), c.rawStatus))
+    .sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0))
+
+  summary.deltas = deltas.length
+  const batch = deltas.slice(0, MAX_DETAIL_FETCHES)
+  const hasMoreAfterBatch = deltas.length > batch.length
+
+  let lastProcessedOrderIso: string | null = null
+  let abortedDetail = false
+
+  for (const delta of batch) {
+    const detailRes = await authedGet<unknown>(`/orders/${encodeURIComponent(delta.rawOrderId)}`)
+    if (!detailRes.ok) {
+      abortedDetail = true
+      summary.error = `DETAIL_${detailRes.error}`
+      if (detailRes.rateLimited) summary.cooldown = true
+      break
+    }
+
+    const action = await ingestDetailPayload(db, conn, detailRes.data)
+    if (action === 'inserted' || action === 'updated') {
+      summary.synced += 1
+    } else if (action === 'noop_already_paid') {
+      summary.noop += 1
+    }
+    if (delta.createdAtIso) {
+      lastProcessedOrderIso = delta.createdAtIso
+    }
+  }
+
+  // Jika tidak ada delta baru dari list, lakukan re-check hingga 3 order Pending berusia 15m..48h.
+  if (deltas.length === 0 && !abortedDetail) {
+    const pendingRows = await db.selectRows<PendingOrderRow>(
+      'orders',
+      {
+        connection_id: `eq.${conn.id}`,
+        app_status: 'eq.Pending',
+        created_at: `gte.${new Date(floor48hMs).toISOString()}`,
+        order: 'created_at.asc',
+        limit: '25',
+      },
+      'order_id,raw_order_id,created_at',
+    )
+    const agedPending = pendingRows.filter((row) => {
+      const createdMs = parseTimestampMs(row.created_at)
+      return createdMs !== null && createdMs <= nowMs - PENDING_RECHECK_MIN_AGE_MS
+    })
+
+    if (agedPending.length > 0) {
+      const rotationStart =
+        (Math.floor(nowMs / RECHECK_INTERVAL_MS) * PENDING_RECHECK_LIMIT) % agedPending.length
+      const selected: PendingOrderRow[] = []
+      const count = Math.min(PENDING_RECHECK_LIMIT, agedPending.length)
+      for (let i = 0; i < count; i += 1) {
+        const item = agedPending[(rotationStart + i) % agedPending.length]
+        if (item) selected.push(item)
+      }
+
+      for (const row of selected) {
+        const rawOrderId = extractRawOrderId(row, conn.slug)
+        if (!rawOrderId) continue
+        summary.pending_checked += 1
+
+        const detailRes = await authedGet<{ data?: { status?: unknown } }>(
+          `/orders/${encodeURIComponent(rawOrderId)}`,
+        )
+        if (!detailRes.ok) {
+          abortedDetail = true
+          summary.error = `PENDING_${detailRes.error}`
+          if (detailRes.rateLimited) summary.cooldown = true
+          break
+        }
+        const remoteStatus =
+          typeof detailRes.data?.data?.status === 'string'
+            ? detailRes.data.data.status.trim().toLowerCase()
+            : ''
+        if (!remoteStatus || remoteStatus === 'pending') continue
+
+        const action = await ingestDetailPayload(db, conn, detailRes.data)
+        if (action === 'inserted' || action === 'updated') summary.synced += 1
+        else if (action === 'noop_already_paid') summary.noop += 1
+      }
+    }
+  }
+
+  summary.needs_catchup = hasMoreAfterBatch || abortedDetail
+  const nextCursorIso =
+    abortedDetail
+      ? existingState?.last_synced_order_at ?? null
+      : hasMoreAfterBatch
+        ? lastProcessedOrderIso ?? existingState?.last_synced_order_at ?? null
+        : newestOrderIso ?? existingState?.last_synced_order_at ?? null
+
+  await saveSyncState(db, stateExists, conn.id, {
+    last_checked_at: nowIso,
+    last_synced_order_at: nextCursorIso,
+    needs_catchup: summary.needs_catchup,
+    last_missing_count: summary.synced,
+    cooldown_until: summary.cooldown ? new Date(nowMs + COOLDOWN_MS).toISOString() : null,
+    last_error: summary.error,
+  })
+
+  return summary
+}
+
+export async function runOrderOnlineSyncBatch(
+  db: Db,
+  env: Env,
+  nowDate: Date,
+  options: { connectionId?: string; all?: boolean; limit?: number } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ checked: number; synced: number; results: ConnectionSyncSummary[] }> {
+  const [connections, states] = await Promise.all([
+    db.selectRows<ConnectionRow>(
+      'orderonline_connections',
+      { active: 'is.true', order: 'created_at.asc,id.asc', limit: '500' },
+      'id,name,slug,active,api_token_encrypted,created_at',
+    ),
+    db.selectRows<SyncStateRow>(
+      'orderonline_sync_state',
+      {},
+      'connection_id,api_jwt_encrypted,api_jwt_expires_at,last_checked_at,last_synced_order_at,needs_catchup,cooldown_until,last_missing_count,last_error',
+    ),
+  ])
+
+  const withToken = connections.filter((c) => Boolean(c.api_token_encrypted))
+  const stateById = new Map(states.map((s) => [s.connection_id, s]))
+  const nowMs = nowDate.getTime()
+
+  let targets: ConnectionRow[]
+  if (options.connectionId) {
+    targets = withToken.filter((c) => c.id === options.connectionId)
+  } else if (options.all) {
+    targets = withToken.filter((c) => {
+      const st = stateById.get(c.id)
+      const cooldownMs = parseTimestampMs(st?.cooldown_until)
+      return cooldownMs === null || cooldownMs <= nowMs
+    })
+  } else {
+    const due = withToken.filter((c) => {
+      const st = stateById.get(c.id)
+      const cooldownMs = parseTimestampMs(st?.cooldown_until)
+      if (cooldownMs !== null && cooldownMs > nowMs) return false
+      if (st?.needs_catchup) return true
+      const lastCheckedMs = parseTimestampMs(st?.last_checked_at)
+      return lastCheckedMs === null || lastCheckedMs <= nowMs - RECHECK_INTERVAL_MS
+    })
+
+    due.sort((a, b) => {
+      const sa = stateById.get(a.id)
+      const sb = stateById.get(b.id)
+      if (Boolean(sa?.needs_catchup) !== Boolean(sb?.needs_catchup)) {
+        return sa?.needs_catchup ? -1 : 1
+      }
+      const ma = parseTimestampMs(sa?.last_checked_at)
+      const mb = parseTimestampMs(sb?.last_checked_at)
+      if (ma === null && mb === null) return 0
+      if (ma === null) return -1
+      if (mb === null) return 1
+      return ma - mb
+    })
+
+    targets = due.slice(0, options.limit ?? MAX_CONNECTIONS_PER_RUN)
+  }
+
+  const results: ConnectionSyncSummary[] = []
+  let syncedTotal = 0
+  for (const conn of targets) {
+    const res = await syncSingleConnection(db, env, conn, stateById.get(conn.id), nowDate, fetchImpl)
+    results.push(res)
+    syncedTotal += res.synced
+  }
+
+  return { checked: results.length, synced: syncedTotal, results }
+}
+
+/**
+ * POST /api/internal/orderonline-sync/run
+ *
+ * Dipanggil cron Worker setiap 1 menit (dengan header `X-WA-Cron-Secret`); di dalamnya
+ * memproses maksimal 2 toko per tick yang melewati interval re-check 10 menit / `needs_catchup`.
+ */
+export async function runOrderOnlineSync(context: RouteContext): Promise<Response> {
+  const expectedSecret = (context.env.WA_CRON_SECRET ?? '').trim()
+  const providedSecret = (context.request.headers.get('x-wa-cron-secret') ?? '').trim()
+  if (expectedSecret === '' || !constantTimeEqual(expectedSecret, providedSecret)) {
+    throw new ApiFailure('RESOURCE_NOT_FOUND')
+  }
+
+  const nowDate = context.env.ORDERONLINE_API_BASE ? context.now : new Date()
+  const result = await runOrderOnlineSyncBatch(context.db, context.env, nowDate)
+  return ok(result)
+}
+
+/**
+ * POST /api/integrations/orderonline/sync
+ *
+ * Trigger manual backup sync / backfill oleh admin dengan izin `config.integrasi`.
+ */
+export async function syncOrderOnlineNow(context: RouteContext): Promise<Response> {
+  await requirePermission(context, 'config.integrasi')
+
+  let connectionId: string | undefined
+  let all = false
+  try {
+    const raw = (await context.request.json()) as Record<string, unknown> | null
+    if (raw && typeof raw === 'object') {
+      if (typeof raw['connection_id'] === 'string' && /^[0-9a-f-]{36}$/i.test(raw['connection_id'])) {
+        connectionId = raw['connection_id']
+      }
+      if (raw['all'] === true) all = true
+    }
+  } catch {
+    // Body opsional — kosong berarti jalankan batch standar.
+  }
+
+  const nowDate = context.env.ORDERONLINE_API_BASE ? context.now : new Date()
+  const result = await runOrderOnlineSyncBatch(context.db, context.env, nowDate, { connectionId, all })
+  return ok(result)
+}

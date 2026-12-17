@@ -130,6 +130,7 @@ export type FakeState = {
   rolePermissions: Array<Record<string, unknown>>
   userProductAccess: Array<Record<string, unknown>>
   orderonlineConnections: Array<Record<string, unknown>>
+  orderonlineSyncState: Array<Record<string, unknown>>
   productAliases: Array<Record<string, unknown>>
   /** Fitur 3.0: WA Admin Bot. */
   waBotSettings: Array<Record<string, unknown>>
@@ -211,6 +212,7 @@ export function createFakeState(
     rolePermissions: seed.rolePermissions ?? [...DEFAULT_ROLE_PERMISSIONS],
     userProductAccess: seed.userProductAccess ?? [],
     orderonlineConnections: [],
+    orderonlineSyncState: [],
     productAliases: [],
     waBotSettings: [],
     waReminderGroups: [],
@@ -700,6 +702,28 @@ export function createFakeDb(state: FakeState): Db {
         if (existing) Object.assign(existing, row)
         else state.appSettings.push(row)
         return undefined as T
+      }
+
+      if (name === 'upsert_connected_order') {
+        const connectionId = String(args['p_connection_id'] ?? '')
+        const conn = state.orderonlineConnections.find((c) => c['id'] === connectionId && c['active'] === true)
+        if (!conn) throw new DbError('DF006', 'FORBIDDEN')
+        const payload = args['p_payload']
+        if (!isFakeObject(payload)) throw new DbError('DF014', 'fake: payload bukan objek')
+        const rawOrderId = typeof payload['orderId'] === 'string' ? payload['orderId'].trim() : ''
+        if (!rawOrderId) throw new DbError('DF014', 'fake: orderId kosong')
+        const slug = typeof conn['slug'] === 'string' ? conn['slug'] : null
+        const effectiveOrderId = slug && !rawOrderId.startsWith(`${slug}-`) ? `${slug}-${rawOrderId}` : rawOrderId
+        const result = await this.rpc<{ order_id: string; action: string; mapping_kept?: boolean }>('upsert_order_webhook', {
+          p_payload: { ...payload, orderId: effectiveOrderId },
+        })
+        const stored = state.orders.find((o) => o['order_id'] === effectiveOrderId)
+        if (stored) {
+          stored['raw_order_id'] = rawOrderId
+          stored['connection_id'] = connectionId
+          stored['created_at'] = stored['created_at'] ?? '2026-12-17T01:00:00Z'
+        }
+        return result as T
       }
 
       if (name === 'upsert_order_webhook') {
@@ -1677,6 +1701,8 @@ function rowsOf(state: FakeState, table: string): Array<Record<string, unknown>>
       return state.rolePermissions
     case 'orderonline_connections':
       return state.orderonlineConnections
+    case 'orderonline_sync_state':
+      return state.orderonlineSyncState
     case 'product_aliases':
       return state.productAliases
     case 'user_product_access':

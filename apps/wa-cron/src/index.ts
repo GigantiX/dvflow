@@ -5,21 +5,33 @@
  *   - `RUN_WA_ADMIN_BOT` (default `'true'` untuk kompatibilitas, diset `'false'` di Divination
  *     selama WA Admin Bot & Citta AI masih berjalan di `dvflow` lama);
  *   - `RUN_FU_QUEUE` (default `'false'`, diset `'true'` di Divination untuk memproses
- *     Priority Queue Follow-Up per produk dengan jeda manusiawi 15-25 detik).
+ *     Priority Queue Follow-Up per produk dengan jeda manusiawi 15-25 detik);
+ *   - `RUN_ORDERONLINE_SYNC` (default `'false'`, diset `'true'` di Divination untuk
+ *     backup re-check OrderOnline REST API tiap 10 menit per toko aktif).
  */
 export type WaCronEnv = {
   APP_BASE_URL: string
   WA_CRON_SECRET: string
   RUN_WA_ADMIN_BOT?: string
   RUN_FU_QUEUE?: string
+  RUN_ORDERONLINE_SYNC?: string
 }
 
-export type ScheduledResult = { status: number; body: string; fuStatus?: number; fuBody?: string }
+export type ScheduledResult = {
+  status: number
+  body: string
+  fuStatus?: number
+  fuBody?: string
+  syncStatus?: number
+  syncBody?: string
+}
 
 const WA_ADMIN_RUN_PATH = '/api/internal/wa-reminders/run'
 const FU_QUEUE_RUN_PATH = '/api/internal/follow-up-queue/run'
+const OO_SYNC_RUN_PATH = '/api/internal/orderonline-sync/run'
 const WA_TIMEOUT_MS = 25_000
 const FU_TIMEOUT_MS = 55_000
+const OO_SYNC_TIMEOUT_MS = 25_000
 
 async function postCronEndpoint(
   base: string,
@@ -50,26 +62,33 @@ export async function runScheduled(
 
   const runAdminBot = env.RUN_WA_ADMIN_BOT !== 'false'
   const runFuQueue = env.RUN_FU_QUEUE === 'true'
+  const runOoSync = env.RUN_ORDERONLINE_SYNC === 'true'
 
-  let status = 200
-  let body = 'skipped'
-  if (runAdminBot) {
-    const res = await postCronEndpoint(base, WA_ADMIN_RUN_PATH, env.WA_CRON_SECRET, WA_TIMEOUT_MS, fetchImpl)
-    status = res.status
-    body = res.body
-  }
-
-  if (runFuQueue) {
-    const fuRes = await postCronEndpoint(base, FU_QUEUE_RUN_PATH, env.WA_CRON_SECRET, FU_TIMEOUT_MS, fetchImpl)
-    return {
-      status: runAdminBot ? status : fuRes.status,
-      body: runAdminBot ? body : fuRes.body,
-      fuStatus: fuRes.status,
-      fuBody: fuRes.body,
+  const safePost = async (path: string, timeoutMs: number): Promise<{ status: number; body: string }> => {
+    try {
+      return await postCronEndpoint(base, path, env.WA_CRON_SECRET, timeoutMs, fetchImpl)
+    } catch (error) {
+      return { status: 599, body: error instanceof Error ? error.message.slice(0, 200) : 'fetch_error' }
     }
   }
 
-  return { status, body }
+  const [adminRes, fuRes, syncRes] = await Promise.all([
+    runAdminBot ? postCronEndpoint(base, WA_ADMIN_RUN_PATH, env.WA_CRON_SECRET, WA_TIMEOUT_MS, fetchImpl) : Promise.resolve(null),
+    runFuQueue ? (runOoSync ? safePost(FU_QUEUE_RUN_PATH, FU_TIMEOUT_MS) : postCronEndpoint(base, FU_QUEUE_RUN_PATH, env.WA_CRON_SECRET, FU_TIMEOUT_MS, fetchImpl)) : Promise.resolve(null),
+    runOoSync ? safePost(OO_SYNC_RUN_PATH, OO_SYNC_TIMEOUT_MS) : Promise.resolve(null),
+  ])
+
+  const primary = adminRes ?? fuRes ?? syncRes ?? { status: 200, body: 'skipped' }
+  const result: ScheduledResult = { status: primary.status, body: primary.body }
+  if (fuRes) {
+    result.fuStatus = fuRes.status
+    result.fuBody = fuRes.body
+  }
+  if (syncRes) {
+    result.syncStatus = syncRes.status
+    result.syncBody = syncRes.body
+  }
+  return result
 }
 
 export default {
@@ -81,7 +100,7 @@ export default {
     ctx.waitUntil(
       runScheduled(env)
         .then((result) => {
-          console.log(`[wa-cron] run status=${result.status} fuStatus=${result.fuStatus ?? 'off'}`)
+          console.log(`[wa-cron] run status=${result.status} fuStatus=${result.fuStatus ?? 'off'} syncStatus=${result.syncStatus ?? 'off'}`)
         })
         .catch((error: unknown) => {
           console.error(`[wa-cron] run gagal: ${error instanceof Error ? error.message : 'unknown'}`)

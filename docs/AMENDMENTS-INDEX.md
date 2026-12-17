@@ -3,7 +3,7 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Cari ID/topik amendemen di tabel ini, lalu baca **HANYA rentang barisnya** di `docs/AMENDMENTS.md` (jangan baca seluruh 200 KB file).
 
-- **Total entri:** 110 (dari `A1` sampai `A109`, total 2752 baris di `docs/AMENDMENTS.md`)
+- **Total entri:** 111 (dari `A1` sampai `A110`, total 2773 baris di `docs/AMENDMENTS.md`)
 
 | ID | Ringkasan | Baris di `docs/AMENDMENTS.md` |
 |---|---|---|
@@ -116,4 +116,5 @@
 | **A106** | Aturan Baku Isolasi Area QR Tiket Terhadap Mode Malam Perangkat (6 Desember 2026) | L2660-L2683 |
 | **A107** | Product Scope Otomatis di Halaman Template Follow Up (6 Desember 2026) | L2684-L2702 |
 | **A108** | Optimasi Performa Dashboard Skala 50.000+ Order (Single-Pass `dashboard_summary` + Indeks Komposit) | L2703-L2730 |
-| **A109** | Report Spend KPI Akurat per Entry Harian + Retensi Permanen Tiket, Perbandingan & Performa Analitik (7 Desember 2026) | L2731-L2752 |
+| **A109** | Report Spend KPI Akurat per Entry Harian + Retensi Permanen Tiket, Perbandingan & Performa Analitik (7 Desember 2026) | L2731-L2753 |
+| **A110** | Status `completed` OrderOnline → `Paid` (`200 OK` No-Op Jika Sudah `Paid`) & Backup Re-Check 10 Menit (17 Desember 2026) | L2754-L2773 |

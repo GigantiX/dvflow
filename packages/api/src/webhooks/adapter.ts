@@ -17,7 +17,7 @@ import { INSTANT_METHOD, isKnownPaymentChannel, type CanonicalOrderWebhook } fro
  * TIDAK dipakai untuk apa pun dan tidak disimpan.
  */
 
-export type AdapterShape = 'co_form' | 'storefront'
+export type AdapterShape = 'co_form' | 'storefront' | 'api_detail'
 
 export type AdapterFailureReason =
   | 'NOT_AN_OBJECT'
@@ -44,6 +44,27 @@ export function adaptOrderOnlineWebhook(body: unknown): AdapterOutcome {
   }
 
   const order = isEnvelope ? (body['payload'] as Record<string, unknown>) : body
+  return adaptOrderObject(order, shape, false)
+}
+
+/**
+ * Adaptasi payload detail REST API OrderOnline (`GET /v1/orders/{order_id}`).
+ *
+ * Endpoint detail API mengembalikan `product_data.name`, `customer_data`, `payment`,
+ * `status`, dan `created_at` yang identik dengan webhook, namun menggunakan
+ * `gross_revenue` (bukan `total_price`).
+ */
+export function adaptOrderOnlineApiOrder(body: unknown): AdapterOutcome {
+  if (!isPlainObject(body)) return fail('NOT_AN_OBJECT', null)
+  const order = isPlainObject(body['data']) ? (body['data'] as Record<string, unknown>) : body
+  return adaptOrderObject(order, 'api_detail', true)
+}
+
+function adaptOrderObject(
+  order: Record<string, unknown>,
+  shape: AdapterShape,
+  allowGrossRevenueFallback: boolean,
+): AdapterOutcome {
   const warnings: string[] = []
 
   const orderId = readOrderId(order['order_id'])
@@ -52,7 +73,8 @@ export function adaptOrderOnlineWebhook(body: unknown): AdapterOutcome {
   const rawStatus = readText(order['status'])
   if (rawStatus === null) return fail('MISSING_STATUS', null)
 
-  const grossAmount = readAmount(order['total_price'])
+  const rawAmount = allowGrossRevenueFallback ? (order['total_price'] ?? order['gross_revenue']) : order['total_price']
+  const grossAmount = readAmount(rawAmount)
   if (grossAmount === null) return fail('MISSING_GROSS_AMOUNT', null)
 
   const customer = isPlainObject(order['customer_data']) ? (order['customer_data'] as Record<string, unknown>) : {}

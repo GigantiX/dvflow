@@ -16,6 +16,7 @@ export const RAW_STATUS_TO_APP_STATUS = {
   pending: 'Pending',
   processing: 'Paid',
   complete: 'Paid',
+  completed: 'Paid',
   cancelled: 'Cancelled',
 } as const satisfies Record<string, AppStatus>
 
@@ -50,7 +51,13 @@ export function isKnownRawStatus(rawStatus: string): boolean {
   return (RAW_STATUS_TO_APP_STATUS as Record<string, AppStatus | undefined>)[key] !== undefined
 }
 
-/** Paid = processing OR complete (PRD §151). */
+/** Paid = processing OR complete OR completed (PRD §52, A110). */
 export function isPaidStatus(appStatus: AppStatus): boolean {
   return appStatus === 'Paid'
+}
+
+/** Status penyelesaian akhir OrderOnline (`complete` / `completed`). */
+export function isCompletionRawStatus(rawStatus: string): boolean {
+  const key = rawStatus.trim().toLowerCase()
+  return key === 'complete' || key === 'completed'
 }

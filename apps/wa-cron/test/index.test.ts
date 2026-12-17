@@ -50,4 +50,23 @@ describe('WA cron worker', () => {
     expect(url).toBe('https://divination.my.id/api/internal/follow-up-queue/run')
     expect(result.fuStatus).toBe(200)
   })
+
+  it('menjalankan orderonline-sync paralel dengan fu-queue saat RUN_ORDERONLINE_SYNC=true', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"ok":true,"data":{"checked":2,"synced":1}}', { status: 200 }))
+    const result = await runScheduled(
+      {
+        APP_BASE_URL: 'https://divination.my.id',
+        WA_CRON_SECRET: 'cron-secret',
+        RUN_WA_ADMIN_BOT: 'false',
+        RUN_FU_QUEUE: 'true',
+        RUN_ORDERONLINE_SYNC: 'true',
+      },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])
+    expect(urls).toContain('https://divination.my.id/api/internal/follow-up-queue/run')
+    expect(urls).toContain('https://divination.my.id/api/internal/orderonline-sync/run')
+    expect(result.syncStatus).toBe(200)
+  })
 })
