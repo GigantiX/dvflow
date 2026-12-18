@@ -19,10 +19,12 @@ import {
   formatFollowUpSlotShortBadge,
   isFollowUpSlot,
   renderFollowUpTemplate,
+  resolveProductBankAccounts,
   templateUsesSchedulePlaceholders,
   toWhatsAppNumber,
   validateFollowUpRuleConfig,
   validateFollowUpTemplate,
+  validateProductBankAccounts,
   whatsAppSendUrl,
 } from '../src/domain/follow-up'
 
@@ -227,5 +229,26 @@ describe('Follow Up: 38 Variabel Dinamis OrderOnline & 3 Grup Placeholder', () =
     // Variabel kosong otomatis menjadi "" tanpa error
     const renderedEmpty = renderFollowUpTemplate(template, { nama: 'Siti', e_payment_link: '', bank_accounts: '', payment_link: '', kupon: null })
     expect(renderedEmpty).toBe('Halo Siti, bayar via  atau transfer:\n\nKonfirmasi: \nKupon: ')
+  })
+
+  it('memvalidasi dan memprioritaskan rekening bank level produk atas fallback koneksi', () => {
+    const valid = validateProductBankAccounts([
+      { bank: ' BCA ', account_number: ' 123456 ', account_name: ' PT ABC ' },
+      { bank: '', account_number: '', account_name: '' },
+    ])
+    expect(valid).toEqual({
+      ok: true,
+      value: [{ bank: 'BCA', account_number: '123456', account_name: 'PT ABC' }],
+    })
+
+    expect(validateProductBankAccounts([{ bank: 'BCA', account_number: '' }]).ok).toBe(false)
+    expect(validateProductBankAccounts([{ bank: '', account_number: '123' }]).ok).toBe(false)
+    expect(validateProductBankAccounts('bukan-array').ok).toBe(false)
+
+    const prodAcc = [{ bank: 'Mandiri', account_number: '999', account_name: 'Produk' }]
+    const connAcc = [{ bank: 'BRI', account_number: '111', account_name: 'Toko' }]
+    expect(resolveProductBankAccounts(prodAcc, connAcc)).toEqual(prodAcc)
+    expect(resolveProductBankAccounts([], connAcc)).toEqual(connAcc)
+    expect(resolveProductBankAccounts(null, null)).toEqual([])
   })
 })

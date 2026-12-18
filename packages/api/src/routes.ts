@@ -33,6 +33,7 @@ import {
   sendFollowUpViaFonnte,
 } from './follow-up/handlers'
 import { broadcastEnqueueFollowUp } from './follow-up/broadcast-handlers'
+import { saveProductBankAccounts } from './follow-up/bank-accounts'
 import {
   bulkEnqueueFollowUp,
   cancelFollowUpQueueItem,
@@ -211,6 +212,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/orders/:orderId/follow-up', handler: markFollowUp, auth: 'access' },
   { method: 'GET', path: '/api/follow-up-templates', handler: getFollowUpTemplates, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up-templates', handler: saveFollowUpTemplates, auth: 'access' },
+  { method: 'PUT', path: '/api/follow-up/bank-accounts', handler: saveProductBankAccounts, auth: 'access' },
   // Koneksi Device Fonnte untuk Follow-Up (per Advertiser / Produk / Global).
   { method: 'GET', path: '/api/follow-up/devices', handler: listFollowUpDevices, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up/devices', handler: saveFollowUpDevice, auth: 'access' },

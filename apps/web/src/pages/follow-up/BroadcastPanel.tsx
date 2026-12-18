@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   FOLLOW_UP_TEMPLATE_MAX_LENGTH,
   buildFollowUpSampleValues,
+  formatFollowUpBankAccounts,
   renderFollowUpTemplate,
   type FollowUpTemplateValues,
 } from '@dvflow/shared'
@@ -121,10 +122,15 @@ export function BroadcastPanel({
     return [...new Set([...(allBatches ? [] : selectedBatches), ...manualList])]
   }, [allBatches, selectedBatches, manualBatches])
 
-  const selectedProductName = useMemo(() => {
-    const found = overview?.products.find((p) => p.code.toUpperCase() === selectedProduct.toUpperCase())
-    return found?.name ?? (selectedProduct || 'Nama Produk')
-  }, [overview?.products, selectedProduct])
+  const selectedProductObj = useMemo(
+    () => overview?.products.find((p) => p.code.toUpperCase() === selectedProduct.toUpperCase()) ?? null,
+    [overview?.products, selectedProduct],
+  )
+  const selectedProductName = selectedProductObj?.name ?? (selectedProduct || 'Nama Produk')
+  const selectedProductBankAccounts = useMemo(
+    () => formatFollowUpBankAccounts(selectedProductObj?.bank_accounts),
+    [selectedProductObj?.bank_accounts],
+  )
 
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
@@ -137,8 +143,9 @@ export function BroadcastPanel({
         lokasi: `Hotel Aston ${city.trim() || 'Jakarta'}`,
         jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
         link: `${window.location.origin}/access/${selectedProduct || 'MTIX'}/283818331`,
+        ...(selectedProductBankAccounts ? { bank_accounts: selectedProductBankAccounts } : {}),
       }),
-    [selectedProduct, selectedProductName, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
+    [selectedProduct, selectedProductName, selectedProductBankAccounts, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
   )
 
   const livePreview = useMemo(

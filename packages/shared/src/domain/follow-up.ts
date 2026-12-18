@@ -357,7 +357,9 @@ export function formatFollowUpOrderDateWib(iso: string | null | undefined): stri
   return `${day} ${month} ${year}, ${hh}:${mm} WIB`
 }
 
-/** Format daftar rekening bank toko OrderOnline baris per baris untuk `{bank_accounts}`. */
+export const FOLLOW_UP_MAX_BANK_ACCOUNTS = 10
+
+/** Format daftar rekening bank baris per baris untuk `{bank_accounts}`. */
 export function formatFollowUpBankAccounts(
   accounts: readonly OrderOnlineBankAccount[] | null | undefined,
 ): string {
@@ -372,6 +374,78 @@ export function formatFollowUpBankAccounts(
     lines.push(holder ? `${main} a.n. ${holder}` : main)
   }
   return lines.join('\n')
+}
+
+/**
+ * Validasi daftar rekening bank level produk (`bank`, `account_number`, `account_name`).
+ * Baris kosong seluruhnya diabaikan; baris setengah terisi ditolak agar data rapi.
+ */
+export function validateProductBankAccounts(
+  input: unknown,
+): { ok: true; value: OrderOnlineBankAccount[] } | { ok: false; message: string } {
+  if (input === null || input === undefined) {
+    return { ok: true, value: [] }
+  }
+  if (!Array.isArray(input)) {
+    return { ok: false, message: 'Daftar rekening bank harus berupa array.' }
+  }
+  if (input.length > FOLLOW_UP_MAX_BANK_ACCOUNTS) {
+    return { ok: false, message: `Maksimal ${FOLLOW_UP_MAX_BANK_ACCOUNTS} rekening bank per produk.` }
+  }
+
+  const normalized: OrderOnlineBankAccount[] = []
+  for (let i = 0; i < input.length; i += 1) {
+    const raw = input[i]
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return { ok: false, message: `Baris rekening ke-${i + 1} tidak valid.` }
+    }
+    const row = raw as Record<string, unknown>
+    const bank = typeof row['bank'] === 'string' ? row['bank'].trim() : ''
+    const accountNumber = typeof row['account_number'] === 'string' ? row['account_number'].trim() : ''
+    const accountName = typeof row['account_name'] === 'string' ? row['account_name'].trim() : ''
+
+    if (!bank && !accountNumber && !accountName) continue
+    if (!bank) {
+      return { ok: false, message: `Nama bank pada baris ke-${i + 1} wajib diisi.` }
+    }
+    if (!accountNumber) {
+      return { ok: false, message: `Nomor rekening pada baris ke-${i + 1} wajib diisi.` }
+    }
+    if (bank.length > 80) {
+      return { ok: false, message: `Nama bank pada baris ke-${i + 1} maksimal 80 karakter.` }
+    }
+    if (accountNumber.length > 80) {
+      return { ok: false, message: `Nomor rekening pada baris ke-${i + 1} maksimal 80 karakter.` }
+    }
+    if (accountName.length > 120) {
+      return { ok: false, message: `Nama pemilik rekening pada baris ke-${i + 1} maksimal 120 karakter.` }
+    }
+    normalized.push({
+      bank,
+      account_number: accountNumber,
+      account_name: accountName,
+    })
+  }
+
+  return { ok: true, value: normalized }
+}
+
+/**
+ * Resolusi prioritas rekening bank untuk `{bank_accounts}`:
+ *   1. Rekening level produk (`products.bank_accounts`) jika tersedia & tidak kosong;
+ *   2. Fallback ke cache profil toko OrderOnline (`orderonline_connections.oo_bank_accounts`).
+ */
+export function resolveProductBankAccounts(
+  productAccounts: readonly OrderOnlineBankAccount[] | null | undefined,
+  connectionAccounts: readonly OrderOnlineBankAccount[] | null | undefined,
+): OrderOnlineBankAccount[] {
+  if (Array.isArray(productAccounts) && productAccounts.length > 0) {
+    return [...productAccounts]
+  }
+  if (Array.isArray(connectionAccounts) && connectionAccounts.length > 0) {
+    return [...connectionAccounts]
+  }
+  return []
 }
 
 /** Format order bump untuk `{bump}` (`Nama — Rp Harga`). */

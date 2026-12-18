@@ -950,4 +950,111 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       bank_accounts: 'BCA — 111222333 a.n. PT Divination\nMandiri — 444555666 a.n. PT Divination',
     })
   })
+
+  it('Rekening Bank Level Produk: prioritas di atas fallback koneksi, menghormati scope & blokir akun advertiser', async () => {
+    const ctx = await setup()
+    // Tambah akun advertiser terkunci & koneksi OrderOnline dengan cache oo_bank_accounts
+    ctx.state.users.push(
+      fakeUser({
+        id: 'user-adv-bank',
+        username: 'advbank',
+        role: 'advertiser',
+        advertiser_id: 'adv-1',
+        has_all_product_access: true,
+      }),
+    )
+    ctx.state.config.advertisers.push({ id: 'adv-1', name: 'Zul', code: '01', active: true })
+    ctx.state.rolePermissions.push({ role_id: 'advertiser', permission_key: 'operasional.order' })
+    const advLogin = await loginAndGetToken(ctx.api, 'advbank')
+
+    const connId = '44444444-4444-4444-8444-444444444444'
+    ctx.state.orderonlineConnections.push({
+      id: connId,
+      name: 'Toko DV01',
+      slug: 'DV01',
+      active: true,
+      oo_username: 'dv01store',
+      oo_bank_accounts: [{ bank: 'BRI', account_number: '999000', account_name: 'Toko DV01' }],
+    })
+    ctx.state.orders.push({
+      id: 'ord-bank-prio',
+      order_id: 'DV01-5001',
+      raw_order_id: '5001',
+      connection_id: connId,
+      source: 'orderonline',
+      name: 'Rina Bank',
+      phone: '081234560000',
+      product_code: 'KM',
+      product_name: 'Kuliner Masteri',
+      product_raw: 'KM01WS100 - S1 - Solo',
+      advertiser_code: '01',
+      advertiser_name: 'Zul',
+      event_type: 'Hybrid',
+      batch: '100',
+      session: 'S1',
+      city: 'Solo',
+      app_status: 'Pending',
+      quantity: 1,
+    })
+
+    // 1. Akun advertiser tidak boleh mengubah rekening bank produk (403)
+    const advAttempt = await call(ctx, advLogin.accessToken, 'PUT', '/api/follow-up/bank-accounts', {
+      product_code: 'KM',
+      bank_accounts: [{ bank: 'BCA', account_number: '111', account_name: 'Adv' }],
+    })
+    expect(advAttempt.status).toBe(403)
+
+    // 2. Pimpro tanpa akses KM ditolak (403); input baris setengah terisi ditolak (400)
+    const pimproAttempt = await call(ctx, ctx.pimpro, 'PUT', '/api/follow-up/bank-accounts', {
+      product_code: 'KM',
+      bank_accounts: [{ bank: 'BCA', account_number: '111', account_name: 'Pimpro' }],
+    })
+    expect(pimproAttempt.status).toBe(403)
+
+    const badInput = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/bank-accounts', {
+      product_code: 'KM',
+      bank_accounts: [{ bank: 'BCA', account_number: '' }],
+    })
+    expect(badInput.status).toBe(400)
+
+    // 3. Admin menyimpan rekening bank khusus produk KM -> langsung mengalahkan fallback koneksi DV01
+    const saved = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/bank-accounts', {
+      product_code: 'KM',
+      bank_accounts: [{ bank: 'BSI', account_number: '777888999', account_name: 'Kuliner Mastery' }],
+    })
+    expect(saved.status).toBe(200)
+
+    const tpl = await readBody<{
+      ok: true
+      data: {
+        product: {
+          bank_accounts: Array<{ bank: string; account_number: string; account_name: string }>
+          fallback_bank_accounts: Array<{ bank: string; account_number: string; account_name: string }>
+        }
+      }
+    }>(await call(ctx, ctx.admin, 'GET', '/api/follow-up-templates?product=KM'))
+    expect(tpl.data.product.bank_accounts).toEqual([
+      { bank: 'BSI', account_number: '777888999', account_name: 'Kuliner Mastery' },
+    ])
+    expect(tpl.data.product.fallback_bank_accounts).toEqual([
+      { bank: 'BRI', account_number: '999000', account_name: 'Toko DV01' },
+    ])
+
+    const ctxAfterSave = await readBody<{ ok: true; data: { template_values: Record<string, string> } }>(
+      await call(ctx, ctx.admin, 'GET', '/api/orders/DV01-5001/follow-up'),
+    )
+    expect(ctxAfterSave.data.template_values.bank_accounts).toBe('BSI — 777888999 a.n. Kuliner Mastery')
+
+    // 4. Kosongkan rekening bank produk -> otomatis fallback ke oo_bank_accounts milik koneksi
+    const cleared = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/bank-accounts', {
+      product_code: 'KM',
+      bank_accounts: [],
+    })
+    expect(cleared.status).toBe(200)
+
+    const ctxAfterClear = await readBody<{ ok: true; data: { template_values: Record<string, string> } }>(
+      await call(ctx, ctx.admin, 'GET', '/api/orders/DV01-5001/follow-up'),
+    )
+    expect(ctxAfterClear.data.template_values.bank_accounts).toBe('BRI — 999000 a.n. Toko DV01')
+  })
 })

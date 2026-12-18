@@ -5,11 +5,14 @@ import {
   FOLLOW_UP_SCHEDULED_SLOTS,
   FOLLOW_UP_SLOTS,
   buildFollowUpSampleValues,
+  formatFollowUpBankAccounts,
   formatFollowUpSlotLabel,
   normalizeFollowUpSendTime,
   renderFollowUpTemplate,
+  resolveProductBankAccounts,
   type FollowUpSlot,
   type FollowUpTemplateValues,
+  type OrderOnlineBankAccount,
 } from '@dvflow/shared'
 import { ApiError } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
@@ -36,6 +39,7 @@ import { FonnteDevicePanel } from './FonnteDevicePanel'
 import { FollowUpMasterToggleBanner } from './FollowUpMasterToggleBanner'
 import { FollowUpPlaceholderPicker } from './FollowUpPlaceholderPicker'
 import { FollowUpQueuePanel } from './FollowUpQueuePanel'
+import { ProductBankAccountsCard } from './ProductBankAccountsCard'
 import { defaultRuleDraftForSlot, FollowUpSlotCard, type FollowUpRuleDraft } from './FollowUpSlotCard'
 
 /**
@@ -230,6 +234,14 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     return matrix?.advertisers?.find((a) => a.code === activeAdvCode)?.name ?? activeAdvCode
   }, [activeAdvCode, matrix?.advertisers])
 
+  const resolvedBankAccountsText = useMemo(() => {
+    const resolved = resolveProductBankAccounts(
+      matrix?.product.bank_accounts,
+      matrix?.product.fallback_bank_accounts,
+    )
+    return formatFollowUpBankAccounts(resolved)
+  }, [matrix?.product.bank_accounts, matrix?.product.fallback_bank_accounts])
+
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
       buildFollowUpSampleValues({
@@ -237,8 +249,9 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
         pengiklan: selectedAdvName,
         jenis: selectedEventType?.name ?? 'Jenis Acara',
         link: `${window.location.origin}/access/MTIX/283818331`,
+        ...(resolvedBankAccountsText ? { bank_accounts: resolvedBankAccountsText } : {}),
       }),
-    [matrix?.product.name, selectedAdvName, selectedEventType?.name],
+    [matrix?.product.name, selectedAdvName, selectedEventType?.name, resolvedBankAccountsText],
   )
 
   const productOptions = useMemo(() => {
@@ -492,6 +505,23 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
 
           {error === null ? null : <ErrorState message={error} />}
           {loading ? <p className="text-[13px] text-ink-soft">Memuat template…</p> : null}
+
+          {matrix === null || loading ? null : (
+            <ProductBankAccountsCard
+              productCode={matrix.product.code}
+              productName={matrix.product.name}
+              accounts={matrix.product.bank_accounts ?? []}
+              fallbackAccounts={matrix.product.fallback_bank_accounts ?? []}
+              readOnly={Boolean(lockedAdvCode)}
+              onSaved={(saved: OrderOnlineBankAccount[]) => {
+                setMatrix((current) =>
+                  current
+                    ? { ...current, product: { ...current.product, bank_accounts: saved } }
+                    : current,
+                )
+              }}
+            />
+          )}
 
           {matrix === null || loading ? null : (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">

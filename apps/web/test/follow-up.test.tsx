@@ -851,4 +851,75 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     })
     expect(await screen.findByText('ON · Aktif')).toBeDefined()
   })
+
+  it('mengelola Rekening Bank Level Produk (terstruktur) & langsung memperbarui Live Preview {bank_accounts}', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (path === '/api/follow-up/bank-accounts' && options?.method === 'PUT') {
+        const body = options.body as { product_code: string; bank_accounts: Array<{ bank: string; account_number: string; account_name: string }> }
+        return { product_code: body.product_code, bank_accounts: body.bank_accounts }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          master_enabled: false,
+          product: {
+            code: 'MTIX',
+            name: 'Master Tiktok Indonesia',
+            bank_accounts: [],
+            fallback_bank_accounts: [{ bank: 'BRI', account_number: '999000', account_name: 'Toko MTIX' }],
+          },
+          event_types: [{ id: 'et-so', code: 'SO', name: 'Seminar Offline', kind: 'seminar', active: true }],
+          templates: [
+            {
+              event_type_id: 'et-so',
+              slot: 1,
+              body: 'Transfer ke:\n{bank_accounts}',
+              updated_at: '2026-12-18T02:00:00.000Z',
+            },
+          ],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          master_enabled: false,
+          products: [{ code: 'MTIX', name: 'Master Tiktok Indonesia', bank_accounts: [] }],
+          summary_by_product: [],
+          auto_rules: [],
+          items: [],
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+
+    // Awalnya memakai fallback OrderOnline (BRI) di ringkasan & Live Preview
+    expect(await screen.findByText(/Rekening Bank Produk \(MTIX\)/)).toBeDefined()
+    expect(screen.getByText('Fallback OrderOnline (1)')).toBeDefined()
+    expect(await screen.findByText(/Transfer ke:\s*BRI — 999000 a\.n\. Toko MTIX/)).toBeDefined()
+
+    // Buka form terstruktur, isi rekening khusus produk MTIX, & simpan
+    fireEvent.click(screen.getByRole('button', { name: 'Atur Rekening' }))
+    fireEvent.change(screen.getByLabelText('Nama Bank'), { target: { value: 'BSI' } })
+    fireEvent.change(screen.getByLabelText('No. Rekening'), { target: { value: '777888999' } })
+    fireEvent.change(screen.getByLabelText('Atas Nama'), { target: { value: 'PT MTIX Khusus' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan Rekening Produk' }))
+
+    await waitFor(() => {
+      expect(authorizedRequest).toHaveBeenCalledWith(
+        '/api/follow-up/bank-accounts',
+        expect.objectContaining({
+          method: 'PUT',
+          body: {
+            product_code: 'MTIX',
+            bank_accounts: [{ bank: 'BSI', account_number: '777888999', account_name: 'PT MTIX Khusus' }],
+          },
+        }),
+      )
+    })
+
+    // Badge & Live Preview langsung berganti ke rekening produk BSI
+    expect(await screen.findByText('1 Rekening Produk')).toBeDefined()
+    expect(await screen.findByText(/Transfer ke:\s*BSI — 777888999 a\.n\. PT MTIX Khusus/)).toBeDefined()
+  })
 })

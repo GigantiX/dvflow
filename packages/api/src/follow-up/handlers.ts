@@ -20,6 +20,7 @@ import {
   normalizeCode,
   parseProductRaw,
   renderFollowUpTemplate,
+  resolveProductBankAccounts,
   templateUsesSchedulePlaceholders,
   toWhatsAppNumber,
   validateFollowUpTemplate,
@@ -308,10 +309,10 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
 
   const [productRows, eventTypeRows, advRows, connRows] = await Promise.all([
     productCode
-      ? context.db.selectRows<{ id: string; code: string; name: string }>(
+      ? context.db.selectRows<{ id: string; code: string; name: string; bank_accounts?: OrderOnlineBankAccount[] | null }>(
           'products',
           { code: `eq.${productCode}` },
-          'id,code,name',
+          'id,code,name,bank_accounts',
         )
       : Promise.resolve([]),
     eventType
@@ -436,7 +437,9 @@ function buildFollowUpTemplateValues(
     channel_bayar: formatFollowUpPaymentChannel(channelRaw),
     e_payment_link: (order.payment_link_url ?? '').trim(),
     payment_link: buildOrderOnlinePaymentConfirmationUrl(meta.connection?.oo_username, rawOrderId),
-    bank_accounts: formatFollowUpBankAccounts(meta.connection?.oo_bank_accounts),
+    bank_accounts: formatFollowUpBankAccounts(
+      resolveProductBankAccounts(meta.product?.bank_accounts, meta.connection?.oo_bank_accounts),
+    ),
   }
 }
 
@@ -879,8 +882,14 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
   const productCode = (context.url.searchParams.get('product') ?? '').trim()
   if (productCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Produk wajib dipilih.')
 
-  const [products, eventTypes, advertisers] = await Promise.all([
-    context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>('products', {}, 'id,code,name,active'),
+  const [products, eventTypes, advertisers, connections] = await Promise.all([
+    context.db.selectRows<{
+      id: string
+      code: string
+      name: string
+      active: boolean
+      bank_accounts?: OrderOnlineBankAccount[] | null
+    }>('products', {}, 'id,code,name,active,bank_accounts'),
     context.db.selectRows<{ id: string; code: string; name: string; kind: EventKind; active: boolean }>(
       'event_types',
       { order: 'code.asc' },
@@ -890,6 +899,11 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
       'advertisers',
       { order: 'code.asc' },
       'id,code,name,active',
+    ),
+    context.db.selectRows<{ id: string; slug: string; oo_bank_accounts?: OrderOnlineBankAccount[] | null }>(
+      'orderonline_connections',
+      { active: 'is.true', order: 'created_at.asc' },
+      'id,slug,oo_bank_accounts',
     ),
   ])
 
@@ -905,14 +919,37 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
       ? advertisers.find((a) => normalizeCode(a.code) === normalizeCode(requestedAdvCode)) ?? null
       : null
 
-  const [allTemplates, masterEnabled] = await Promise.all([
+  const [allTemplates, masterEnabled, recentProdOrders] = await Promise.all([
     context.db.selectRows<TemplateRow & { event_type_id: string }>(
       'follow_up_templates',
       { product_id: `eq.${product.id}`, order: 'event_type_id.asc,slot.asc' },
       'event_type_id,advertiser_id,slot,label,body,updated_at,updated_by',
     ),
     getFollowUpMasterEnabled(context.db),
+    context.db.selectRows<{ connection_id?: string | null }>(
+      'orders',
+      { product_code: `eq.${product.code}`, order: 'created_at.desc', limit: '20' },
+      'connection_id',
+    ),
   ])
+
+  const usedConnIds = new Set(
+    recentProdOrders.map((o) => o.connection_id).filter((id): id is string => typeof id === 'string' && id !== ''),
+  )
+  const fallbackConn =
+    connections.find(
+      (c) => usedConnIds.has(c.id) && Array.isArray(c.oo_bank_accounts) && c.oo_bank_accounts.length > 0,
+    ) ??
+    connections.find(
+      (c) =>
+        normalizeCode(c.slug) === normalizeCode(product.code) &&
+        Array.isArray(c.oo_bank_accounts) &&
+        c.oo_bank_accounts.length > 0,
+    ) ??
+    null
+
+  const productBankAccounts = Array.isArray(product.bank_accounts) ? product.bank_accounts : []
+  const fallbackBankAccounts = Array.isArray(fallbackConn?.oo_bank_accounts) ? fallbackConn.oo_bank_accounts : []
 
   const defaultTemplates = allTemplates.filter((row) => row.advertiser_id == null)
   const scopedTemplates = selectedAdv
@@ -921,7 +958,12 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
 
   return ok({
     master_enabled: masterEnabled,
-    product: { code: product.code, name: product.name },
+    product: {
+      code: product.code,
+      name: product.name,
+      bank_accounts: productBankAccounts,
+      fallback_bank_accounts: fallbackBankAccounts,
+    },
     event_types: eventTypes.map((row) => ({ id: row.id, code: row.code, name: row.name, kind: row.kind, active: row.active })),
     advertisers: advertisers.filter((a) => a.active !== false).map((a) => ({ id: a.id, code: a.code, name: a.name })),
     locked_advertiser_code: lockedAdv?.code ?? null,

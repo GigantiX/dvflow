@@ -123,10 +123,10 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
   const statusFilter = (context.url.searchParams.get('status') ?? '').trim()
 
   const [products, sessionsRows, settingsRows, rulesRows, queueRows, masterEnabled] = await Promise.all([
-    context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>(
+    context.db.selectRows<{ id: string; code: string; name: string; active: boolean; bank_accounts?: unknown[] | null }>(
       'products',
       { order: 'code.asc' },
-      'id,code,name,active',
+      'id,code,name,active,bank_accounts',
     ),
     context.db.selectRows<{ code: string; name: string; active: boolean }>(
       'sessions_config',
@@ -274,7 +274,11 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
 
   return ok({
     master_enabled: masterEnabled,
-    products: visibleProducts.map((p) => ({ code: p.code, name: p.name })),
+    products: visibleProducts.map((p) => ({
+      code: p.code,
+      name: p.name,
+      bank_accounts: Array.isArray(p.bank_accounts) ? p.bank_accounts : [],
+    })),
     sessions: productSessions,
     batches: availableBatches,
     summary_by_product: summaryByProduct,

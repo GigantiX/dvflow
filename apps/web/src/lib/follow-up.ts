@@ -1,4 +1,4 @@
-import type { FollowUpTemplateValues } from '@dvflow/shared'
+import type { FollowUpTemplateValues, OrderOnlineBankAccount } from '@dvflow/shared'
 import { authorizedRequest } from './session'
 
 /**
@@ -94,7 +94,12 @@ export type FollowUpAdvertiserOption = {
 
 export type FollowUpTemplateMatrix = {
   master_enabled?: boolean
-  product: { code: string; name: string }
+  product: {
+    code: string
+    name: string
+    bank_accounts?: OrderOnlineBankAccount[]
+    fallback_bank_accounts?: OrderOnlineBankAccount[]
+  }
   event_types: Array<{ id: string; code: string; name: string; kind: string; active: boolean }>
   advertisers?: FollowUpAdvertiserOption[]
   locked_advertiser_code?: string | null
@@ -286,7 +291,7 @@ export type FollowUpQueueItem = {
 
 export type FollowUpQueueOverview = {
   master_enabled?: boolean
-  products: Array<{ code: string; name: string }>
+  products: Array<{ code: string; name: string; bank_accounts?: OrderOnlineBankAccount[] }>
   sessions?: Array<{ code: string; name: string }>
   batches?: string[]
   summary_by_product: FollowUpQueueProductSummary[]
@@ -307,6 +312,19 @@ export function setFollowUpMasterToggle(enabled: boolean): Promise<{ master_enab
     method: 'POST',
     body: { enabled },
   })
+}
+
+export function saveProductBankAccounts(payload: {
+  product_code: string
+  bank_accounts: OrderOnlineBankAccount[]
+}): Promise<{ product_code: string; bank_accounts: OrderOnlineBankAccount[] }> {
+  return authorizedRequest<{ product_code: string; bank_accounts: OrderOnlineBankAccount[] }>(
+    '/api/follow-up/bank-accounts',
+    {
+      method: 'PUT',
+      body: payload,
+    },
+  )
 }
 
 export function saveFollowUpQueueSettings(payload: {
