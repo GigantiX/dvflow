@@ -18,6 +18,7 @@ import {
   sendFollowUpViaFonnte,
   type FollowUpContext,
 } from '../../lib/follow-up'
+import { followUpSlotUsedClass } from '../shared/followUpSlotTone'
 import type { FollowUpTarget } from '../../lib/useFollowUpActions'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -339,7 +340,7 @@ export function FollowUpModal({
                     className={cn(
                       'flex flex-col items-center justify-center rounded-md border px-2 py-2.5 text-[12px] font-semibold transition-colors',
                       used
-                        ? 'border-success/40 bg-success-soft text-success'
+                        ? followUpSlotUsedClass(slot)
                         : 'border-line bg-card text-ink hover:bg-soft',
                       selected === slot && 'ring-2 ring-primary ring-offset-1',
                     )}

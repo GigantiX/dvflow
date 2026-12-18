@@ -129,14 +129,18 @@ describe('Order di HP (A77)', () => {
     expect(screen.queryByText('0812-3456-7890')).toBeNull()
   })
 
-  it('menampilkan Welcome, Paid, FU-1..FU-4 dan mewarnai slot yang sudah dipakai', async () => {
+  it('menampilkan Welcome, Paid, FU-1..FU-4 dan mewarnai slot berbeda per tahap yang sudah dipakai', async () => {
+    vi.mocked(fetchFollowUpSummaries).mockResolvedValueOnce({
+      orders: [{ order_id: 'MTIX-283818331', slots: [1, 3], used: [1, 3], quantity: 1 }],
+    })
     renderOrder()
 
     const f1 = await screen.findByRole('button', { name: 'Follow up Welcome MTIX-283818331' })
-    await waitFor(() => expect(f1.className).toContain('bg-success-soft'))
+    await waitFor(() => expect(f1.className).toContain('bg-sky-500/15'))
     const f2 = screen.getByRole('button', { name: 'Follow up Paid MTIX-283818331' })
     await waitFor(() => expect(f2.className).toContain('border-dashed'))
-    expect(screen.getByRole('button', { name: 'Follow up FU-1 MTIX-283818331' })).toBeDefined()
+    const f3 = screen.getByRole('button', { name: 'Follow up FU-1 MTIX-283818331' })
+    await waitFor(() => expect(f3.className).toContain('bg-amber-500/15'))
     expect(screen.getByRole('button', { name: 'Follow up FU-2 MTIX-283818331' })).toBeDefined()
   })
 

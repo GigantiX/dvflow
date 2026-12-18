@@ -108,7 +108,7 @@ describe('Follow Up Manual (A76)', () => {
     expect(openedUrl.startsWith('https://api.whatsapp.com/send?phone=6281234567890&text=')).toBe(true)
     expect(openedUrl.includes('wa.me')).toBe(false)
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Welcome' }).className).toContain('bg-success-soft')
+      expect(screen.getByRole('button', { name: 'Welcome' }).className).toContain('bg-sky-500/15')
     })
   })
 

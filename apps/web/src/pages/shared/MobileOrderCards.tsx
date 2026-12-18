@@ -6,6 +6,7 @@ import {
   toWhatsAppNumber,
 } from '@dvflow/shared'
 import { formatSession, formatText } from '../../lib/format'
+import { followUpSlotUsedClass } from './followUpSlotTone'
 import type { FollowUpSummaryView, FollowUpTarget } from '../../lib/useFollowUpActions'
 import { cn } from '../../ui/cn'
 
@@ -115,9 +116,9 @@ export function MobileOrderCards({
                     className={cn(
                       'rounded-md border py-2 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
                       used
-                        ? 'border-success/40 bg-success-soft text-success'
+                        ? followUpSlotUsedClass(slot)
                         : hasTemplate
-                          ? 'border-primary/30 bg-primary-soft text-primary hover:bg-primary/10'
+                          ? 'border-ink-muted/40 bg-card text-ink hover:border-primary hover:text-primary'
                           : 'border-dashed border-line bg-soft text-ink-muted hover:bg-page',
                     )}
                   >

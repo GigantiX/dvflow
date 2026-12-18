@@ -1,7 +1,9 @@
 import { collectPages } from '../../lib/export'
 import { useState } from 'react'
+import { formatFollowUpSlotLabel, formatFollowUpSlotShortBadge } from '@dvflow/shared'
 import { EMPTY_ORDER_FILTERS, activeCommonFilters, type OrderFilters } from '../../lib/filters'
 import { formatCount, formatDateTime, formatMoney, formatText } from '../../lib/format'
+import { followUpSlotUsedClass } from '../shared/followUpSlotTone'
 import { fetchOrdersPage, type OrderRow, type OrderSortKey, type SortDirection } from '../../lib/queries'
 import { useAsyncData } from '../../lib/useAsyncData'
 import { useConfigLists } from '../../lib/useConfigLists'
@@ -106,7 +108,7 @@ export function OrderPage() {
     [appliedKey, sort.key, sort.direction, state.page, state.pageSize],
   )
 
-  const followUp = useFollowUpActions((data?.rows ?? []).map((row) => row.order_id), compact)
+  const followUp = useFollowUpActions((data?.rows ?? []).map((row) => row.order_id), (data?.rows.length ?? 0) > 0)
 
   function toggleSort(key: string): void {
     const typed = key as OrderSortKey
@@ -417,16 +419,33 @@ export function OrderPage() {
                   <TableCell>
                     {row.phone === null || row.phone.trim() === '' ? (
                       <span className="text-ink-muted">-</span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        aria-label={`Follow up ${row.order_id}`}
-                        onClick={() => followUp.open(row)}
-                      >
-                        FU
-                      </Button>
-                    )}
+                    ) : (() => {
+                      const usedSlots = followUp.summaries.get(row.order_id)?.used ?? []
+                      const latestSlot = usedSlots.length > 0 ? usedSlots[usedSlots.length - 1]! : null
+                      if (latestSlot === null) {
+                        return (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Follow up ${row.order_id}`}
+                            onClick={() => followUp.open(row)}
+                          >
+                            FU
+                          </Button>
+                        )
+                      }
+                      return (
+                        <button
+                          type="button"
+                          aria-label={`Follow up ${row.order_id}`}
+                          title={`Sudah FU: ${usedSlots.map((s) => formatFollowUpSlotLabel(s)).join(', ')}`}
+                          onClick={() => followUp.open(row)}
+                          className={`inline-flex min-h-8 items-center justify-center rounded-sm border px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap transition-colors ${followUpSlotUsedClass(latestSlot)}`}
+                        >
+                          {`FU · ${formatFollowUpSlotShortBadge(latestSlot)} ✓`}
+                        </button>
+                      )
+                    })()}
                   </TableCell>
                 </TableRow>
               ))}
