@@ -139,13 +139,21 @@ export type ConnectionSyncSummary = {
   pending_checked: number
   needs_catchup: boolean
   cooldown: boolean
+  retry_after_seconds: number | null
   error: string | null
   backfill?: BackfillProgress
 }
 
 type ApiFetchResult<T> =
-  | { ok: true; status: number; data: T }
-  | { ok: false; status: number; rateLimited: boolean; unauthorized: boolean; error: string }
+  | { ok: true; status: number; data: T; rateLimitWaitSeconds: number | null }
+  | {
+      ok: false
+      status: number
+      rateLimited: boolean
+      unauthorized: boolean
+      retryAfterSeconds: number | null
+      error: string
+    }
 
 function constantTimeEqual(a: string, b: string): boolean {
   const left = new TextEncoder().encode(a)
@@ -181,6 +189,40 @@ async function saveSyncState(
   await db.updateRows('orderonline_sync_state', { connection_id: `eq.${connectionId}` }, patch)
 }
 
+function parseRetryAfterSeconds(headers: Headers, nowMs: number = Date.now()): number | null {
+  const retryAfter = headers.get('retry-after')?.trim()
+  if (retryAfter) {
+    if (/^\d+$/.test(retryAfter)) {
+      return Math.max(1, Math.min(3600, Number(retryAfter)))
+    }
+    const targetMs = Date.parse(retryAfter)
+    if (Number.isFinite(targetMs)) {
+      return Math.max(1, Math.min(3600, Math.ceil((targetMs - nowMs) / 1000)))
+    }
+  }
+  const resetRaw = headers.get('x-ratelimit-reset')?.trim()
+  if (resetRaw && /^\d+(\.\d+)?$/.test(resetRaw)) {
+    const resetNum = Number(resetRaw)
+    if (Number.isFinite(resetNum) && resetNum > 0) {
+      const secs = resetNum > 1_000_000_000 ? Math.ceil(resetNum - nowMs / 1000) : Math.ceil(resetNum)
+      return Math.max(1, Math.min(3600, secs))
+    }
+  }
+  return null
+}
+
+function parseProactiveRateLimitWait(headers: Headers, nowMs: number = Date.now()): number | null {
+  const remainingRaw = headers.get('x-ratelimit-remaining')?.trim()
+  if (remainingRaw === undefined || remainingRaw === null || !/^\d+$/.test(remainingRaw)) return null
+  if (Number(remainingRaw) > 0) return null
+  const resetRaw = headers.get('x-ratelimit-reset')?.trim()
+  if (!resetRaw || !/^\d+(\.\d+)?$/.test(resetRaw)) return null
+  const resetNum = Number(resetRaw)
+  if (!Number.isFinite(resetNum) || resetNum <= 0) return null
+  const secs = resetNum > 1_000_000_000 ? Math.ceil(resetNum - nowMs / 1000) : Math.ceil(resetNum)
+  return secs > 0 ? Math.min(3600, secs) : null
+}
+
 async function fetchJsonWithTimeout<T>(
   url: string,
   init: RequestInit,
@@ -198,15 +240,23 @@ async function fetchJsonWithTimeout<T>(
       status: 0,
       rateLimited: false,
       unauthorized: false,
+      retryAfterSeconds: null,
       error: error instanceof Error ? error.message.slice(0, 120) : 'NETWORK_ERROR',
     }
   }
 
   if (response.status === 429) {
-    return { ok: false, status: 429, rateLimited: true, unauthorized: false, error: 'HTTP_429' }
+    return {
+      ok: false,
+      status: 429,
+      rateLimited: true,
+      unauthorized: false,
+      retryAfterSeconds: parseRetryAfterSeconds(response.headers),
+      error: 'HTTP_429',
+    }
   }
   if (response.status === 401) {
-    return { ok: false, status: 401, rateLimited: false, unauthorized: true, error: 'HTTP_401' }
+    return { ok: false, status: 401, rateLimited: false, unauthorized: true, retryAfterSeconds: null, error: 'HTTP_401' }
   }
   if (!response.ok) {
     return {
@@ -214,19 +264,26 @@ async function fetchJsonWithTimeout<T>(
       status: response.status,
       rateLimited: false,
       unauthorized: false,
+      retryAfterSeconds: null,
       error: `HTTP_${response.status}`,
     }
   }
 
   try {
     const data = (await response.json()) as T
-    return { ok: true, status: response.status, data }
+    return {
+      ok: true,
+      status: response.status,
+      data,
+      rateLimitWaitSeconds: parseProactiveRateLimitWait(response.headers),
+    }
   } catch {
     return {
       ok: false,
       status: response.status,
       rateLimited: false,
       unauthorized: false,
+      retryAfterSeconds: null,
       error: 'INVALID_JSON',
     }
   }
@@ -236,7 +293,7 @@ async function authenticateOrderOnline(
   apiBase: string,
   apiToken: string,
   fetchImpl: typeof fetch,
-): Promise<{ ok: true; jwt: string } | { ok: false; rateLimited: boolean; error: string }> {
+): Promise<{ ok: true; jwt: string } | { ok: false; rateLimited: boolean; retryAfterSeconds: number | null; error: string }> {
   const res = await fetchJsonWithTimeout<{ data?: { access_token?: unknown }; access_token?: unknown }>(
     `${apiBase}/auth`,
     {
@@ -251,7 +308,12 @@ async function authenticateOrderOnline(
     fetchImpl,
   )
   if (!res.ok) {
-    return { ok: false, rateLimited: res.rateLimited, error: `AUTH_${res.error}` }
+    return {
+      ok: false,
+      rateLimited: res.rateLimited,
+      retryAfterSeconds: res.retryAfterSeconds,
+      error: `AUTH_${res.error}`,
+    }
   }
   const token =
     typeof res.data?.data?.access_token === 'string'
@@ -260,7 +322,7 @@ async function authenticateOrderOnline(
         ? res.data.access_token
         : null
   if (!token) {
-    return { ok: false, rateLimited: false, error: 'AUTH_MISSING_TOKEN' }
+    return { ok: false, rateLimited: false, retryAfterSeconds: null, error: 'AUTH_MISSING_TOKEN' }
   }
   return { ok: true, jwt: token }
 }
@@ -364,6 +426,7 @@ async function syncSingleConnection(
     pending_checked: 0,
     needs_catchup: false,
     cooldown: false,
+    retry_after_seconds: null,
     error: null,
   }
 
@@ -400,9 +463,11 @@ async function syncSingleConnection(
     if (!auth.ok) {
       summary.error = auth.error
       summary.cooldown = true
+      summary.retry_after_seconds = auth.retryAfterSeconds
+      const cooldownMs = auth.retryAfterSeconds ? Math.max(15_000, Math.min(COOLDOWN_MS, auth.retryAfterSeconds * 1000)) : COOLDOWN_MS
       await saveSyncState(db, stateExists, conn.id, {
         last_checked_at: nowIso,
-        cooldown_until: new Date(nowMs + COOLDOWN_MS).toISOString(),
+        cooldown_until: new Date(nowMs + cooldownMs).toISOString(),
         last_error: auth.error,
       })
       stateExists = true
@@ -423,7 +488,19 @@ async function syncSingleConnection(
 
   if (!jwt) {
     const okAuth = await refreshJwt()
-    if (!okAuth) return summary
+    if (!okAuth) {
+      if (backfill) {
+        summary.backfill = {
+          page: backfill.page,
+          next_page: backfill.page,
+          has_more: true,
+          attempted_order_ids: [],
+          skipped: 0,
+          reached_cutoff: false,
+        }
+      }
+      return summary
+    }
   }
 
   const authedGet = async <T>(pathAndQuery: string): Promise<ApiFetchResult<T>> => {
@@ -440,7 +517,14 @@ async function syncSingleConnection(
     if (!res.ok && res.unauthorized && !refreshedJwtThisRun) {
       const okAuth = await refreshJwt()
       if (!okAuth) {
-        return { ok: false, status: 429, rateLimited: true, unauthorized: false, error: summary.error ?? 'AUTH_FAILED' }
+        return {
+          ok: false,
+          status: 429,
+          rateLimited: true,
+          unauthorized: false,
+          retryAfterSeconds: summary.retry_after_seconds,
+          error: summary.error ?? 'AUTH_FAILED',
+        }
       }
       res = await fetchJsonWithTimeout<T>(
         `${apiBase}${pathAndQuery}`,
@@ -497,6 +581,8 @@ async function syncSingleConnection(
   let newestOrderIso: string | null = null
   let newestOrderMs: number | null = null
   let hitRateLimit = false
+  let rateLimitRetrySeconds: number | null = null
+  let proactiveWaitSeconds: number | null = null
   let listError: string | null = null
   let crossedCutoff = false
   let lastPageItemsCount = 0
@@ -506,9 +592,15 @@ async function syncSingleConnection(
       `/orders?sort=desc&limit=${LIST_PAGE_LIMIT}&page=${page}`,
     )
     if (!listRes.ok) {
-      if (listRes.rateLimited) hitRateLimit = true
+      if (listRes.rateLimited) {
+        hitRateLimit = true
+        rateLimitRetrySeconds = listRes.retryAfterSeconds
+      }
       listError = `LIST_${listRes.error}`
       break
+    }
+    if (listRes.rateLimitWaitSeconds !== null) {
+      proactiveWaitSeconds = listRes.rateLimitWaitSeconds
     }
 
     const items = Array.isArray(listRes.data?.data) ? listRes.data.data : []
@@ -555,10 +647,24 @@ async function syncSingleConnection(
   if (listError) {
     summary.error = listError
     summary.cooldown = hitRateLimit
+    summary.retry_after_seconds = rateLimitRetrySeconds
+    if (backfill && hitRateLimit) {
+      summary.backfill = {
+        page: backfill.page,
+        next_page: backfill.page,
+        has_more: true,
+        attempted_order_ids: [],
+        skipped: 0,
+        reached_cutoff: false,
+      }
+    }
+    const cooldownMs = rateLimitRetrySeconds
+      ? Math.max(15_000, Math.min(COOLDOWN_MS, rateLimitRetrySeconds * 1000))
+      : COOLDOWN_MS
     await saveSyncState(db, stateExists, conn.id, {
       last_checked_at: nowIso,
       last_error: listError,
-      ...(hitRateLimit ? { cooldown_until: new Date(nowMs + COOLDOWN_MS).toISOString() } : {}),
+      ...(hitRateLimit ? { cooldown_until: new Date(nowMs + cooldownMs).toISOString() } : {}),
     })
     return summary
   }
@@ -603,8 +709,14 @@ async function syncSingleConnection(
     if (!detailRes.ok) {
       abortedDetail = true
       summary.error = `DETAIL_${detailRes.error}`
-      if (detailRes.rateLimited) summary.cooldown = true
+      if (detailRes.rateLimited) {
+        summary.cooldown = true
+        summary.retry_after_seconds = detailRes.retryAfterSeconds
+      }
       break
+    }
+    if (detailRes.rateLimitWaitSeconds !== null) {
+      proactiveWaitSeconds = detailRes.rateLimitWaitSeconds
     }
 
     attemptedOrderIds.push(delta.rawOrderId)
@@ -682,8 +794,16 @@ async function syncSingleConnection(
 
   if (backfill) {
     const reachedPageEnd = crossedCutoff || lastPageItemsCount < LIST_PAGE_LIMIT || backfill.page >= MAX_BACKFILL_PAGES
-    const hasMore = !abortedDetail && (hasMoreAfterBatch || !reachedPageEnd)
-    const nextPage = hasMore ? (hasMoreAfterBatch ? backfill.page : backfill.page + 1) : null
+    const retryableAbort = abortedDetail && summary.cooldown
+    const hasMore = retryableAbort || (!abortedDetail && (hasMoreAfterBatch || !reachedPageEnd))
+    const nextPage = hasMore
+      ? retryableAbort || hasMoreAfterBatch
+        ? backfill.page
+        : backfill.page + 1
+      : null
+    if (!summary.cooldown && proactiveWaitSeconds !== null && hasMore) {
+      summary.retry_after_seconds = proactiveWaitSeconds
+    }
     summary.backfill = {
       page: backfill.page,
       next_page: nextPage,
@@ -697,12 +817,15 @@ async function syncSingleConnection(
       newestOrderMs !== null && (lastSyncedMs === null || newestOrderMs > lastSyncedMs)
         ? newestOrderIso
         : existingCursorIso
+    const cooldownMs = summary.retry_after_seconds
+      ? Math.max(15_000, Math.min(COOLDOWN_MS, summary.retry_after_seconds * 1000))
+      : COOLDOWN_MS
     await saveSyncState(db, stateExists, conn.id, {
       last_checked_at: nowIso,
       last_synced_order_at: preservedCursorIso,
       needs_catchup: existingState?.needs_catchup ?? false,
       last_missing_count: summary.synced,
-      cooldown_until: summary.cooldown ? new Date(nowMs + COOLDOWN_MS).toISOString() : null,
+      cooldown_until: summary.cooldown ? new Date(nowMs + cooldownMs).toISOString() : null,
       last_error: summary.error,
     })
     return summary

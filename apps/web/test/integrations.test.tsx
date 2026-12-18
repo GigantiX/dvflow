@@ -163,3 +163,85 @@ it('runs chunked 30-day backfill across batches and pages until complete', async
     { connection_id: 'conn-dv02', lookback_days: 30, page: 2, skip_order_ids: [] },
   ])
 })
+
+it('auto-retries 30-day backfill after rate-limit delay from OrderOnline without restarting from page 1', async () => {
+  const syncPayloads: Array<Record<string, unknown>> = []
+  let callCount = 0
+  vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+    if (path === '/api/integrations/orderonline/sync' && options?.method === 'POST') {
+      callCount += 1
+      syncPayloads.push((options.body ?? {}) as Record<string, unknown>)
+      if (callCount === 1) {
+        return {
+          checked: 1,
+          synced: 2,
+          results: [
+            {
+              scanned: 50,
+              synced: 2,
+              noop: 0,
+              error: 'DETAIL_HTTP_429',
+              cooldown: true,
+              retry_after_seconds: 1,
+              backfill: {
+                page: 1,
+                next_page: 1,
+                has_more: true,
+                attempted_order_ids: ['O1', 'O2'],
+                skipped: 0,
+                reached_cutoff: false,
+              },
+            },
+          ],
+        }
+      }
+      return {
+        checked: 1,
+        synced: 1,
+        results: [
+          {
+            scanned: 50,
+            synced: 1,
+            noop: 0,
+            error: null,
+            cooldown: false,
+            retry_after_seconds: null,
+            backfill: {
+              page: 1,
+              next_page: null,
+              has_more: false,
+              attempted_order_ids: ['O3'],
+              skipped: 0,
+              reached_cutoff: true,
+            },
+          },
+        ],
+      }
+    }
+    return {
+      rows: [
+        {
+          id: 'conn-dv02',
+          name: 'AI Revolusioner',
+          slug: 'DV02',
+          active: true,
+          has_api_token: true,
+          last_received_at: '2026-12-18T07:00:00Z',
+          sync_state: null,
+        },
+      ],
+    }
+  })
+
+  render(<IntegrationsPage />)
+  await screen.findByText('DV02')
+  fireEvent.click(screen.getByRole('button', { name: 'Backfill 30 Hari' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Mulai Backfill 30 Hari' }))
+
+  await screen.findByText(/sesuai header OrderOnline/)
+  await screen.findByText(/Backfill 30 hari selesai dalam 2 batch\./, {}, { timeout: 4000 })
+  expect(syncPayloads).toEqual([
+    { connection_id: 'conn-dv02', lookback_days: 30, page: 1, skip_order_ids: [] },
+    { connection_id: 'conn-dv02', lookback_days: 30, page: 1, skip_order_ids: ['O1', 'O2'] },
+  ])
+})

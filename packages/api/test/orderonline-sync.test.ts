@@ -652,4 +652,76 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
     )
     expect(overDays.status).toBe(400)
   })
+
+  it('mode backfill membaca header Retry-After saat 429 dan menjaga posisi resume tanpa mengulang item sukses', async () => {
+    const state = createFakeState({ config: sampleConfig() })
+    const connId = '11111111-1111-1111-1111-111111111111'
+    state.orderonlineConnections.push({
+      id: connId,
+      name: 'AI Revolusioner',
+      slug: 'DV02',
+      active: true,
+      api_token_encrypted: await encrypt('tok-dv02', ENC_KEY),
+      webhook_secret_encrypted: 'x',
+      webhook_secret_hash: 'y',
+      last_received_at: null,
+      created_at: '2026-10-28T00:00:00Z',
+    })
+    state.orderonlineSyncState.push({
+      connection_id: connId,
+      api_jwt_encrypted: await encrypt('jwt-cached', ENC_KEY),
+      api_jwt_expires_at: '2026-12-18T18:00:00Z',
+      last_checked_at: null,
+      last_synced_order_at: null,
+      needs_catchup: false,
+      cooldown_until: null,
+      last_missing_count: 0,
+      last_error: null,
+    })
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('page=1')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { order_id: 'R1', status: 'processing', created_at: '2026-12-10 10:00:00' },
+              { order_id: 'R2', status: 'processing', created_at: '2026-12-10 09:00:00' },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/orders/R1')) {
+        return new Response(JSON.stringify(apiOrderDetail('R1')), { status: 200 })
+      }
+      if (url.endsWith('/orders/R2')) {
+        return new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '42' } })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const db = createFakeDb(state)
+    const res = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      { connectionId: connId, backfill: { lookbackDays: 30, page: 1, skipOrderIds: [] } },
+      fetchMock as unknown as typeof fetch,
+    )
+
+    expect(res.synced).toBe(1)
+    expect(res.results[0]?.cooldown).toBe(true)
+    expect(res.results[0]?.error).toBe('DETAIL_HTTP_429')
+    expect(res.results[0]?.retry_after_seconds).toBe(42)
+    expect(res.results[0]?.backfill).toEqual({
+      page: 1,
+      next_page: 1,
+      has_more: true,
+      attempted_order_ids: ['R1'],
+      skipped: 0,
+      reached_cutoff: true,
+    })
+  })
 })

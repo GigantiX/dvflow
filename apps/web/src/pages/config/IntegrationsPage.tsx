@@ -62,10 +62,14 @@ type BackfillState = {
   synced: number
   noop: number
   skipped: number
+  waitSeconds: number | null
+  waitFromHeader: boolean
   error: string | null
 }
 
 const BACKFILL_DAYS = 30
+const BACKFILL_FALLBACK_WAIT_SECONDS = 65
+const BACKFILL_MAX_CONSECUTIVE_429 = 10
 const base = '/api/integrations/orderonline'
 const columns = [
   { key: 'name', header: 'Nama Toko' },
@@ -91,6 +95,7 @@ export function IntegrationsPage() {
   const [deleting, setDeleting] = useState<Connection | null>(null)
   const [backfillState, setBackfillState] = useState<BackfillState | null>(null)
   const backfillCancelRef = useRef(false)
+  const backfillSkipWaitRef = useRef(false)
   const toast = useToast()
   const { data, loading, error, reload } = useAsyncData(
     () => authorizedRequest<{ rows: Connection[] }>(base),
@@ -152,8 +157,24 @@ export function IntegrationsPage() {
     }
   }
 
+  async function waitWithCountdown(
+    seconds: number,
+    onTick: (remaining: number) => void,
+  ): Promise<'done' | 'skipped' | 'cancelled'> {
+    backfillSkipWaitRef.current = false
+    for (let rem = seconds; rem > 0; rem -= 1) {
+      if (backfillCancelRef.current) return 'cancelled'
+      if (backfillSkipWaitRef.current) return 'skipped'
+      onTick(rem)
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+    if (backfillCancelRef.current) return 'cancelled'
+    return backfillSkipWaitRef.current ? 'skipped' : 'done'
+  }
+
   async function startBackfill(conn: Connection) {
     backfillCancelRef.current = false
+    backfillSkipWaitRef.current = false
     let page = 1
     let skipOrderIds: string[] = []
     let batches = 0
@@ -161,6 +182,7 @@ export function IntegrationsPage() {
     let totalSynced = 0
     let totalNoop = 0
     let totalSkipped = 0
+    let consecutive429 = 0
     const seenPages = new Set<number>()
 
     setBackfillState({
@@ -174,6 +196,8 @@ export function IntegrationsPage() {
       synced: 0,
       noop: 0,
       skipped: 0,
+      waitSeconds: null,
+      waitFromHeader: false,
       error: null,
     })
 
@@ -188,6 +212,7 @@ export function IntegrationsPage() {
             noop?: number
             error?: string | null
             cooldown?: boolean
+            retry_after_seconds?: number | null
             backfill?: BackfillBatchSummary
           }>
         }>(`${base}/sync`, {
@@ -207,11 +232,48 @@ export function IntegrationsPage() {
           seenPages.add(page)
           totalScanned += first?.scanned ?? 0
         }
-        totalSynced += first?.synced ?? result.synced ?? 0
+        const batchSynced = first?.synced ?? result.synced ?? 0
+        totalSynced += batchSynced
         totalNoop += first?.noop ?? 0
         totalSkipped += bf?.skipped ?? 0
 
         if (first?.error) {
+          if (first.cooldown && bf?.has_more) {
+            consecutive429 += batchSynced > 0 ? 0 : 1
+            if (consecutive429 <= BACKFILL_MAX_CONSECUTIVE_429) {
+              const attempted = bf.attempted_order_ids ?? []
+              if (bf.next_page === page && attempted.length > 0) {
+                skipOrderIds = Array.from(new Set([...skipOrderIds, ...attempted]))
+              } else if (bf.next_page !== null && bf.next_page > page) {
+                page = bf.next_page
+                skipOrderIds = []
+              }
+              const headerSecs = first.retry_after_seconds
+              const waitFromHeader = typeof headerSecs === 'number' && headerSecs > 0
+              const waitSecs = waitFromHeader ? headerSecs : BACKFILL_FALLBACK_WAIT_SECONDS
+              const outcome = await waitWithCountdown(waitSecs, (rem) => {
+                setBackfillState({
+                  connection: conn,
+                  running: true,
+                  done: false,
+                  aborted: false,
+                  page,
+                  batches,
+                  scanned: totalScanned,
+                  synced: totalSynced,
+                  noop: totalNoop,
+                  skipped: totalSkipped,
+                  waitSeconds: rem,
+                  waitFromHeader,
+                  error: null,
+                })
+              })
+              if (outcome === 'cancelled') break
+              setBackfillState((prev) => (prev ? { ...prev, waitSeconds: null, waitFromHeader: false } : prev))
+              continue
+            }
+          }
+
           setBackfillState({
             connection: conn,
             running: false,
@@ -223,12 +285,17 @@ export function IntegrationsPage() {
             synced: totalSynced,
             noop: totalNoop,
             skipped: totalSkipped,
-            error: first.cooldown ? `Rate limit OrderOnline (${first.error}). Coba lanjutkan beberapa menit lagi.` : first.error,
+            waitSeconds: null,
+            waitFromHeader: false,
+            error: first.cooldown
+              ? `Rate limit OrderOnline (${first.error}) berulang. Silakan coba lanjutkan beberapa menit lagi.`
+              : first.error,
           })
           reload()
           return
         }
 
+        consecutive429 = 0
         const hasMore = Boolean(bf?.has_more && bf.next_page !== null)
         setBackfillState({
           connection: conn,
@@ -241,6 +308,8 @@ export function IntegrationsPage() {
           synced: totalSynced,
           noop: totalNoop,
           skipped: totalSkipped,
+          waitSeconds: null,
+          waitFromHeader: false,
           error: null,
         })
 
@@ -262,9 +331,23 @@ export function IntegrationsPage() {
           page = bf.next_page
           skipOrderIds = []
         }
+
+        // Jeda proaktif bila OrderOnline mengirim X-RateLimit-Remaining: 0, atau pacing ringan antar batch.
+        const proactiveSecs = first?.retry_after_seconds
+        if (typeof proactiveSecs === 'number' && proactiveSecs > 0) {
+          const outcome = await waitWithCountdown(proactiveSecs, (rem) => {
+            setBackfillState((prev) => (prev ? { ...prev, waitSeconds: rem, waitFromHeader: true } : prev))
+          })
+          if (outcome === 'cancelled') break
+          setBackfillState((prev) => (prev ? { ...prev, waitSeconds: null, waitFromHeader: false } : prev))
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+        }
       }
 
-      setBackfillState((prev) => (prev ? { ...prev, running: false, done: true, aborted: true } : prev))
+      setBackfillState((prev) =>
+        prev ? { ...prev, running: false, done: true, aborted: true, waitSeconds: null } : prev,
+      )
       reload()
     } catch (e) {
       setBackfillState((prev) =>
@@ -273,6 +356,7 @@ export function IntegrationsPage() {
               ...prev,
               running: false,
               done: true,
+              waitSeconds: null,
               error: e instanceof Error ? e.message : 'Permintaan backfill gagal.',
             }
           : prev,
@@ -556,6 +640,8 @@ export function IntegrationsPage() {
                             synced: 0,
                             noop: 0,
                             skipped: 0,
+                            waitSeconds: null,
+                            waitFromHeader: false,
                             error: null,
                           })
                         }
@@ -609,14 +695,25 @@ export function IntegrationsPage() {
         }}
         footer={
           backfillState?.running ? (
-            <Button
-              variant="danger"
-              onClick={() => {
-                backfillCancelRef.current = true
-              }}
-            >
-              Hentikan
-            </Button>
+            <>
+              {backfillState.waitSeconds !== null ? (
+                <Button
+                  onClick={() => {
+                    backfillSkipWaitRef.current = true
+                  }}
+                >
+                  Lanjut Sekarang
+                </Button>
+              ) : null}
+              <Button
+                variant="danger"
+                onClick={() => {
+                  backfillCancelRef.current = true
+                }}
+              >
+                Hentikan
+              </Button>
+            </>
           ) : backfillState?.done || backfillState?.error ? (
             <Button variant="primary" onClick={() => setBackfillState(null)}>
               Tutup
@@ -649,7 +746,9 @@ export function IntegrationsPage() {
               <>
                 <p>
                   {backfillState.running
-                    ? `Sedang menarik halaman ${backfillState.page} (batch #${backfillState.batches + 1})... Jangan tutup halaman ini.`
+                    ? backfillState.waitSeconds !== null
+                      ? `Menunggu jeda rate limit OrderOnline (${backfillState.waitFromHeader ? 'sesuai header OrderOnline' : `jeda aman ${BACKFILL_FALLBACK_WAIT_SECONDS} dtk`}) — otomatis lanjut di halaman ${backfillState.page} dalam ${backfillState.waitSeconds} detik...`
+                      : `Sedang menarik halaman ${backfillState.page} (batch #${backfillState.batches + 1})... Jangan tutup halaman ini.`
                     : backfillState.aborted
                       ? 'Backfill dihentikan oleh pengguna.'
                       : backfillState.error
