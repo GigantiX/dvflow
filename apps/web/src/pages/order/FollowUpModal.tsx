@@ -51,11 +51,13 @@ export function FollowUpModal({
   const [sendingManual, setSendingManual] = useState(false)
   const [sendingFonnte, setSendingFonnte] = useState(false)
   const [queueing, setQueueing] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     setData(null)
     setSelected(null)
     setError(null)
+    setCopied(false)
     if (order === null) return
 
     let cancelled = false
@@ -200,6 +202,22 @@ export function FollowUpModal({
       toast.show(failure instanceof ApiError ? failure.message : 'Gagal memasukkan ke antrean.', 'danger')
     } finally {
       setQueueing(false)
+    }
+  }
+
+  useEffect(() => {
+    setCopied(false)
+  }, [selected])
+
+  async function copyPreview(): Promise<void> {
+    if (preview.trim() === '') return
+    try {
+      await navigator.clipboard.writeText(preview)
+      setCopied(true)
+      toast.show('Pesan follow up disalin.', 'success')
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      toast.show('Gagal menyalin pesan.', 'danger')
     }
   }
 
@@ -357,11 +375,21 @@ export function FollowUpModal({
                   Preview {formatFollowUpSlotLabel(selected ?? 1)}
                   {selectedTemplate.label ? ` · ${selectedTemplate.label}` : ''}
                 </span>
-                {selectedTemplate.source === 'advertiser' ? (
-                  <Badge tone="primary">Template Pengiklan</Badge>
-                ) : (
-                  <Badge tone="neutral">Default Produk</Badge>
-                )}
+                <div className="flex items-center gap-2">
+                  {selectedTemplate.source === 'advertiser' ? (
+                    <Badge tone="primary">Template Pengiklan</Badge>
+                  ) : (
+                    <Badge tone="neutral">Default Produk</Badge>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={preview.trim() === ''}
+                    onClick={() => void copyPreview()}
+                  >
+                    {copied ? 'Tersalin' : 'Salin Pesan'}
+                  </Button>
+                </div>
               </div>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-page p-3 font-sans text-[13px] text-ink">
                 {preview}

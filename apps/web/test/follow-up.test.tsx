@@ -226,6 +226,23 @@ describe('Follow Up Manual (A76)', () => {
       )
     })
   })
+
+  it('menyalin pesan preview saat tombol Salin Pesan diklik', async () => {
+    mockContext()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    render(<FollowUpModal order={ORDER} onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Welcome' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salin Pesan' }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText.mock.calls[0]?.[0]).toContain('Halo Budi Santoso, ini Workshop Master Tiktok Indonesia')
+    expect(await screen.findByRole('button', { name: 'Tersalin' })).toBeDefined()
+  })
 })
 
 describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
