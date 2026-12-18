@@ -1,6 +1,6 @@
 import { useSession } from '../../lib/useSession'
 import { hasPermission } from '../../lib/roles'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { authorizedRequest } from '../../lib/session'
 import { useAsyncData } from '../../lib/useAsyncData'
 import { PageHeader } from '../../layout/PageHeader'
@@ -42,6 +42,30 @@ function formatSyncLabel(row: Connection): string {
   return `Normal · ${checked}`
 }
 
+type BackfillBatchSummary = {
+  page: number
+  next_page: number | null
+  has_more: boolean
+  attempted_order_ids: string[]
+  skipped: number
+  reached_cutoff: boolean
+}
+
+type BackfillState = {
+  connection: Connection
+  running: boolean
+  done: boolean
+  aborted: boolean
+  page: number
+  batches: number
+  scanned: number
+  synced: number
+  noop: number
+  skipped: number
+  error: string | null
+}
+
+const BACKFILL_DAYS = 30
 const base = '/api/integrations/orderonline'
 const columns = [
   { key: 'name', header: 'Nama Toko' },
@@ -65,6 +89,8 @@ export function IntegrationsPage() {
   const [failure, setFailure] = useState<string | null>(null)
   const [webhook, setWebhook] = useState<{ name: string; slug: string; url: string; redirectUrl?: string } | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
+  const [backfillState, setBackfillState] = useState<BackfillState | null>(null)
+  const backfillCancelRef = useRef(false)
   const toast = useToast()
   const { data, loading, error, reload } = useAsyncData(
     () => authorizedRequest<{ rows: Connection[] }>(base),
@@ -123,6 +149,135 @@ export function IntegrationsPage() {
       toast.show(successMessage, 'success')
     } catch {
       toast.show('Gagal menyalin ke clipboard', 'danger')
+    }
+  }
+
+  async function startBackfill(conn: Connection) {
+    backfillCancelRef.current = false
+    let page = 1
+    let skipOrderIds: string[] = []
+    let batches = 0
+    let totalScanned = 0
+    let totalSynced = 0
+    let totalNoop = 0
+    let totalSkipped = 0
+    const seenPages = new Set<number>()
+
+    setBackfillState({
+      connection: conn,
+      running: true,
+      done: false,
+      aborted: false,
+      page: 1,
+      batches: 0,
+      scanned: 0,
+      synced: 0,
+      noop: 0,
+      skipped: 0,
+      error: null,
+    })
+
+    try {
+      while (!backfillCancelRef.current) {
+        const result = await authorizedRequest<{
+          checked: number
+          synced: number
+          results?: Array<{
+            scanned?: number
+            synced?: number
+            noop?: number
+            error?: string | null
+            cooldown?: boolean
+            backfill?: BackfillBatchSummary
+          }>
+        }>(`${base}/sync`, {
+          method: 'POST',
+          body: {
+            connection_id: conn.id,
+            lookback_days: BACKFILL_DAYS,
+            page,
+            skip_order_ids: skipOrderIds,
+          },
+        })
+
+        const first = result.results?.[0]
+        const bf = first?.backfill
+        batches += 1
+        if (!seenPages.has(page)) {
+          seenPages.add(page)
+          totalScanned += first?.scanned ?? 0
+        }
+        totalSynced += first?.synced ?? result.synced ?? 0
+        totalNoop += first?.noop ?? 0
+        totalSkipped += bf?.skipped ?? 0
+
+        if (first?.error) {
+          setBackfillState({
+            connection: conn,
+            running: false,
+            done: true,
+            aborted: false,
+            page,
+            batches,
+            scanned: totalScanned,
+            synced: totalSynced,
+            noop: totalNoop,
+            skipped: totalSkipped,
+            error: first.cooldown ? `Rate limit OrderOnline (${first.error}). Coba lanjutkan beberapa menit lagi.` : first.error,
+          })
+          reload()
+          return
+        }
+
+        const hasMore = Boolean(bf?.has_more && bf.next_page !== null)
+        setBackfillState({
+          connection: conn,
+          running: hasMore && !backfillCancelRef.current,
+          done: !hasMore,
+          aborted: backfillCancelRef.current,
+          page: bf?.next_page ?? page,
+          batches,
+          scanned: totalScanned,
+          synced: totalSynced,
+          noop: totalNoop,
+          skipped: totalSkipped,
+          error: null,
+        })
+
+        if (!hasMore || bf?.next_page === null || bf?.next_page === undefined) {
+          reload()
+          toast.show(`Backfill ${BACKFILL_DAYS} hari ${conn.slug} selesai (${totalSynced} masuk/diperbarui).`, 'success')
+          return
+        }
+
+        if (bf.next_page === page) {
+          const attempted = bf.attempted_order_ids ?? []
+          if (attempted.length === 0) {
+            setBackfillState((prev) => (prev ? { ...prev, running: false, done: true } : prev))
+            reload()
+            return
+          }
+          skipOrderIds = Array.from(new Set([...skipOrderIds, ...attempted]))
+        } else {
+          page = bf.next_page
+          skipOrderIds = []
+        }
+      }
+
+      setBackfillState((prev) => (prev ? { ...prev, running: false, done: true, aborted: true } : prev))
+      reload()
+    } catch (e) {
+      setBackfillState((prev) =>
+        prev
+          ? {
+              ...prev,
+              running: false,
+              done: true,
+              error: e instanceof Error ? e.message : 'Permintaan backfill gagal.',
+            }
+          : prev,
+      )
+      reload()
     }
   }
 
@@ -386,6 +541,27 @@ export function IntegrationsPage() {
                       >
                         Sync
                       </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy || backfillState?.running === true || !row.active || !row.has_api_token}
+                        onClick={() =>
+                          setBackfillState({
+                            connection: row,
+                            running: false,
+                            done: false,
+                            aborted: false,
+                            page: 1,
+                            batches: 0,
+                            scanned: 0,
+                            synced: 0,
+                            noop: 0,
+                            skipped: 0,
+                            error: null,
+                          })
+                        }
+                      >
+                        Backfill 30 Hari
+                      </Button>
                       {hasPermission(profile, 'action.delete_master') ? <Button size="sm" variant="danger" disabled={busy} onClick={() => setDeleting(row)}>
                         Hapus
                       </Button> : null}
@@ -422,6 +598,91 @@ export function IntegrationsPage() {
           Apakah Anda yakin ingin menghapus koneksi <strong>{deleting?.name ?? ''} ({deleting?.slug ?? ''})</strong>? URL webhook koneksi ini
           tidak akan lagi menerima order baru, tetapi data order historis yang sudah tersimpan tetap aman.
         </p>
+      </Modal>
+
+      <Modal
+        open={backfillState !== null}
+        title={`Backfill ${BACKFILL_DAYS} Hari — ${backfillState?.connection.slug ?? ''}`}
+        onClose={() => {
+          if (backfillState?.running) return
+          setBackfillState(null)
+        }}
+        footer={
+          backfillState?.running ? (
+            <Button
+              variant="danger"
+              onClick={() => {
+                backfillCancelRef.current = true
+              }}
+            >
+              Hentikan
+            </Button>
+          ) : backfillState?.done || backfillState?.error ? (
+            <Button variant="primary" onClick={() => setBackfillState(null)}>
+              Tutup
+            </Button>
+          ) : (
+            <>
+              <Button onClick={() => setBackfillState(null)}>Batal</Button>
+              <Button
+                variant="primary"
+                onClick={() => backfillState && void startBackfill(backfillState.connection)}
+              >
+                Mulai Backfill {BACKFILL_DAYS} Hari
+              </Button>
+            </>
+          )
+        }
+      >
+        {backfillState ? (
+          <div className="flex flex-col gap-3 text-[13px] text-ink">
+            {!backfillState.running && !backfillState.done && !backfillState.error ? (
+              <p>
+                Tarik seluruh daftar &amp; detail order toko{' '}
+                <strong>
+                  {backfillState.connection.name} ({backfillState.connection.slug})
+                </strong>{' '}
+                selama <strong>{BACKFILL_DAYS} hari terakhir</strong> secara bertahap. Order yang sudah berstatus{' '}
+                <code>Paid</code> atau <code>Refund</code> tidak akan ditimpa.
+              </p>
+            ) : (
+              <>
+                <p>
+                  {backfillState.running
+                    ? `Sedang menarik halaman ${backfillState.page} (batch #${backfillState.batches + 1})... Jangan tutup halaman ini.`
+                    : backfillState.aborted
+                      ? 'Backfill dihentikan oleh pengguna.'
+                      : backfillState.error
+                        ? 'Backfill berhenti karena kendala:'
+                        : `Backfill ${BACKFILL_DAYS} hari selesai dalam ${backfillState.batches} batch.`}
+                </p>
+                <div className="grid grid-cols-2 gap-2 rounded border border-line bg-soft/40 p-3 text-[12px]">
+                  <div>
+                    <span className="text-ink-muted">Order Terpindai:</span>{' '}
+                    <strong>{backfillState.scanned}</strong>
+                  </div>
+                  <div>
+                    <span className="text-ink-muted">Masuk / Diperbarui:</span>{' '}
+                    <strong>{backfillState.synced}</strong>
+                  </div>
+                  <div>
+                    <span className="text-ink-muted">Sudah Sesuai (No-op):</span>{' '}
+                    <strong>{backfillState.noop}</strong>
+                  </div>
+                  <div>
+                    <span className="text-ink-muted">Dilewati:</span>{' '}
+                    <strong>{backfillState.skipped}</strong>
+                  </div>
+                </div>
+                {backfillState.error ? (
+                  <p role="alert" className="text-[12px] font-medium text-danger">
+                    {backfillState.error}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
       </Modal>
     </>
   )

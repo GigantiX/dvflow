@@ -58,3 +58,108 @@ it('renders backup sync status and triggers manual sync per connection', async (
     }),
   )
 })
+
+it('runs chunked 30-day backfill across batches and pages until complete', async () => {
+  const syncPayloads: Array<Record<string, unknown>> = []
+  vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+    if (path === '/api/integrations/orderonline/sync' && options?.method === 'POST') {
+      const body = (options.body ?? {}) as Record<string, unknown>
+      syncPayloads.push(body)
+      if (body.page === 1 && (body.skip_order_ids as string[]).length === 0) {
+        return {
+          checked: 1,
+          synced: 6,
+          results: [
+            {
+              scanned: 50,
+              synced: 6,
+              noop: 0,
+              error: null,
+              backfill: {
+                page: 1,
+                next_page: 1,
+                has_more: true,
+                attempted_order_ids: ['O1', 'O2', 'O3', 'O4', 'O5', 'O6'],
+                skipped: 0,
+                reached_cutoff: false,
+              },
+            },
+          ],
+        }
+      }
+      if (body.page === 1) {
+        return {
+          checked: 1,
+          synced: 1,
+          results: [
+            {
+              scanned: 50,
+              synced: 1,
+              noop: 0,
+              error: null,
+              backfill: {
+                page: 1,
+                next_page: 2,
+                has_more: true,
+                attempted_order_ids: ['O7'],
+                skipped: 1,
+                reached_cutoff: false,
+              },
+            },
+          ],
+        }
+      }
+      return {
+        checked: 1,
+        synced: 2,
+        results: [
+          {
+            scanned: 10,
+            synced: 2,
+            noop: 1,
+            error: null,
+            backfill: {
+              page: 2,
+              next_page: null,
+              has_more: false,
+              attempted_order_ids: ['O8', 'O9'],
+              skipped: 0,
+              reached_cutoff: true,
+            },
+          },
+        ],
+      }
+    }
+    return {
+      rows: [
+        {
+          id: 'conn-dv02',
+          name: 'AI Revolusioner',
+          slug: 'DV02',
+          active: true,
+          has_api_token: true,
+          last_received_at: '2026-12-18T07:00:00Z',
+          sync_state: null,
+        },
+      ],
+    }
+  })
+
+  render(<IntegrationsPage />)
+  await screen.findByText('DV02')
+  fireEvent.click(screen.getByRole('button', { name: 'Backfill 30 Hari' }))
+  await screen.findByText(/Backfill 30 Hari — DV02/)
+  fireEvent.click(screen.getByRole('button', { name: 'Mulai Backfill 30 Hari' }))
+
+  await screen.findByText(/Backfill 30 hari selesai dalam 3 batch\./)
+  expect(syncPayloads).toEqual([
+    { connection_id: 'conn-dv02', lookback_days: 30, page: 1, skip_order_ids: [] },
+    {
+      connection_id: 'conn-dv02',
+      lookback_days: 30,
+      page: 1,
+      skip_order_ids: ['O1', 'O2', 'O3', 'O4', 'O5', 'O6'],
+    },
+    { connection_id: 'conn-dv02', lookback_days: 30, page: 2, skip_order_ids: [] },
+  ])
+})

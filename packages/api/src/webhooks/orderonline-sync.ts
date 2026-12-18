@@ -2,6 +2,7 @@ import {
   isKnownRawStatus,
   normalizeAppStatus,
   validateCanonicalOrderWebhook,
+  type ProductConfigSet,
 } from '@dvflow/shared'
 import type { Db } from '../db/types'
 import type { Env } from '../env'
@@ -16,7 +17,7 @@ import {
 import { requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
 import { adaptOrderOnlineApiOrder, toIsoTimestamp } from './adapter'
-import { buildEffectiveOrderId, ingestCanonicalOrder } from './handlers'
+import { buildEffectiveOrderId, ingestCanonicalOrder, loadProductConfig, logWebhookWithDb } from './handlers'
 
 const DEFAULT_ORDERONLINE_API_BASE = 'https://api.orderonline.id/v1'
 const ORDERONLINE_USER_AGENT = 'dvflow-orderonline-sync/1.0'
@@ -32,6 +33,9 @@ const CURSOR_OVERLAP_MS = 30 * 60 * 1000
 const LIST_PAGE_LIMIT = 50
 const MAX_LIST_PAGES = 4
 const MAX_DETAIL_FETCHES = 6
+const MAX_BACKFILL_DAYS = 30
+const MAX_BACKFILL_PAGES = 200
+const MAX_BACKFILL_DETAIL_FETCHES = 6
 const PENDING_RECHECK_MIN_AGE_MS = 15 * 60 * 1000
 const PENDING_QUERY_LIMIT = 300
 const PENDING_RECHECK_LIMIT = 4
@@ -110,6 +114,21 @@ type ListCandidate = {
   createdAtMs: number | null
 }
 
+export type BackfillProgress = {
+  page: number
+  next_page: number | null
+  has_more: boolean
+  attempted_order_ids: string[]
+  skipped: number
+  reached_cutoff: boolean
+}
+
+export type BackfillOptions = {
+  lookbackDays: number
+  page: number
+  skipOrderIds?: string[]
+}
+
 export type ConnectionSyncSummary = {
   connection_id: string
   slug: string
@@ -121,6 +140,7 @@ export type ConnectionSyncSummary = {
   needs_catchup: boolean
   cooldown: boolean
   error: string | null
+  backfill?: BackfillProgress
 }
 
 type ApiFetchResult<T> =
@@ -276,12 +296,35 @@ async function ingestDetailPayload(
   db: Db,
   conn: ConnectionRow,
   detailBody: unknown,
+  rawOrderIdHint?: string,
+  preloadedConfig?: ProductConfigSet,
 ): Promise<'inserted' | 'updated' | 'noop_already_paid' | 'skipped'> {
   const adapted = adaptOrderOnlineApiOrder(detailBody)
-  if (!adapted.ok) return 'skipped'
+  if (!adapted.ok) {
+    await logWebhookWithDb(db, conn.id, {
+      outcome: 'rejected',
+      errorCode: 'INVALID_PAYLOAD',
+      orderId: rawOrderIdHint ?? null,
+      summary: { source: 'backup_sync', shape: 'api_detail', reason: adapted.reason, detail: adapted.detail },
+    })
+    return 'skipped'
+  }
 
   const validated = validateCanonicalOrderWebhook(adapted.value)
-  if (!validated.ok) return 'skipped'
+  if (!validated.ok) {
+    await logWebhookWithDb(db, conn.id, {
+      outcome: 'rejected',
+      errorCode: 'INVALID_PAYLOAD',
+      orderId: adapted.value.orderId,
+      summary: {
+        source: 'backup_sync',
+        shape: adapted.shape,
+        reason: 'CANONICAL_VALIDATION_FAILED',
+        detail: validated.message,
+      },
+    })
+    return 'skipped'
+  }
 
   const result = await ingestCanonicalOrder({
     db,
@@ -291,6 +334,7 @@ async function ingestDetailPayload(
     paymentChannels: adapted.paymentChannels,
     connection: { id: conn.id, slug: conn.slug },
     logSource: 'backup_sync',
+    preloadedConfig,
   })
   return result.ok ? result.action : 'skipped'
 }
@@ -303,6 +347,7 @@ async function syncSingleConnection(
   nowDate: Date,
   fetchImpl: typeof fetch,
   targetOrderId?: string,
+  backfill?: BackfillOptions,
 ): Promise<ConnectionSyncSummary> {
   const nowMs = nowDate.getTime()
   const nowIso = nowDate.toISOString()
@@ -434,21 +479,29 @@ async function syncSingleConnection(
     return summary
   }
 
-  // Batas maksimal lookback selalu 48 jam agar toko lama tidak menarik arsip berbulan-bulan.
-  // Tidak tergantung status webhook (`last_received_at`): setiap jadwal sync selalu memindai hingga `MAX_LIST_PAGES`.
-  const floor48hMs = nowMs - LOOKBACK_CAP_MS
+  // Mode backfill urgent: pindai 1 halaman spesifik mundur hingga `lookbackDays` tanpa terikat cursor/48 jam.
+  // Mode reguler: batas lookback selalu 48 jam dan tidak tergantung `last_received_at`.
+  const floorMs = backfill
+    ? nowMs - backfill.lookbackDays * 24 * 60 * 60 * 1000
+    : nowMs - LOOKBACK_CAP_MS
   const lastSyncedMs = parseTimestampMs(existingState?.last_synced_order_at)
-  const cutoffMs =
-    lastSyncedMs !== null ? Math.max(floor48hMs, lastSyncedMs - CURSOR_OVERLAP_MS) : floor48hMs
-  const maxListPages = MAX_LIST_PAGES
+  const cutoffMs = backfill
+    ? floorMs
+    : lastSyncedMs !== null
+      ? Math.max(floorMs, lastSyncedMs - CURSOR_OVERLAP_MS)
+      : floorMs
+  const startPage = backfill ? backfill.page : 1
+  const endPage = backfill ? backfill.page : MAX_LIST_PAGES
 
   const candidates: ListCandidate[] = []
   let newestOrderIso: string | null = null
   let newestOrderMs: number | null = null
   let hitRateLimit = false
   let listError: string | null = null
+  let crossedCutoff = false
+  let lastPageItemsCount = 0
 
-  for (let page = 1; page <= maxListPages; page += 1) {
+  for (let page = startPage; page <= endPage; page += 1) {
     const listRes = await authedGet<{ data?: unknown[] }>(
       `/orders?sort=desc&limit=${LIST_PAGE_LIMIT}&page=${page}`,
     )
@@ -459,9 +512,9 @@ async function syncSingleConnection(
     }
 
     const items = Array.isArray(listRes.data?.data) ? listRes.data.data : []
+    lastPageItemsCount = items.length
     if (items.length === 0) break
 
-    let crossedCutoff = false
     for (const rawItem of items) {
       if (typeof rawItem !== 'object' || rawItem === null) continue
       const item = rawItem as Record<string, unknown>
@@ -524,18 +577,26 @@ async function syncSingleConnection(
     for (const row of rows) existingById.set(row.order_id, row)
   }
 
-  // Urutkan delta tertua ke terbaru supaya jika terkena cap 12 item per menit, cursor
-  // hanya maju sampai item yang selesai diproses dan sisanya langsung dilanjutkan menit berikutnya.
-  const deltas = candidates
-    .filter((c) => shouldFetchDelta(existingById.get(c.effectiveOrderId), c.rawStatus))
-    .sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0))
+  const skipSet = new Set(backfill?.skipOrderIds ?? [])
+  // Urutkan delta tertua ke terbaru pada mode reguler agar cursor maju bertahap;
+  // pada mode backfill pertahankan urutan halaman supaya progres batch konsisten.
+  const filteredDeltas = candidates.filter(
+    (c) => !skipSet.has(c.rawOrderId) && shouldFetchDelta(existingById.get(c.effectiveOrderId), c.rawStatus),
+  )
+  const deltas = backfill
+    ? filteredDeltas
+    : [...filteredDeltas].sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0))
 
+  const detailCap = backfill ? MAX_BACKFILL_DETAIL_FETCHES : MAX_DETAIL_FETCHES
   summary.deltas = deltas.length
-  const batch = deltas.slice(0, MAX_DETAIL_FETCHES)
+  const batch = deltas.slice(0, detailCap)
   const hasMoreAfterBatch = deltas.length > batch.length
 
+  const preloadedConfig = batch.length > 0 ? await loadProductConfig(db) : undefined
   let lastProcessedOrderIso: string | null = null
   let abortedDetail = false
+  const attemptedOrderIds: string[] = []
+  let skippedInBatch = 0
 
   for (const delta of batch) {
     const detailRes = await authedGet<unknown>(`/orders/${encodeURIComponent(delta.rawOrderId)}`)
@@ -546,22 +607,25 @@ async function syncSingleConnection(
       break
     }
 
-    const action = await ingestDetailPayload(db, conn, detailRes.data)
+    attemptedOrderIds.push(delta.rawOrderId)
+    const action = await ingestDetailPayload(db, conn, detailRes.data, delta.rawOrderId, preloadedConfig)
     if (action === 'inserted' || action === 'updated') {
       summary.synced += 1
     } else if (action === 'noop_already_paid') {
       summary.noop += 1
+    } else {
+      skippedInBatch += 1
     }
     if (delta.createdAtIso) {
       lastProcessedOrderIso = delta.createdAtIso
     }
   }
 
-  // Jika tidak ada backlog catch-up dan masih ada kuota subrequest, putar hingga 4 order
+  // Jika bukan backfill, tidak ada backlog catch-up, dan masih ada kuota subrequest, putar hingga 4 order
   // Pending berusia 15m..72h (cakupan hingga 300 baris agar toko padat tidak kelaparan rotasi).
-  const remainingBudget = Math.max(0, MAX_DETAIL_FETCHES - batch.length)
+  const remainingBudget = Math.max(0, detailCap - batch.length)
   const pendingCheckCap = Math.min(PENDING_RECHECK_LIMIT, remainingBudget)
-  if (!hasMoreAfterBatch && !abortedDetail && pendingCheckCap > 0) {
+  if (!backfill && !hasMoreAfterBatch && !abortedDetail && pendingCheckCap > 0) {
     const floor72hMs = nowMs - PENDING_LOOKBACK_CAP_MS
     const pendingRows = await db.selectRows<PendingOrderRow>(
       'orders',
@@ -616,6 +680,34 @@ async function syncSingleConnection(
     }
   }
 
+  if (backfill) {
+    const reachedPageEnd = crossedCutoff || lastPageItemsCount < LIST_PAGE_LIMIT || backfill.page >= MAX_BACKFILL_PAGES
+    const hasMore = !abortedDetail && (hasMoreAfterBatch || !reachedPageEnd)
+    const nextPage = hasMore ? (hasMoreAfterBatch ? backfill.page : backfill.page + 1) : null
+    summary.backfill = {
+      page: backfill.page,
+      next_page: nextPage,
+      has_more: hasMore,
+      attempted_order_ids: attemptedOrderIds,
+      skipped: skippedInBatch,
+      reached_cutoff: reachedPageEnd,
+    }
+    const existingCursorIso = existingState?.last_synced_order_at ?? null
+    const preservedCursorIso =
+      newestOrderMs !== null && (lastSyncedMs === null || newestOrderMs > lastSyncedMs)
+        ? newestOrderIso
+        : existingCursorIso
+    await saveSyncState(db, stateExists, conn.id, {
+      last_checked_at: nowIso,
+      last_synced_order_at: preservedCursorIso,
+      needs_catchup: existingState?.needs_catchup ?? false,
+      last_missing_count: summary.synced,
+      cooldown_until: summary.cooldown ? new Date(nowMs + COOLDOWN_MS).toISOString() : null,
+      last_error: summary.error,
+    })
+    return summary
+  }
+
   summary.needs_catchup = hasMoreAfterBatch || abortedDetail
   const nextCursorIso =
     abortedDetail
@@ -640,7 +732,7 @@ export async function runOrderOnlineSyncBatch(
   db: Db,
   env: Env,
   nowDate: Date,
-  options: { connectionId?: string; orderId?: string; all?: boolean; limit?: number } = {},
+  options: { connectionId?: string; orderId?: string; all?: boolean; limit?: number; backfill?: BackfillOptions } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ checked: number; synced: number; results: ConnectionSyncSummary[] }> {
   const [connections, states] = await Promise.all([
@@ -701,7 +793,16 @@ export async function runOrderOnlineSyncBatch(
   const results: ConnectionSyncSummary[] = []
   let syncedTotal = 0
   for (const conn of targets) {
-    const res = await syncSingleConnection(db, env, conn, stateById.get(conn.id), nowDate, fetchImpl, options.orderId)
+    const res = await syncSingleConnection(
+      db,
+      env,
+      conn,
+      stateById.get(conn.id),
+      nowDate,
+      fetchImpl,
+      options.orderId,
+      options.backfill,
+    )
     results.push(res)
     syncedTotal += res.synced
   }
@@ -739,6 +840,7 @@ export async function syncOrderOnlineNow(context: RouteContext): Promise<Respons
   let connectionId: string | undefined
   let orderId: string | undefined
   let all = false
+  let backfill: BackfillOptions | undefined
   try {
     const raw = (await context.request.json()) as Record<string, unknown> | null
     if (raw && typeof raw === 'object') {
@@ -749,16 +851,39 @@ export async function syncOrderOnlineNow(context: RouteContext): Promise<Respons
         orderId = raw['order_id'].trim()
       }
       if (raw['all'] === true) all = true
+      if (raw['lookback_days'] !== undefined) {
+        const rawDays = Number(raw['lookback_days'])
+        if (!Number.isInteger(rawDays) || rawDays < 1 || rawDays > MAX_BACKFILL_DAYS) {
+          throw new ApiFailure('INVALID_ARGUMENT', undefined, `lookback_days harus bilangan bulat 1–${MAX_BACKFILL_DAYS}`)
+        }
+        const rawPage = raw['page'] === undefined ? 1 : Number(raw['page'])
+        if (!Number.isInteger(rawPage) || rawPage < 1 || rawPage > MAX_BACKFILL_PAGES) {
+          throw new ApiFailure('INVALID_ARGUMENT', undefined, `page harus bilangan bulat 1–${MAX_BACKFILL_PAGES}`)
+        }
+        const skipOrderIds = Array.isArray(raw['skip_order_ids'])
+          ? raw['skip_order_ids']
+              .filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(x.trim()))
+              .map((x) => x.trim())
+              .slice(0, LIST_PAGE_LIMIT)
+          : []
+        backfill = { lookbackDays: rawDays, page: rawPage, skipOrderIds }
+      }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiFailure) throw err
     // Body opsional — kosong berarti jalankan batch standar.
+  }
+
+  if (backfill && !connectionId) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Backfill membutuhkan connection_id toko target.')
   }
 
   const nowDate = context.env.ORDERONLINE_API_BASE ? context.now : new Date()
   const result = await runOrderOnlineSyncBatch(context.db, context.env, nowDate, {
     connectionId,
-    orderId: connectionId ? orderId : undefined,
-    all,
+    orderId: connectionId && !backfill ? orderId : undefined,
+    all: backfill ? false : all,
+    backfill,
   })
   return ok(result)
 }

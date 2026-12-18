@@ -43,6 +43,7 @@ export type IngestCanonicalOrderInput = {
   paymentChannels: string[]
   connection: { id: string; slug: string } | null
   logSource?: 'webhook' | 'backup_sync'
+  preloadedConfig?: ProductConfigSet
 }
 
 export type IngestCanonicalOrderResult =
@@ -64,7 +65,7 @@ export function buildEffectiveOrderId(rawOrderId: string, connectionSlug?: strin
  * yang dilakukan — sistem tetap membalas `200 OK` (`noop_already_paid`).
  */
 export async function ingestCanonicalOrder(input: IngestCanonicalOrderInput): Promise<IngestCanonicalOrderResult> {
-  const { db, canonical, shape, warnings, paymentChannels, connection, logSource } = input
+  const { db, canonical, shape, warnings, paymentChannels, connection, logSource, preloadedConfig } = input
   const connectionId = connection?.id ?? null
   const sourceMeta = logSource ? { source: logSource } : {}
 
@@ -111,7 +112,7 @@ export async function ingestCanonicalOrder(input: IngestCanonicalOrderInput): Pr
   let parse: ProductParseResult
   let result: { order_id: string; action: string; mapping_kept?: boolean }
   try {
-    const config = await loadProductConfig(db)
+    const config = preloadedConfig ?? (await loadProductConfig(db))
     const aliasTarget = await resolveProductAlias(db, canonical.productRaw)
     const effectiveProductRaw = aliasTarget ?? canonical.productRaw
     parse = parseProductRaw(effectiveProductRaw, config)
@@ -382,7 +383,7 @@ async function logWebhook(context: RouteContext, input: WebhookLogInput): Promis
   await logWebhookWithDb(context.db, context.params['connectionId'] ?? null, input)
 }
 
-async function logWebhookWithDb(db: Db, connectionId: string | null, input: WebhookLogInput): Promise<void> {
+export async function logWebhookWithDb(db: Db, connectionId: string | null, input: WebhookLogInput): Promise<void> {
   try {
     await db.insertRow('webhook_logs', {
       provider: 'orderonline',

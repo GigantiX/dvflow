@@ -478,4 +478,178 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
     )
     expect(atSlot.checked).toBe(1)
   })
+
+  it('mode backfill 30 hari melewati batas 48 jam & cursor, chunked per halaman, tidak mundurkan cursor, dan tolak input invalid', async () => {
+    const state = createFakeState({
+      config: sampleConfig(),
+      users: [fakeUser({ id: 'u-dev', username: 'dev1', role: 'developer' })],
+    })
+    const connId = '11111111-1111-1111-1111-111111111111'
+    state.orderonlineConnections.push({
+      id: connId,
+      name: 'AI Revolusioner',
+      slug: 'DV02',
+      active: true,
+      api_token_encrypted: await encrypt('tok-dv02', ENC_KEY),
+      webhook_secret_encrypted: 'x',
+      webhook_secret_hash: 'y',
+      last_received_at: null,
+      created_at: '2026-10-28T00:00:00Z',
+    })
+    state.orderonlineSyncState.push({
+      connection_id: connId,
+      api_jwt_encrypted: await encrypt('jwt-cached', ENC_KEY),
+      api_jwt_expires_at: '2026-12-18T18:00:00Z',
+      last_checked_at: '2026-12-17T05:50:00Z',
+      last_synced_order_at: '2026-12-17T05:50:00Z',
+      needs_catchup: false,
+      cooldown_until: null,
+      last_missing_count: 0,
+      last_error: null,
+    })
+    state.orders.push({
+      id: 'ord-existing',
+      order_id: 'DV02-OLD_PAID',
+      raw_order_id: 'OLD_PAID',
+      connection_id: connId,
+      app_status: 'Paid',
+      created_at: '2026-12-01T00:00:00Z',
+    })
+
+    // Page 1 penuh (50 item): 7 order baru berusia 20 hari (2026-11-27), 1 order invalid (abandoned),
+    // 1 order sudah Paid, dan sisanya sudah Paid agar memenuhi 50 item.
+    const page1Items = [
+      ...Array.from({ length: 7 }, (_, i) => ({
+        order_id: `BF${i + 1}`,
+        status: 'processing',
+        created_at: `2026-11-27 0${i}:00:00`,
+      })),
+      { order_id: 'BF_SKIP', status: 'abandoned', created_at: '2026-11-26 10:00:00' },
+      { order_id: 'OLD_PAID', status: 'processing', created_at: '2026-11-26 09:00:00' },
+      ...Array.from({ length: 41 }, (_, i) => ({
+        order_id: `DONE${i}`,
+        status: 'processing',
+        created_at: '2026-11-25 12:00:00',
+      })),
+    ]
+    for (let i = 0; i < 41; i += 1) {
+      state.orders.push({
+        id: `ord-done-${i}`,
+        order_id: `DV02-DONE${i}`,
+        raw_order_id: `DONE${i}`,
+        connection_id: connId,
+        app_status: 'Paid',
+        created_at: '2026-11-25T12:00:00Z',
+      })
+    }
+
+    // Page 2: 1 order dalam 30 hari (2026-11-20), lalu 1 order di luar 30 hari (2026-11-10 -> memicu cutoff).
+    const page2Items = [
+      { order_id: 'BF_P2', status: 'pending', created_at: '2026-11-20 08:00:00' },
+      { order_id: 'TOO_OLD', status: 'processing', created_at: '2026-11-10 08:00:00' },
+    ]
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('page=1')) return new Response(JSON.stringify({ data: page1Items }), { status: 200 })
+      if (url.includes('page=2')) return new Response(JSON.stringify({ data: page2Items }), { status: 200 })
+      const id = url.split('/').pop() ?? ''
+      if (id === 'BF_SKIP') {
+        return new Response(JSON.stringify(apiOrderDetail(id, { status: 'abandoned' })), { status: 200 })
+      }
+      if (id === 'BF_P2') {
+        return new Response(JSON.stringify(apiOrderDetail(id, { status: 'pending' })), { status: 200 })
+      }
+      return new Response(JSON.stringify(apiOrderDetail(id)), { status: 200 })
+    })
+
+    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const db = createFakeDb(state)
+
+    // Batch 1 (page 1): ambil 6 dari 8 delta -> has_more=true, next_page=1.
+    const b1 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      { connectionId: connId, backfill: { lookbackDays: 30, page: 1, skipOrderIds: [] } },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(b1.synced).toBe(6)
+    expect(b1.results[0]?.backfill).toEqual({
+      page: 1,
+      next_page: 1,
+      has_more: true,
+      attempted_order_ids: ['BF1', 'BF2', 'BF3', 'BF4', 'BF5', 'BF6'],
+      skipped: 0,
+      reached_cutoff: false,
+    })
+
+    // Batch 2 (page 1 lanjut): proses BF7 + BF_SKIP (skipped=1) -> has_more=true, next_page=2.
+    const b2 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      {
+        connectionId: connId,
+        backfill: { lookbackDays: 30, page: 1, skipOrderIds: b1.results[0]?.backfill?.attempted_order_ids },
+      },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(b2.synced).toBe(1)
+    expect(b2.results[0]?.backfill).toEqual({
+      page: 1,
+      next_page: 2,
+      has_more: true,
+      attempted_order_ids: ['BF7', 'BF_SKIP'],
+      skipped: 1,
+      reached_cutoff: false,
+    })
+
+    // Batch 3 (page 2): proses BF_P2 dan berhenti di TOO_OLD -> reached_cutoff=true, has_more=false.
+    const b3 = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      { connectionId: connId, backfill: { lookbackDays: 30, page: 2, skipOrderIds: [] } },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(b3.synced).toBe(1)
+    expect(b3.results[0]?.backfill).toEqual({
+      page: 2,
+      next_page: null,
+      has_more: false,
+      attempted_order_ids: ['BF_P2'],
+      skipped: 0,
+      reached_cutoff: true,
+    })
+
+    expect(state.orders.find((o) => o['order_id'] === 'DV02-BF1')?.['app_status']).toBe('Paid')
+    expect(state.orders.find((o) => o['order_id'] === 'DV02-BF_P2')?.['app_status']).toBe('Pending')
+    expect(state.orders.find((o) => o['order_id'] === 'DV02-TOO_OLD')).toBeUndefined()
+    // Cursor last_synced_order_at tidak mundur ke November.
+    expect(state.orderonlineSyncState[0]?.['last_synced_order_at']).toBe('2026-12-17T05:50:00Z')
+
+    // Validasi endpoint HTTP: tolak lookback_days > 30 atau tanpa connection_id.
+    const api = createApi({ env, db, routes: ROUTES, now: () => NOW })
+    const { accessToken } = await loginAndGetToken(api, 'dev1')
+    const missingConn = await api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/integrations/orderonline/sync',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: { lookback_days: 30 },
+      }),
+    )
+    expect(missingConn.status).toBe(400)
+
+    const overDays = await api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/integrations/orderonline/sync',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: { connection_id: connId, lookback_days: 31 },
+      }),
+    )
+    expect(overDays.status).toBe(400)
+  })
 })
