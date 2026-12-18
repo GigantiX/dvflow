@@ -1,6 +1,6 @@
 import { useSession } from '../../lib/useSession'
 import { hasPermission } from '../../lib/roles'
-import { useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { authorizedRequest } from '../../lib/session'
 import { useAsyncData } from '../../lib/useAsyncData'
 import { PageHeader } from '../../layout/PageHeader'
@@ -19,6 +19,12 @@ type SyncStateSummary = {
   cooldown_until: string | null
   last_missing_count: number
   last_error: string | null
+  backfill_active?: boolean
+  backfill_floor_at?: string | null
+  backfill_page?: number
+  backfill_scanned?: number
+  backfill_synced?: number
+  backfill_completed_at?: string | null
 }
 
 type Connection = {
@@ -31,45 +37,28 @@ type Connection = {
   sync_state?: SyncStateSummary | null
 }
 
+const BACKFILL_DAYS = 30
+
 function formatSyncLabel(row: Connection): string {
   if (!row.has_api_token) return 'Perlu Token API'
   const s = row.sync_state
   if (!s) return 'Menunggu cek'
+  if (s.backfill_active) {
+    const page = s.backfill_page ?? 1
+    const synced = s.backfill_synced ?? 0
+    const cooldownMs = s.cooldown_until ? Date.parse(s.cooldown_until) : Number.NaN
+    if (Number.isFinite(cooldownMs) && cooldownMs > Date.now()) {
+      const until = new Date(cooldownMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      return `Backfill hal. ${page} (${synced} masuk) · Jeda rate limit s/d ${until}`
+    }
+    return `Backfill background hal. ${page} · ${synced} masuk`
+  }
   if (s.last_error) return `Gagal (${s.last_error})`
   const checked = s.last_checked_at ? new Date(s.last_checked_at).toLocaleString('id-ID') : '-'
   if (s.needs_catchup) return `Catch-up · ${checked}`
   if (s.last_missing_count > 0) return `Menambal ${s.last_missing_count} order · ${checked}`
   return `Normal · ${checked}`
 }
-
-type BackfillBatchSummary = {
-  page: number
-  next_page: number | null
-  has_more: boolean
-  attempted_order_ids: string[]
-  skipped: number
-  reached_cutoff: boolean
-}
-
-type BackfillState = {
-  connection: Connection
-  running: boolean
-  done: boolean
-  aborted: boolean
-  page: number
-  batches: number
-  scanned: number
-  synced: number
-  noop: number
-  skipped: number
-  waitSeconds: number | null
-  waitFromHeader: boolean
-  error: string | null
-}
-
-const BACKFILL_DAYS = 30
-const BACKFILL_FALLBACK_WAIT_SECONDS = 65
-const BACKFILL_MAX_CONSECUTIVE_429 = 10
 const base = '/api/integrations/orderonline'
 const columns = [
   { key: 'name', header: 'Nama Toko' },
@@ -93,14 +82,20 @@ export function IntegrationsPage() {
   const [failure, setFailure] = useState<string | null>(null)
   const [webhook, setWebhook] = useState<{ name: string; slug: string; url: string; redirectUrl?: string } | null>(null)
   const [deleting, setDeleting] = useState<Connection | null>(null)
-  const [backfillState, setBackfillState] = useState<BackfillState | null>(null)
-  const backfillCancelRef = useRef(false)
-  const backfillSkipWaitRef = useRef(false)
+  const [backfillTarget, setBackfillTarget] = useState<Connection | null>(null)
   const toast = useToast()
   const { data, loading, error, reload } = useAsyncData(
     () => authorizedRequest<{ rows: Connection[] }>(base),
     [],
   )
+  const hasActiveBackfill = (data?.rows ?? []).some((row) => row.sync_state?.backfill_active)
+  useEffect(() => {
+    if (!hasActiveBackfill) return
+    const timer = window.setInterval(() => {
+      reload()
+    }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveBackfill, reload])
   const rows = (data?.rows ?? []).filter((row) =>
     row.name.toLowerCase().includes(search.trim().toLowerCase()) ||
     row.slug.toLowerCase().includes(search.trim().toLowerCase()),
@@ -157,212 +152,55 @@ export function IntegrationsPage() {
     }
   }
 
-  async function waitWithCountdown(
-    seconds: number,
-    onTick: (remaining: number) => void,
-  ): Promise<'done' | 'skipped' | 'cancelled'> {
-    backfillSkipWaitRef.current = false
-    for (let rem = seconds; rem > 0; rem -= 1) {
-      if (backfillCancelRef.current) return 'cancelled'
-      if (backfillSkipWaitRef.current) return 'skipped'
-      onTick(rem)
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
-    if (backfillCancelRef.current) return 'cancelled'
-    return backfillSkipWaitRef.current ? 'skipped' : 'done'
+  async function startBackgroundBackfill(conn: Connection) {
+    await run(async () => {
+      const result = await authorizedRequest<{
+        queued?: boolean
+        cooldown_until?: string | null
+        synced?: number
+        results?: Array<{ error?: string | null; cooldown?: boolean }>
+      }>(`${base}/sync`, {
+        method: 'POST',
+        body: {
+          connection_id: conn.id,
+          lookback_days: BACKFILL_DAYS,
+          background: true,
+        },
+      })
+      setBackfillTarget(null)
+      reload()
+      if (result.queued && result.cooldown_until) {
+        const until = new Date(result.cooldown_until).toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+        toast.show(
+          `Backfill 30 hari ${conn.slug} dijadwalkan di background. Menunggu jeda OrderOnline s/d ${until}, lalu lanjut otomatis.`,
+          'success',
+        )
+      } else if (result.results?.[0]?.cooldown) {
+        toast.show(
+          `Backfill 30 hari ${conn.slug} aktif di background (jeda rate limit OrderOnline, otomatis dilanjutkan cron).`,
+          'success',
+        )
+      } else {
+        toast.show(
+          `Backfill 30 hari ${conn.slug} berjalan di background (${result.synced ?? 0} order batch awal masuk). Halaman ini aman ditutup.`,
+          'success',
+        )
+      }
+    })
   }
 
-  async function startBackfill(conn: Connection) {
-    backfillCancelRef.current = false
-    backfillSkipWaitRef.current = false
-    let page = 1
-    let skipOrderIds: string[] = []
-    let batches = 0
-    let totalScanned = 0
-    let totalSynced = 0
-    let totalNoop = 0
-    let totalSkipped = 0
-    let consecutive429 = 0
-    const seenPages = new Set<number>()
-
-    setBackfillState({
-      connection: conn,
-      running: true,
-      done: false,
-      aborted: false,
-      page: 1,
-      batches: 0,
-      scanned: 0,
-      synced: 0,
-      noop: 0,
-      skipped: 0,
-      waitSeconds: null,
-      waitFromHeader: false,
-      error: null,
+  async function stopBackgroundBackfill(conn: Connection) {
+    await run(async () => {
+      await authorizedRequest(`${base}/sync`, {
+        method: 'POST',
+        body: { connection_id: conn.id, cancel_backfill: true },
+      })
+      reload()
+      toast.show(`Backfill background ${conn.slug} dihentikan.`, 'success')
     })
-
-    try {
-      while (!backfillCancelRef.current) {
-        const result = await authorizedRequest<{
-          checked: number
-          synced: number
-          results?: Array<{
-            scanned?: number
-            synced?: number
-            noop?: number
-            error?: string | null
-            cooldown?: boolean
-            retry_after_seconds?: number | null
-            backfill?: BackfillBatchSummary
-          }>
-        }>(`${base}/sync`, {
-          method: 'POST',
-          body: {
-            connection_id: conn.id,
-            lookback_days: BACKFILL_DAYS,
-            page,
-            skip_order_ids: skipOrderIds,
-          },
-        })
-
-        const first = result.results?.[0]
-        const bf = first?.backfill
-        batches += 1
-        if (!seenPages.has(page)) {
-          seenPages.add(page)
-          totalScanned += first?.scanned ?? 0
-        }
-        const batchSynced = first?.synced ?? result.synced ?? 0
-        totalSynced += batchSynced
-        totalNoop += first?.noop ?? 0
-        totalSkipped += bf?.skipped ?? 0
-
-        if (first?.error) {
-          if (first.cooldown && bf?.has_more) {
-            consecutive429 += batchSynced > 0 ? 0 : 1
-            if (consecutive429 <= BACKFILL_MAX_CONSECUTIVE_429) {
-              const attempted = bf.attempted_order_ids ?? []
-              if (bf.next_page === page && attempted.length > 0) {
-                skipOrderIds = Array.from(new Set([...skipOrderIds, ...attempted]))
-              } else if (bf.next_page !== null && bf.next_page > page) {
-                page = bf.next_page
-                skipOrderIds = []
-              }
-              const headerSecs = first.retry_after_seconds
-              const waitFromHeader = typeof headerSecs === 'number' && headerSecs > 0
-              const waitSecs = waitFromHeader ? headerSecs : BACKFILL_FALLBACK_WAIT_SECONDS
-              const outcome = await waitWithCountdown(waitSecs, (rem) => {
-                setBackfillState({
-                  connection: conn,
-                  running: true,
-                  done: false,
-                  aborted: false,
-                  page,
-                  batches,
-                  scanned: totalScanned,
-                  synced: totalSynced,
-                  noop: totalNoop,
-                  skipped: totalSkipped,
-                  waitSeconds: rem,
-                  waitFromHeader,
-                  error: null,
-                })
-              })
-              if (outcome === 'cancelled') break
-              setBackfillState((prev) => (prev ? { ...prev, waitSeconds: null, waitFromHeader: false } : prev))
-              continue
-            }
-          }
-
-          setBackfillState({
-            connection: conn,
-            running: false,
-            done: true,
-            aborted: false,
-            page,
-            batches,
-            scanned: totalScanned,
-            synced: totalSynced,
-            noop: totalNoop,
-            skipped: totalSkipped,
-            waitSeconds: null,
-            waitFromHeader: false,
-            error: first.cooldown
-              ? `Rate limit OrderOnline (${first.error}) berulang. Silakan coba lanjutkan beberapa menit lagi.`
-              : first.error,
-          })
-          reload()
-          return
-        }
-
-        consecutive429 = 0
-        const hasMore = Boolean(bf?.has_more && bf.next_page !== null)
-        setBackfillState({
-          connection: conn,
-          running: hasMore && !backfillCancelRef.current,
-          done: !hasMore,
-          aborted: backfillCancelRef.current,
-          page: bf?.next_page ?? page,
-          batches,
-          scanned: totalScanned,
-          synced: totalSynced,
-          noop: totalNoop,
-          skipped: totalSkipped,
-          waitSeconds: null,
-          waitFromHeader: false,
-          error: null,
-        })
-
-        if (!hasMore || bf?.next_page === null || bf?.next_page === undefined) {
-          reload()
-          toast.show(`Backfill ${BACKFILL_DAYS} hari ${conn.slug} selesai (${totalSynced} masuk/diperbarui).`, 'success')
-          return
-        }
-
-        if (bf.next_page === page) {
-          const attempted = bf.attempted_order_ids ?? []
-          if (attempted.length === 0) {
-            setBackfillState((prev) => (prev ? { ...prev, running: false, done: true } : prev))
-            reload()
-            return
-          }
-          skipOrderIds = Array.from(new Set([...skipOrderIds, ...attempted]))
-        } else {
-          page = bf.next_page
-          skipOrderIds = []
-        }
-
-        // Jeda proaktif bila OrderOnline mengirim X-RateLimit-Remaining: 0, atau pacing ringan antar batch.
-        const proactiveSecs = first?.retry_after_seconds
-        if (typeof proactiveSecs === 'number' && proactiveSecs > 0) {
-          const outcome = await waitWithCountdown(proactiveSecs, (rem) => {
-            setBackfillState((prev) => (prev ? { ...prev, waitSeconds: rem, waitFromHeader: true } : prev))
-          })
-          if (outcome === 'cancelled') break
-          setBackfillState((prev) => (prev ? { ...prev, waitSeconds: null, waitFromHeader: false } : prev))
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, 300))
-        }
-      }
-
-      setBackfillState((prev) =>
-        prev ? { ...prev, running: false, done: true, aborted: true, waitSeconds: null } : prev,
-      )
-      reload()
-    } catch (e) {
-      setBackfillState((prev) =>
-        prev
-          ? {
-              ...prev,
-              running: false,
-              done: true,
-              waitSeconds: null,
-              error: e instanceof Error ? e.message : 'Permintaan backfill gagal.',
-            }
-          : prev,
-      )
-      reload()
-    }
   }
 
   return (
@@ -555,11 +393,13 @@ export function IntegrationsPage() {
                   <TableCell>
                     <span
                       className={
-                        row.sync_state?.last_error
-                          ? 'text-[12px] font-medium text-danger'
-                          : (row.sync_state?.last_missing_count ?? 0) > 0 || row.sync_state?.needs_catchup
-                            ? 'text-[12px] font-medium text-amber-700'
-                            : 'text-[12px] text-ink-soft'
+                        row.sync_state?.backfill_active
+                          ? 'text-[12px] font-medium text-primary'
+                          : row.sync_state?.last_error
+                            ? 'text-[12px] font-medium text-danger'
+                            : (row.sync_state?.last_missing_count ?? 0) > 0 || row.sync_state?.needs_catchup
+                              ? 'text-[12px] font-medium text-amber-700'
+                              : 'text-[12px] text-ink-soft'
                       }
                     >
                       {formatSyncLabel(row)}
@@ -625,29 +465,24 @@ export function IntegrationsPage() {
                       >
                         Sync
                       </Button>
-                      <Button
-                        size="sm"
-                        disabled={busy || backfillState?.running === true || !row.active || !row.has_api_token}
-                        onClick={() =>
-                          setBackfillState({
-                            connection: row,
-                            running: false,
-                            done: false,
-                            aborted: false,
-                            page: 1,
-                            batches: 0,
-                            scanned: 0,
-                            synced: 0,
-                            noop: 0,
-                            skipped: 0,
-                            waitSeconds: null,
-                            waitFromHeader: false,
-                            error: null,
-                          })
-                        }
-                      >
-                        Backfill 30 Hari
-                      </Button>
+                      {row.sync_state?.backfill_active ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busy}
+                          onClick={() => void stopBackgroundBackfill(row)}
+                        >
+                          Hentikan Backfill
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          disabled={busy || !row.active || !row.has_api_token}
+                          onClick={() => setBackfillTarget(row)}
+                        >
+                          Backfill 30 Hari
+                        </Button>
+                      )}
                       {hasPermission(profile, 'action.delete_master') ? <Button size="sm" variant="danger" disabled={busy} onClick={() => setDeleting(row)}>
                         Hapus
                       </Button> : null}
@@ -687,99 +522,37 @@ export function IntegrationsPage() {
       </Modal>
 
       <Modal
-        open={backfillState !== null}
-        title={`Backfill ${BACKFILL_DAYS} Hari — ${backfillState?.connection.slug ?? ''}`}
-        onClose={() => {
-          if (backfillState?.running) return
-          setBackfillState(null)
-        }}
+        open={backfillTarget !== null}
+        title={`Backfill ${BACKFILL_DAYS} Hari (Background) — ${backfillTarget?.slug ?? ''}`}
+        onClose={() => (busy ? undefined : setBackfillTarget(null))}
         footer={
-          backfillState?.running ? (
-            <>
-              {backfillState.waitSeconds !== null ? (
-                <Button
-                  onClick={() => {
-                    backfillSkipWaitRef.current = true
-                  }}
-                >
-                  Lanjut Sekarang
-                </Button>
-              ) : null}
-              <Button
-                variant="danger"
-                onClick={() => {
-                  backfillCancelRef.current = true
-                }}
-              >
-                Hentikan
-              </Button>
-            </>
-          ) : backfillState?.done || backfillState?.error ? (
-            <Button variant="primary" onClick={() => setBackfillState(null)}>
-              Tutup
+          <>
+            <Button onClick={() => setBackfillTarget(null)} disabled={busy}>
+              Batal
             </Button>
-          ) : (
-            <>
-              <Button onClick={() => setBackfillState(null)}>Batal</Button>
-              <Button
-                variant="primary"
-                onClick={() => backfillState && void startBackfill(backfillState.connection)}
-              >
-                Mulai Backfill {BACKFILL_DAYS} Hari
-              </Button>
-            </>
-          )
+            <Button
+              variant="primary"
+              loading={busy}
+              onClick={() => backfillTarget && void startBackgroundBackfill(backfillTarget)}
+            >
+              Jalankan di Background
+            </Button>
+          </>
         }
       >
-        {backfillState ? (
-          <div className="flex flex-col gap-3 text-[13px] text-ink">
-            {!backfillState.running && !backfillState.done && !backfillState.error ? (
-              <p>
-                Tarik seluruh daftar &amp; detail order toko{' '}
-                <strong>
-                  {backfillState.connection.name} ({backfillState.connection.slug})
-                </strong>{' '}
-                selama <strong>{BACKFILL_DAYS} hari terakhir</strong> secara bertahap. Order yang sudah berstatus{' '}
-                <code>Paid</code> atau <code>Refund</code> tidak akan ditimpa.
-              </p>
-            ) : (
-              <>
-                <p>
-                  {backfillState.running
-                    ? backfillState.waitSeconds !== null
-                      ? `Menunggu jeda rate limit OrderOnline (${backfillState.waitFromHeader ? 'sesuai header OrderOnline' : `jeda aman ${BACKFILL_FALLBACK_WAIT_SECONDS} dtk`}) — otomatis lanjut di halaman ${backfillState.page} dalam ${backfillState.waitSeconds} detik...`
-                      : `Sedang menarik halaman ${backfillState.page} (batch #${backfillState.batches + 1})... Jangan tutup halaman ini.`
-                    : backfillState.aborted
-                      ? 'Backfill dihentikan oleh pengguna.'
-                      : backfillState.error
-                        ? 'Backfill berhenti karena kendala:'
-                        : `Backfill ${BACKFILL_DAYS} hari selesai dalam ${backfillState.batches} batch.`}
-                </p>
-                <div className="grid grid-cols-2 gap-2 rounded border border-line bg-soft/40 p-3 text-[12px]">
-                  <div>
-                    <span className="text-ink-muted">Order Terpindai:</span>{' '}
-                    <strong>{backfillState.scanned}</strong>
-                  </div>
-                  <div>
-                    <span className="text-ink-muted">Masuk / Diperbarui:</span>{' '}
-                    <strong>{backfillState.synced}</strong>
-                  </div>
-                  <div>
-                    <span className="text-ink-muted">Sudah Sesuai (No-op):</span>{' '}
-                    <strong>{backfillState.noop}</strong>
-                  </div>
-                  <div>
-                    <span className="text-ink-muted">Dilewati:</span>{' '}
-                    <strong>{backfillState.skipped}</strong>
-                  </div>
-                </div>
-                {backfillState.error ? (
-                  <p role="alert" className="text-[12px] font-medium text-danger">
-                    {backfillState.error}
-                  </p>
-                ) : null}
-              </>
-            )}
+        {backfillTarget ? (
+          <div className="flex flex-col gap-2 text-[13px] text-ink">
+            <p>
+              Tarik order toko{' '}
+              <strong>
+                {backfillTarget.name} ({backfillTarget.slug})
+              </strong>{' '}
+              selama <strong>{BACKFILL_DAYS} hari terakhir</strong> di server (background cron tiap menit).
+            </p>
+            <p className="text-[12px] text-ink-soft">
+              Halaman ini aman ditutup atau ditinggalkan. Order yang sudah ada tidak akan ditimpa, dan bila terkena rate
+              limit OrderOnline, server otomatis menjeda sesuai waktu tunggu OrderOnline lalu melanjutkan sendiri.
+            </p>
           </div>
         ) : null}
       </Modal>

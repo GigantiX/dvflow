@@ -79,7 +79,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response('not found', { status: 404 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
 
     const res1 = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
@@ -181,7 +184,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response('not found', { status: 404 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
     // Tick 1: default 1 toko/tick memproses STA yang terkena 429 cooldown.
     const r1 = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
@@ -243,7 +249,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response(JSON.stringify(apiOrderDetail(id)), { status: 200 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
 
     const r1 = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
@@ -330,7 +339,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       })
     }
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
     await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
     expect(listPages).toHaveLength(4)
@@ -388,7 +400,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response('not found', { status: 404 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
     const res = await runOrderOnlineSyncBatch(db, env, NOW, {}, fetchMock as unknown as typeof fetch)
     expect(res.results[0]?.pending_checked).toBe(1)
@@ -563,7 +578,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response(JSON.stringify(apiOrderDetail(id)), { status: 200 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
 
     // Batch 1 (page 1): ambil 6 dari 8 delta -> has_more=true, next_page=1.
@@ -701,7 +719,10 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       return new Response('not found', { status: 404 })
     })
 
-    const env = await createTestEnv({ INTEGRATION_ENCRYPTION_KEY: ENC_KEY })
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
     const db = createFakeDb(state)
     const res = await runOrderOnlineSyncBatch(
       db,
@@ -723,5 +744,144 @@ describe('orderonline backup sync (12-hour scheduled WIB re-check)', () => {
       skipped: 0,
       reached_cutoff: true,
     })
+  })
+
+  it('backfill background lewat cron: lewati halaman sudah tersinkron, hormati Retry-After 2900s, lanjut otomatis setelah cooldown, dan bisa dibatalkan', async () => {
+    const state = createFakeState({
+      config: sampleConfig(),
+      users: [fakeUser({ id: 'u-dev', username: 'dev1', role: 'developer' })],
+    })
+    const connId = '11111111-1111-1111-1111-111111111111'
+    state.orderonlineConnections.push({
+      id: connId,
+      name: 'AI Revolusioner',
+      slug: 'DV02',
+      active: true,
+      api_token_encrypted: await encrypt('tok-dv02', ENC_KEY),
+      webhook_secret_encrypted: 'x',
+      webhook_secret_hash: 'y',
+      last_received_at: null,
+      created_at: '2026-10-28T00:00:00Z',
+    })
+    state.orderonlineSyncState.push({
+      connection_id: connId,
+      api_jwt_encrypted: await encrypt('jwt-cached', ENC_KEY),
+      api_jwt_expires_at: '2026-12-19T18:00:00Z',
+      last_checked_at: NOW.toISOString(),
+      last_synced_order_at: NOW.toISOString(),
+      needs_catchup: false,
+      cooldown_until: null,
+      last_missing_count: 0,
+      last_error: null,
+    })
+
+    // Page 1 penuh berisi 50 order yang sudah Paid di DB -> dilewati cepat dalam tick yang sama.
+    const page1Items = Array.from({ length: 50 }, (_, i) => ({
+      order_id: `P1_${i}`,
+      status: 'processing',
+      created_at: '2026-12-15 10:00:00',
+    }))
+    for (let i = 0; i < 50; i += 1) {
+      state.orders.push({
+        id: `ord-p1-${i}`,
+        order_id: `DV02-P1_${i}`,
+        raw_order_id: `P1_${i}`,
+        connection_id: connId,
+        app_status: 'Paid',
+        created_at: '2026-12-15T10:00:00Z',
+      })
+    }
+
+    const page2Items = [
+      { order_id: 'BG1', status: 'processing', created_at: '2026-12-02 10:00:00' },
+      { order_id: 'BG2', status: 'processing', created_at: '2026-12-01 10:00:00' },
+    ]
+    let allowBg2 = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('page=1')) return new Response(JSON.stringify({ data: page1Items }), { status: 200 })
+      if (url.includes('page=2')) return new Response(JSON.stringify({ data: page2Items }), { status: 200 })
+      if (url.endsWith('/orders/BG1')) return new Response(JSON.stringify(apiOrderDetail('BG1')), { status: 200 })
+      if (url.endsWith('/orders/BG2')) {
+        if (!allowBg2) {
+          return new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '2900' } })
+        }
+        return new Response(JSON.stringify(apiOrderDetail('BG2')), { status: 200 })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const env = await createTestEnv({
+      INTEGRATION_ENCRYPTION_KEY: ENC_KEY,
+      ORDERONLINE_API_BASE: 'https://api.orderonline.id/v1',
+    })
+    const db = createFakeDb(state)
+
+    // 1. Trigger background batch: lewati page 1 -> ambil BG1 -> BG2 kena 429 (Retry-After: 2900s).
+    const startRes = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      NOW,
+      { connectionId: connId, backfill: { lookbackDays: 30, page: 1, skipOrderIds: [], background: true } },
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(startRes.synced).toBe(1)
+    expect(state.orderonlineSyncState[0]?.['backfill_active']).toBe(true)
+    expect(state.orderonlineSyncState[0]?.['backfill_page']).toBe(2)
+    expect(state.orderonlineSyncState[0]?.['backfill_skip_order_ids']).toEqual(['BG1'])
+    expect(state.orderonlineSyncState[0]?.['cooldown_until']).toBe(new Date(NOW.getTime() + 2900 * 1000).toISOString())
+
+    // 2. Cron tick di +1800 detik (< 2900 detik) masih di-skip.
+    const duringCooldown = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date(NOW.getTime() + 1800 * 1000),
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(duringCooldown.checked).toBe(0)
+
+    // 3. Cron tick setelah 2901 detik otomatis lanjut dari page=2 skip BG1 -> ambil BG2 -> selesai!
+    allowBg2 = true
+    const afterCooldown = await runOrderOnlineSyncBatch(
+      db,
+      env,
+      new Date(NOW.getTime() + 2901 * 1000),
+      {},
+      fetchMock as unknown as typeof fetch,
+    )
+    expect(afterCooldown.checked).toBe(1)
+    expect(afterCooldown.synced).toBe(1)
+    expect(state.orders.find((o) => o['order_id'] === 'DV02-BG2')?.['app_status']).toBe('Paid')
+    expect(state.orderonlineSyncState[0]?.['backfill_active']).toBe(false)
+    expect(state.orderonlineSyncState[0]?.['backfill_synced']).toBe(2)
+    expect(state.orderonlineSyncState[0]?.['backfill_completed_at']).toBeTruthy()
+
+    // 4. Endpoint background queue saat masih cooldown + cancel_backfill.
+    const api = createApi({ env, db, routes: ROUTES, now: () => NOW })
+    const { accessToken } = await loginAndGetToken(api, 'dev1')
+    state.orderonlineSyncState[0]!['cooldown_until'] = new Date(NOW.getTime() + 600_000).toISOString()
+    const queued = await api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/integrations/orderonline/sync',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: { connection_id: connId, lookback_days: 30, background: true },
+      }),
+    )
+    expect(queued.status).toBe(200)
+    expect((await readBody<{ ok: boolean; data: { queued: boolean } }>(queued)).data.queued).toBe(true)
+    expect(state.orderonlineSyncState[0]?.['backfill_active']).toBe(true)
+
+    const cancelled = await api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/integrations/orderonline/sync',
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: { connection_id: connId, cancel_backfill: true },
+      }),
+    )
+    expect(cancelled.status).toBe(200)
+    expect(state.orderonlineSyncState[0]?.['backfill_active']).toBe(false)
   })
 })

@@ -25,6 +25,12 @@ type SyncStateRow = {
   cooldown_until: string | null
   last_missing_count: number
   last_error: string | null
+  backfill_active?: boolean
+  backfill_floor_at?: string | null
+  backfill_page?: number
+  backfill_scanned?: number
+  backfill_synced?: number
+  backfill_completed_at?: string | null
 }
 export async function listConnections(context: RouteContext): Promise<Response> {
   await requireAdmin(context)
@@ -37,7 +43,7 @@ export async function listConnections(context: RouteContext): Promise<Response> 
   const syncRows = await context.db.selectRows<SyncStateRow>(
     'orderonline_sync_state',
     { limit: '500' },
-    'connection_id,last_checked_at,last_synced_order_at,needs_catchup,cooldown_until,last_missing_count,last_error',
+    'connection_id,last_checked_at,last_synced_order_at,needs_catchup,cooldown_until,last_missing_count,last_error,backfill_active,backfill_floor_at,backfill_page,backfill_scanned,backfill_synced,backfill_completed_at',
   )
   const syncById = new Map<string, SyncStateRow>()
   for (const s of syncRows) {
@@ -61,6 +67,12 @@ export async function listConnections(context: RouteContext): Promise<Response> 
               cooldown_until: sync.cooldown_until,
               last_missing_count: Number(sync.last_missing_count ?? 0),
               last_error: sync.last_error ?? null,
+              backfill_active: Boolean(sync.backfill_active),
+              backfill_floor_at: sync.backfill_floor_at ?? null,
+              backfill_page: Number(sync.backfill_page ?? 1),
+              backfill_scanned: Number(sync.backfill_scanned ?? 0),
+              backfill_synced: Number(sync.backfill_synced ?? 0),
+              backfill_completed_at: sync.backfill_completed_at ?? null,
             }
           : null,
       }
