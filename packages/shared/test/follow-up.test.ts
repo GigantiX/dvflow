@@ -81,9 +81,9 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
     ).toBe('Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston')
   })
 
-  it('hanya menerima placeholder yang dikenal termasuk tanggal, jam, lokasi, jadwal, nominal', () => {
+  it('hanya menerima placeholder yang dikenal (baik {{var}} maupun {var} lama)', () => {
     const ok = validateFollowUpTemplate(
-      'Halo {nama}, acara {produk} Batch {batch} ({sesi}) pada {tanggal} jam {jam} di {lokasi} ({kota}). Tagihan: {nominal}. {link}',
+      'Halo {{nama}}, acara {{produk}} Batch {{batch}} ({{sesi}}) pada {{tanggal}} jam {{jam}} di {{lokasi}} ({{kota}}). Tagihan: {{nominal}}. {{link}}',
     )
     expect(ok.ok).toBe(true)
     if (ok.ok) {
@@ -91,10 +91,11 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
         expect.arrayContaining(['nama', 'produk', 'batch', 'sesi', 'tanggal', 'jam', 'lokasi', 'kota', 'nominal', 'link']),
       )
     }
-    expect(templateUsesSchedulePlaceholders('Jadwal: {tanggal} {jam}')).toBe(true)
-    expect(templateUsesSchedulePlaceholders('Halo {nama}, klik {link}')).toBe(false)
+    expect(validateFollowUpTemplate('Halo {nama}, klik {link}').ok).toBe(true)
+    expect(templateUsesSchedulePlaceholders('Jadwal: {{tanggal}} {{jam}}')).toBe(true)
+    expect(templateUsesSchedulePlaceholders('Halo {{nama}}, klik {{link}}')).toBe(false)
 
-    const unknown = validateFollowUpTemplate('Halo {nama} {lead}')
+    const unknown = validateFollowUpTemplate('Halo {{nama}} {{lead}}')
     expect(unknown.ok).toBe(false)
     if (!unknown.ok) expect(unknown.unknown).toEqual(['lead'])
   })
@@ -102,21 +103,26 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
   it('menolak teks kosong, terlalu panjang, dan kurung kurawal rusak', () => {
     expect(validateFollowUpTemplate('   ').ok).toBe(false)
     expect(validateFollowUpTemplate('x'.repeat(2001)).ok).toBe(false)
-    expect(validateFollowUpTemplate('Halo {nama').ok).toBe(false)
-    expect(validateFollowUpTemplate('Halo {{nama}}').ok).toBe(false)
+    expect(validateFollowUpTemplate('Halo {{nama').ok).toBe(false)
+    expect(validateFollowUpTemplate('Halo {{nama}').ok).toBe(false)
+    expect(validateFollowUpTemplate('Halo {{{nama}}}').ok).toBe(false)
   })
 
-  it('merender nilai termasuk Sesi - 1 dan mengosongkan placeholder yang kosong', () => {
-    const text = renderFollowUpTemplate('Halo {nama}, {jenis} {sesi} di {kota} ({tanggal}). Link: {link}', {
-      nama: 'Budi',
-      jenis: 'Workshop',
-      sesi: 'S1',
-      kota: 'Solo',
-      tanggal: 'Sabtu, 20 Des 2026',
-      link: null,
-    })
+  it('merender nilai {{var}} maupun {var} termasuk Sesi - 1 dan mengosongkan placeholder yang kosong', () => {
+    const text = renderFollowUpTemplate(
+      'Halo {{nama}}, {{jenis}} {{sesi}} di {{kota}} ({{tanggal}}). Link: {{link}} | ID: {{order_id_asli}}',
+      {
+        nama: 'Budi',
+        jenis: 'Workshop',
+        sesi: 'S1',
+        kota: 'Solo',
+        tanggal: 'Sabtu, 20 Des 2026',
+        link: null,
+        order_id_asli: '283818331',
+      },
+    )
 
-    expect(text).toBe('Halo Budi, Workshop Sesi - 1 di Solo (Sabtu, 20 Des 2026). Link: ')
+    expect(text).toBe('Halo Budi, Workshop Sesi - 1 di Solo (Sabtu, 20 Des 2026). Link:  | ID: 283818331')
   })
 
   it('URL memakai api.whatsapp.com, bukan wa.me', () => {

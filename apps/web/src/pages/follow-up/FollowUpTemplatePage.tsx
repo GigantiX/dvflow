@@ -242,16 +242,18 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     return formatFollowUpBankAccounts(resolved)
   }, [matrix?.product.bank_accounts, matrix?.product.fallback_bank_accounts])
 
+  const samplePrefix = matrix?.product.code || 'DV03'
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
       buildFollowUpSampleValues({
+        order_id: `${samplePrefix}-283818331`,
         produk: matrix?.product.name ?? 'Nama Produk',
         pengiklan: selectedAdvName,
         jenis: selectedEventType?.name ?? 'Jenis Acara',
-        link: `${window.location.origin}/access/MTIX/283818331`,
+        link: `${window.location.origin}/access/${samplePrefix}-283818331`,
         ...(resolvedBankAccountsText ? { bank_accounts: resolvedBankAccountsText } : {}),
       }),
-    [matrix?.product.name, selectedAdvName, selectedEventType?.name, resolvedBankAccountsText],
+    [samplePrefix, matrix?.product.name, selectedAdvName, selectedEventType?.name, resolvedBankAccountsText],
   )
 
   const productOptions = useMemo(() => {
@@ -302,7 +304,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     setSlots((current) => {
       const existing = current[key] ?? ''
       const sep = existing !== '' && !existing.endsWith(' ') && !existing.endsWith('\n') ? ' ' : ''
-      return { ...current, [key]: `${existing}${sep}{${name}}` }
+      return { ...current, [key]: `${existing}${sep}{{${name}}}` }
     })
   }
 
@@ -599,9 +601,10 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   </p>
                   <FollowUpPlaceholderPicker onPick={appendPlaceholder} disabled={saving} />
                   <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
-                    <strong>{'{sesi}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
-                    <strong>{'{tanggal}'}</strong>, <strong>{'{jam}'}</strong>, <strong>{'{lokasi}'}</strong>, dan{' '}
-                    <strong>{'{jadwal}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).
+                    <strong>{'{{sesi}}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
+                    <strong>{'{{tanggal}}'}</strong>, <strong>{'{{jam}}'}</strong>, <strong>{'{{lokasi}}'}</strong>, dan{' '}
+                    <strong>{'{{jadwal}}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).{' '}
+                    Pakai <strong>{'{{link}}'}</strong> untuk link tiket/Zoom siap klik, atau <strong>{'{{order_id_asli}}'}</strong> bila menempel ke URL toko (<code>/access/DV03/{'{{order_id_asli}}'}</code>).
                     Placeholder yang tidak ada pada order otomatis dikosongkan tanpa error.
                   </p>
                 </div>

@@ -135,14 +135,14 @@ export function BroadcastPanel({
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
       buildFollowUpSampleValues({
-        order_id: `${selectedProduct || 'MTIX'}-283818331`,
+        order_id: `${selectedProduct || 'DV03'}-283818331`,
         produk: selectedProductName,
         batch: resolvedBatches[0] || availableBatches[0] || '60',
         sesi: !allSessions && selectedSessions[0] ? selectedSessions[0] : 'Sesi - 1',
         kota: city.trim() || 'Jakarta',
         lokasi: `Hotel Aston ${city.trim() || 'Jakarta'}`,
         jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
-        link: `${window.location.origin}/access/${selectedProduct || 'MTIX'}/283818331`,
+        link: `${window.location.origin}/access/${selectedProduct || 'DV03'}-283818331`,
         ...(selectedProductBankAccounts ? { bank_accounts: selectedProductBankAccounts } : {}),
       }),
     [selectedProduct, selectedProductName, selectedProductBankAccounts, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
@@ -193,7 +193,7 @@ export function BroadcastPanel({
     invalidatePreview()
     setMessage((current) => {
       const sep = current !== '' && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : ''
-      return `${current}${sep}{${name}}`
+      return `${current}${sep}{{${name}}}`
     })
   }
 
@@ -552,7 +552,7 @@ export function BroadcastPanel({
               rows={8}
               maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
               value={message}
-              placeholder="Halo {nama}, kami menginformasikan bahwa..."
+              placeholder="Halo {{nama}}, kami menginformasikan bahwa..."
               disabled={busy}
               onChange={(val) => {
                 invalidatePreview()

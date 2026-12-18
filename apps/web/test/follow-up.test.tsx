@@ -809,7 +809,7 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
             {
               event_type_id: 'et-so',
               slot: 1,
-              body: 'Halo {nama}, bayar {e_payment_link} / {bank_accounts}',
+              body: 'Halo {{nama}}, bayar {{e_payment_link}} / {{bank_accounts}}',
               updated_at: '2026-12-18T01:00:00.000Z',
             },
           ],
@@ -837,8 +837,8 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect(await screen.findByText('Peserta & Order')).toBeDefined()
     expect(screen.getByText('Acara & Jadwal')).toBeDefined()
     expect(screen.getByText('Pembayaran & Link')).toBeDefined()
-    expect(screen.getByRole('button', { name: '{e_payment_link}' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '{bank_accounts}' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '{{e_payment_link}}' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '{{bank_accounts}}' })).toBeDefined()
     expect(await screen.findByText(/payments\.orderonline\.id/)).toBeDefined()
 
     // Klik Aktifkan Auto-FU (ON) -> memanggil POST /api/follow-up/queue/master

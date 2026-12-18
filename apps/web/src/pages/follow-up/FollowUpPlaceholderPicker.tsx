@@ -34,7 +34,7 @@ export function FollowUpPlaceholderPicker({
                     : 'rounded-sm border border-line bg-soft px-2 py-0.5 font-mono text-[11px] text-ink-soft hover:border-primary hover:text-primary disabled:opacity-50',
                 )}
               >
-                {`{${name}}`}
+                {`{{${name}}}`}
               </button>
             ))}
           </div>

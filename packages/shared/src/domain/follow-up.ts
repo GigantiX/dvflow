@@ -5,8 +5,8 @@ import type { OrderCheckoutCustomField, OrderOnlineBankAccount } from '../types'
  *
  * Mendukung:
  *   - 6 slot template (`F1`–`F6`) per Produk × Jenis Acara × Advertiser (dengan fallback Default Produk);
- *   - Placeholder dinamis penuh dari data Order, Checkout OrderOnline, Profil Toko, & Kalender Event;
- *   - Format `{sesi}` yang selalu jelas untuk peserta (`Sesi - 1`, `Sesi - 2`, dst.).
+ *   - Placeholder dinamis penuh dari data Order, Checkout OrderOnline, Profil Toko, & Kalender Event (`{{var}}`);
+ *   - Format `{{sesi}}` yang selalu jelas untuk peserta (`Sesi - 1`, `Sesi - 2`, dst.).
  */
 export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   // Grup 1: Peserta & Order
@@ -574,17 +574,19 @@ export function buildFollowUpSampleValues(
   }
 }
 
-/** Placeholder yang muncul di teks, termasuk yang tidak dikenal. */
+const FOLLOW_UP_PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}|\{\s*([a-zA-Z0-9_]+)\s*\}/g
+
+/** Placeholder yang muncul di teks (mendukung `{{var}}` maupun `{var}`), termasuk yang tidak dikenal. */
 export function listFollowUpPlaceholders(content: string): string[] {
   const found = new Set<string>()
-  for (const match of content.matchAll(/\{\s*([a-zA-Z0-9_]+)\s*\}/g)) {
-    const name = match[1]
+  for (const match of content.matchAll(FOLLOW_UP_PLACEHOLDER_PATTERN)) {
+    const name = match[1] ?? match[2]
     if (name !== undefined) found.add(name)
   }
   return [...found]
 }
 
-/** Apakah template membutuhkan data jadwal dari `event_calendar` (`{tanggal}`, `{jam}`, `{lokasi}`, `{jadwal}`). */
+/** Apakah template membutuhkan data jadwal dari `event_calendar` (`{{tanggal}}`, `{{jam}}`, `{{lokasi}}`, `{{jadwal}}`). */
 export function templateUsesSchedulePlaceholders(content: string): boolean {
   const scheduleSet = new Set<string>(FOLLOW_UP_SCHEDULE_PLACEHOLDERS)
   return listFollowUpPlaceholders(content).some((name) => scheduleSet.has(name))
@@ -607,12 +609,12 @@ export function validateFollowUpTemplate(content: string): FollowUpTemplateValid
   if (unknown.length > 0) {
     return {
       ok: false,
-      message: `Placeholder tidak dikenal: ${unknown.map((name) => `{${name}}`).join(', ')}.`,
+      message: `Placeholder tidak dikenal: ${unknown.map((name) => `{{${name}}}`).join(', ')}.`,
       unknown,
     }
   }
 
-  const withoutPlaceholders = text.replace(/\{\s*[a-zA-Z0-9_]+\s*\}/g, '')
+  const withoutPlaceholders = text.replace(FOLLOW_UP_PLACEHOLDER_PATTERN, '')
   if (withoutPlaceholders.includes('{') || withoutPlaceholders.includes('}')) {
     return { ok: false, message: 'Ada kurung kurawal yang tidak membentuk placeholder yang sah.' }
   }
@@ -621,13 +623,14 @@ export function validateFollowUpTemplate(content: string): FollowUpTemplateValid
 }
 
 /**
- * Ganti seluruh placeholder yang dikenal. `{sesi}` selalu dinormalisasi ke format
+ * Ganti seluruh placeholder yang dikenal (`{{var}}` maupun `{var}`). `{{sesi}}` selalu dinormalisasi ke format
  * jelas `Sesi - 1` / `Sesi - 2`. Nilai kosong/hilang menjadi string kosong.
  */
 export function renderFollowUpTemplate(content: string, values: FollowUpTemplateValues): string {
   const known = new Set<string>(FOLLOW_UP_TEMPLATE_PLACEHOLDERS)
-  return content.replace(/\{\s*([a-zA-Z0-9_]+)\s*\}/g, (whole, name: string) => {
-    if (!known.has(name)) return whole
+  return content.replace(FOLLOW_UP_PLACEHOLDER_PATTERN, (whole, doubleName?: string, singleName?: string) => {
+    const name = doubleName ?? singleName
+    if (!name || !known.has(name)) return whole
     const value = values[name as FollowUpPlaceholder]
     if (value === undefined || value === null) return ''
     if (name === 'sesi') return formatFollowUpSessionLabel(String(value))
