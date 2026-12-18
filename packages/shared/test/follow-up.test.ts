@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FOLLOW_UP_PLACEHOLDER_GROUPS,
   FOLLOW_UP_SLOTS,
+  FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
+  buildFollowUpSampleValues,
+  buildOrderOnlinePaymentConfirmationUrl,
+  formatFollowUpBankAccounts,
+  formatFollowUpBump,
+  formatFollowUpCustomFields,
   formatFollowUpNominal,
+  formatFollowUpOrderDateWib,
+  formatFollowUpPaymentChannel,
+  formatFollowUpPaymentMethod,
   formatFollowUpRuleSchedule,
   formatFollowUpScheduleSummary,
   formatFollowUpSessionLabel,
@@ -169,5 +179,53 @@ describe('Follow Up: 2 Tipe (Welcome/Paid Otomatis vs FU-1..FU-4 Terjadwal)', ()
     expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 1, send_time: '09:00' }).ok).toBe(true)
     expect(validateFollowUpRuleConfig({ slot: 3, trigger_status: 'Pending', schedule_mode: 'hours', schedule_value: 49 }).ok).toBe(false)
     expect(validateFollowUpRuleConfig({ slot: 4, trigger_status: 'Pending', schedule_mode: 'days', schedule_value: 15, send_time: '09:00' }).ok).toBe(false)
+  })
+})
+
+describe('Follow Up: 38 Variabel Dinamis OrderOnline & 3 Grup Placeholder', () => {
+  it('mencakup seluruh 38 placeholder tanpa duplikasi di 3 grup', () => {
+    expect(FOLLOW_UP_PLACEHOLDER_GROUPS.map((g) => g.label)).toEqual([
+      'Peserta & Order',
+      'Acara & Jadwal',
+      'Pembayaran & Link',
+    ])
+    const flattened = FOLLOW_UP_PLACEHOLDER_GROUPS.flatMap((g) => g.placeholders)
+    expect(flattened).toEqual([...FOLLOW_UP_TEMPLATE_PLACEHOLDERS])
+    expect(new Set(flattened).size).toBe(38)
+  })
+
+  it('memformat helper variabel OrderOnline & merender template tanpa blok kondisional', () => {
+    expect(formatFollowUpOrderDateWib('2026-12-18T07:30:00Z')).toBe('18 Des 2026, 14:30 WIB')
+    expect(formatFollowUpBump('Modul VIP', 49000)).toBe('Modul VIP — Rp 49.000')
+    expect(formatFollowUpBump('', null)).toBe('')
+    expect(formatFollowUpCustomFields([{ label: 'Profesi', value: 'Owner' }])).toBe('Profesi: Owner')
+    expect(formatFollowUpPaymentMethod('instant')).toBe('E-Payment')
+    expect(formatFollowUpPaymentMethod('bank_transfer')).toBe('Transfer Bank')
+    expect(formatFollowUpPaymentChannel('bca_va')).toBe('BCA VA')
+    expect(formatFollowUpPaymentChannel('other_qris')).toBe('QRIS')
+    expect(buildOrderOnlinePaymentConfirmationUrl('TokoSaya', '283818331')).toBe(
+      'https://tokosaya.orderonline.id/payment-confirmation?order_id=283818331',
+    )
+    expect(
+      formatFollowUpBankAccounts([
+        { bank: 'BCA', account_number: '123', account_name: 'PT A' },
+        { bank: 'Mandiri', account_number: '456', account_name: 'PT A' },
+      ]),
+    ).toBe('BCA — 123 a.n. PT A\nMandiri — 456 a.n. PT A')
+
+    const template =
+      'Halo {nama}, bayar via {e_payment_link} atau transfer:\n{bank_accounts}\nKonfirmasi: {payment_link}\nKupon: {kupon}'
+    expect(validateFollowUpTemplate(template).ok).toBe(true)
+
+    const sample = buildFollowUpSampleValues()
+    const rendered = renderFollowUpTemplate(template, sample)
+    expect(rendered).toContain('https://payments.orderonline.id/')
+    expect(rendered).toContain('BCA — 1234567890')
+    expect(rendered).toContain('https://toko.orderonline.id/payment-confirmation?order_id=283818331')
+    expect(rendered).toContain('PROMO50')
+
+    // Variabel kosong otomatis menjadi "" tanpa error
+    const renderedEmpty = renderFollowUpTemplate(template, { nama: 'Siti', e_payment_link: '', bank_accounts: '', payment_link: '', kupon: null })
+    expect(renderedEmpty).toBe('Halo Siti, bayar via  atau transfer:\n\nKonfirmasi: \nKupon: ')
   })
 })

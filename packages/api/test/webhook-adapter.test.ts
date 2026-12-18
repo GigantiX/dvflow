@@ -28,11 +28,87 @@ describe('adapter: envelope CO Form', () => {
       paymentMethod: 'bank_transfer',
       paymentProvider: null,
       paymentIdentifier: 'bank_transfer',
+      paymentLinkUrl: null,
+      checkoutMeta: {
+        product_price: 10000,
+        unique_code_type: 'decrease',
+        customer_address: 'Jl. Test',
+        customer_province: 'Jawa Barat',
+        customer_city: 'Kota Bandung',
+        customer_zip: '40184',
+      },
       grossAmount: 22000,
       quantity: null,
       sourceCreatedAt: '2026-09-15T02:31:33Z',
       sourceUpdatedAt: '2026-09-15T02:31:33Z',
     })
+  })
+
+  it('mengekstrak paymentLinkUrl (instant) dan seluruh checkout_meta OrderOnline', () => {
+    const adapted = expectOk(
+      adaptOrderOnlineWebhook(
+        coFormOrder({
+          user_id: '5b18dd619f05aa772122b262',
+          _id: '6aa8ae0573f13d620207ff25',
+          payment: { method: 'instant', channels: ['bca_va'], type: 'va', status: 'unpaid' },
+          unique_code_price: { type: 'increase', unique_code: 321 },
+          coupon: { id: 'c1', code: 'HEMAT50', discount: 50000 },
+          bump: { checked: true, name: 'Modul VIP', price: 49000 },
+          customer_data: {
+            name: 'Ani',
+            phone: '+62812345678',
+            email: 'ani@example.com',
+            variation: 'Paket Gold',
+            notes: 'Kursi depan',
+            address: 'Jl. Sudirman 10',
+            province_name: 'DKI Jakarta',
+            city_name: 'Jakarta Selatan',
+            subdistrict_name: 'Setiabudi',
+            zip: '12910',
+            meta: [
+              { name: 'f1', label: 'Profesi', value: 'Owner' },
+              { name: 'f2', label: 'Kosong', value: '   ' },
+            ],
+          },
+        }),
+      ),
+    )
+
+    expect(adapted.value.paymentLinkUrl).toBe(
+      'https://payments.orderonline.id/?uid=5b18dd619f05aa772122b262&sub=6aa8ae0573f13d620207ff25',
+    )
+    expect(adapted.value.checkoutMeta).toEqual({
+      oo_user_id: '5b18dd619f05aa772122b262',
+      oo_submission_id: '6aa8ae0573f13d620207ff25',
+      product_price: 10000,
+      unique_code: 321,
+      unique_code_type: 'increase',
+      coupon_code: 'HEMAT50',
+      coupon_discount: 50000,
+      bump_name: 'Modul VIP',
+      bump_price: 49000,
+      variation: 'Paket Gold',
+      notes: 'Kursi depan',
+      customer_address: 'Jl. Sudirman 10',
+      customer_province: 'DKI Jakarta',
+      customer_city: 'Jakarta Selatan',
+      customer_district: 'Setiabudi',
+      customer_zip: '12910',
+      customer_fields: [{ label: 'Profesi', value: 'Owner' }],
+      payment_channels: ['bca_va'],
+      payment_type: 'va',
+    })
+
+    // Bump tidak dicentang -> tidak disimpan ke checkoutMeta
+    const noBump = expectOk(
+      adaptOrderOnlineWebhook(
+        coFormOrder({
+          bump: { checked: false, name: 'Modul VIP', price: 49000 },
+        }),
+      ),
+    )
+    expect(noBump.value.checkoutMeta?.bump_name).toBeUndefined()
+    expect(noBump.value.checkoutMeta?.bump_price).toBeUndefined()
   })
 
   it('TIDAK membaca payment.status sebagai status order (PRD §52)', () => {

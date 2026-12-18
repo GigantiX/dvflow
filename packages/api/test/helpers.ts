@@ -770,6 +770,14 @@ export function createFakeDb(state: FakeState): Db {
           payment_method: payload['paymentMethod'] ?? existing?.['payment_method'] ?? null,
           payment_provider: payload['paymentProvider'] ?? null,
           payment_identifier: payload['paymentIdentifier'] ?? existing?.['payment_identifier'] ?? null,
+          payment_link_url: payload['paymentLinkUrl'] ?? existing?.['payment_link_url'] ?? null,
+          checkout_meta:
+            payload['checkoutMeta'] && typeof payload['checkoutMeta'] === 'object'
+              ? {
+                  ...((existing?.['checkout_meta'] as Record<string, unknown> | null) ?? {}),
+                  ...(payload['checkoutMeta'] as Record<string, unknown>),
+                }
+              : existing?.['checkout_meta'] ?? null,
           gross_amount: payload['grossAmount'] ?? 0,
           quantity: payload['quantity'] ?? existing?.['quantity'] ?? 1,
           tax_amount: existing?.['tax_amount'] ?? 0,

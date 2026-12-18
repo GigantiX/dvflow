@@ -331,6 +331,8 @@ function buildRpcPayload(
     paymentMethod: canonical.paymentMethod ?? null,
     paymentProvider: canonical.paymentProvider ?? null,
     paymentIdentifier: canonical.paymentIdentifier ?? null,
+    ...(canonical.paymentLinkUrl ? { paymentLinkUrl: canonical.paymentLinkUrl } : {}),
+    ...(canonical.checkoutMeta ? { checkoutMeta: canonical.checkoutMeta } : {}),
     grossAmount: canonical.grossAmount,
     quantity: canonical.quantity ?? null,
     sourceCreatedAt: canonical.sourceCreatedAt ?? null,

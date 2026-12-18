@@ -2,7 +2,14 @@ import {
   EVENT_TYPE_NAME_BY_KIND,
   FOLLOW_UP_LABEL_MAX_LENGTH,
   FOLLOW_UP_SLOTS,
+  buildOrderOnlinePaymentConfirmationUrl,
+  formatFollowUpBankAccounts,
+  formatFollowUpBump,
+  formatFollowUpCustomFields,
   formatFollowUpNominal,
+  formatFollowUpOrderDateWib,
+  formatFollowUpPaymentChannel,
+  formatFollowUpPaymentMethod,
   formatFollowUpScheduleSummary,
   formatFollowUpSessionLabel,
   formatFollowUpSlotLabel,
@@ -18,6 +25,8 @@ import {
   validateFollowUpTemplate,
   type EventKind,
   type FollowUpTemplateValues,
+  type OrderCheckoutMeta,
+  type OrderOnlineBankAccount,
 } from '@dvflow/shared'
 import { decrypt } from '../integrations/crypto'
 import { ApiFailure } from '../http/errors'
@@ -27,6 +36,7 @@ import type { RouteContext } from '../router'
 import { sendWhatsAppMessage } from '../wa-bot/fonnte'
 import { loadProductConfig, resolveProductAlias } from '../webhooks/handlers'
 import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
+import { getFollowUpMasterEnabled } from './master-toggle'
 
 /**
  * Follow Up WhatsApp (F1-F6 — Manual & Kirim 1-Klik via Fonnte Gateway).
@@ -37,11 +47,14 @@ import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-ha
  * Data jadwal (`tanggal`, `jam`, `lokasi`, `jadwal`) diisi otomatis dari `event_calendar`,
  * sedangkan `batch`, `sesi` (`Sesi - 1` / `Sesi - 2`), & `kota` mengikuti jadwal efektif order (A58).
  */
-type FollowUpOrderRow = {
+export type FollowUpOrderRow = {
   order_id: string
+  raw_order_id?: string | null
+  connection_id?: string | null
   source: string | null
   name: string | null
   phone: string | null
+  email?: string | null
   product_code: string | null
   product_name: string | null
   product_raw: string | null
@@ -57,6 +70,19 @@ type FollowUpOrderRow = {
   gross_amount?: number | string | null
   app_status?: string | null
   quantity: number
+  payment_method?: string | null
+  payment_identifier?: string | null
+  payment_link_url?: string | null
+  source_created_at?: string | null
+  created_at?: string | null
+  checkout_meta?: OrderCheckoutMeta | null
+}
+
+type ConnectionProfileRow = {
+  id: string
+  slug?: string | null
+  oo_username?: string | null
+  oo_bank_accounts?: OrderOnlineBankAccount[] | null
 }
 
 type TemplateRow = {
@@ -90,6 +116,7 @@ type DispatchRow = {
 type EventCalendarLookupRow = {
   id: string
   product_code: string
+  category?: string | null
   event_date: string
   start_time: string
   time_zone?: string | null
@@ -97,6 +124,7 @@ type EventCalendarLookupRow = {
   city: string | null
   batch?: string | null
   session_code?: string | null
+  /** Kolom shared-DB `dvflow` (ada di produksi); dipakai bila terisi. */
   event_type_code?: string | null
 }
 
@@ -109,8 +137,9 @@ type ResolvedSchedule = {
   schedule_summary: string
 }
 
-const ORDER_SELECT =
-  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity'
+export const FOLLOW_UP_ORDER_SELECT =
+  'order_id,raw_order_id,connection_id,source,name,phone,email,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity,payment_method,payment_identifier,payment_link_url,source_created_at,created_at,checkout_meta'
+const ORDER_SELECT = FOLLOW_UP_ORDER_SELECT
 
 function effectiveBatchOf(order: FollowUpOrderRow): string | null {
   return order.effective_batch ?? order.batch ?? null
@@ -134,12 +163,21 @@ function sameBatch(a: string | null | undefined, b: string | null | undefined): 
   return x !== '' && x === y
 }
 
+function categoryMatchesKind(category: string | null | undefined, kind: EventKind | null | undefined): boolean | null {
+  if (!category || !kind || kind === 'hybrid') return null
+  const c = category.trim().toLowerCase()
+  if (kind === 'seminar') return c === 'seminar' || c === 'workshop'
+  if (kind === 'webinar') return c === 'webinar'
+  return null
+}
+
 async function resolveOrderSchedule(
   context: RouteContext,
   target: {
     productCode: string | null
     batch: string | null
     sessionCode: string | null
+    eventKind: EventKind | null
     eventTypeCode: string | null
     city: string | null
   },
@@ -150,7 +188,7 @@ async function resolveOrderSchedule(
   const rows = await context.db.selectRows<EventCalendarLookupRow>(
     'event_calendar',
     { order: 'event_date.desc,start_time.asc', limit: '500' },
-    'id,product_code,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
+    'id,product_code,category,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
   )
   const sameProd = rows.filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
   if (sameProd.length === 0) {
@@ -165,12 +203,12 @@ async function resolveOrderSchedule(
       if (!sameBatch(row.batch, target.batch)) continue
       score += 8
     } else if (target.batch && !row.batch) {
-      // Event lama tanpa kolom batch tetap bisa cocok bila kota & tipe cocok, skor lebih rendah.
+      // Event lama tanpa kolom batch tetap bisa cocok bila kota & jenis cocok, skor lebih rendah.
       score += 0
     }
     if (target.sessionCode && row.session_code) {
       if (normalizeCode(row.session_code) !== normalizeCode(target.sessionCode)) continue
-      score += 4
+      score += 6
     }
     if (target.city && row.city) {
       if (!sameLoose(row.city, target.city)) continue
@@ -179,6 +217,10 @@ async function resolveOrderSchedule(
     if (target.eventTypeCode && row.event_type_code) {
       if (normalizeCode(row.event_type_code) !== normalizeCode(target.eventTypeCode)) continue
       score += 2
+    } else {
+      const catMatch = categoryMatchesKind(row.category, target.eventKind)
+      if (catMatch === false) continue
+      if (catMatch === true) score += 2
     }
     if (score > 0 && score > bestScore) {
       best = row
@@ -264,7 +306,7 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
     ? null
     : config.eventTypes.find((row) => normalizeCode(row.code) === normalizeCode(eventTypeCode)) ?? null
 
-  const [productRows, eventTypeRows, advRows] = await Promise.all([
+  const [productRows, eventTypeRows, advRows, connRows] = await Promise.all([
     productCode
       ? context.db.selectRows<{ id: string; code: string; name: string }>(
           'products',
@@ -278,6 +320,13 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
     order.advertiser_code
       ? context.db.selectRows<{ id: string; code: string; name: string }>('advertisers', {}, 'id,code,name')
       : Promise.resolve([]),
+    order.connection_id
+      ? context.db.selectRows<ConnectionProfileRow>(
+          'orderonline_connections',
+          { id: `eq.${order.connection_id}` },
+          'id,slug,oo_username,oo_bank_accounts',
+        )
+      : Promise.resolve([]),
   ])
 
   const product = productRows[0] ?? null
@@ -285,6 +334,7 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
   const adv = order.advertiser_code
     ? advRows.find((a) => normalizeCode(a.code) === normalizeCode(order.advertiser_code!)) ?? null
     : null
+  const conn = connRows[0] ?? null
 
   const effBatch = effectiveBatchOf(order)
   const effSessionRaw = effectiveSessionOf(order)
@@ -294,6 +344,7 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
     productCode: product?.code ?? productCode,
     batch: effBatch,
     sessionCode: effSessionRaw,
+    eventKind: (eventType?.kind as EventKind | undefined) ?? null,
     eventTypeCode: eventType?.code ?? null,
     city: effCity,
   })
@@ -312,6 +363,80 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
     effCity,
     nominal: formatFollowUpNominal(order.gross_amount),
     schedule,
+    connection: conn,
+  }
+}
+
+function resolveRawOrderId(order: FollowUpOrderRow, connSlug?: string | null): string {
+  const explicit = (order.raw_order_id ?? '').trim()
+  if (explicit !== '') return explicit
+  if (connSlug) {
+    const prefix = `${connSlug}-`
+    if (order.order_id.startsWith(prefix)) return order.order_id.slice(prefix.length)
+  }
+  return order.order_id
+}
+
+function buildFollowUpTemplateValues(
+  order: FollowUpOrderRow,
+  meta: Awaited<ReturnType<typeof resolveOrderMeta>>,
+  appBase: string,
+): FollowUpTemplateValues {
+  const checkout: OrderCheckoutMeta =
+    order.checkout_meta && typeof order.checkout_meta === 'object' ? order.checkout_meta : {}
+  const rawOrderId = resolveRawOrderId(order, meta.connection?.slug)
+  const channelRaw =
+    (order.payment_identifier ?? '').trim() ||
+    (Array.isArray(checkout.payment_channels) && checkout.payment_channels.length === 1
+      ? (checkout.payment_channels[0] ?? '')
+      : '')
+  const uniqueCodeStr =
+    typeof checkout.unique_code === 'number' && Number.isFinite(checkout.unique_code) && checkout.unique_code > 0
+      ? String(Math.round(checkout.unique_code))
+      : ''
+
+  return {
+    // Grup 1: Peserta & Order
+    nama: order.name ?? '',
+    email: order.email ?? '',
+    order_id: order.order_id,
+    order_id_asli: rawOrderId,
+    tanggal_order: formatFollowUpOrderDateWib(order.source_created_at ?? order.created_at),
+    qty: String(order.quantity ?? 1),
+    produk: meta.product?.name ?? order.product_name ?? '',
+    harga_produk: formatFollowUpNominal(checkout.product_price),
+    pengiklan: meta.advertiserName ?? '',
+    jenis: meta.eventType?.name ?? order.event_type ?? '',
+    bump: formatFollowUpBump(checkout.bump_name, checkout.bump_price),
+    bump_nama: (checkout.bump_name ?? '').trim(),
+    bump_harga: formatFollowUpNominal(checkout.bump_price),
+    variasi: (checkout.variation ?? '').trim(),
+    catatan: (checkout.notes ?? '').trim(),
+    alamat: (checkout.customer_address ?? '').trim(),
+    provinsi: (checkout.customer_province ?? '').trim(),
+    kota_peserta: (checkout.customer_city ?? '').trim(),
+    kecamatan: (checkout.customer_district ?? '').trim(),
+    kode_pos: (checkout.customer_zip ?? '').trim(),
+    custom_field: formatFollowUpCustomFields(checkout.customer_fields),
+    // Grup 2: Acara & Jadwal
+    batch: meta.effBatch ?? '',
+    sesi: meta.effSessionLabel,
+    kota: meta.effCity ?? '',
+    tanggal: meta.schedule.date_label,
+    jam: meta.schedule.time_label,
+    lokasi: meta.schedule.location,
+    jadwal: meta.schedule.schedule_summary,
+    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
+    // Grup 3: Pembayaran & Link
+    nominal: meta.nominal,
+    kode_unik: uniqueCodeStr,
+    kupon: (checkout.coupon_code ?? '').trim(),
+    diskon_kupon: formatFollowUpNominal(checkout.coupon_discount),
+    metode_bayar: formatFollowUpPaymentMethod(order.payment_method),
+    channel_bayar: formatFollowUpPaymentChannel(channelRaw),
+    e_payment_link: (order.payment_link_url ?? '').trim(),
+    payment_link: buildOrderOnlinePaymentConfirmationUrl(meta.connection?.oo_username, rawOrderId),
+    bank_accounts: formatFollowUpBankAccounts(meta.connection?.oo_bank_accounts),
   }
 }
 
@@ -359,10 +484,15 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
         'display_name',
       ))[0]?.display_name ?? null
 
+  const appBase = context.url.origin.replace(/\/+$/, '')
+  const templateValues = buildFollowUpTemplateValues(order, meta, appBase)
+
   return ok({
     order: {
       order_id: order.order_id,
+      raw_order_id: templateValues.order_id_asli || null,
       name: order.name,
+      email: order.email ?? null,
       phone: order.phone,
       phone_wa: toWhatsAppNumber(order.phone),
       product_code: meta.productCode ?? order.product_code,
@@ -383,6 +513,7 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
       schedule_found: meta.schedule.found,
       is_ots: meta.isOts,
     },
+    template_values: templateValues,
     event_type: meta.eventType === null ? null : { code: meta.eventType.code, name: meta.eventType.name },
     templates: templates.map((row) => ({
       slot: row.slot,
@@ -457,22 +588,7 @@ export async function buildRenderedFollowUpForOrder(
   const meta = await resolveOrderMeta(context, order)
   const custom = (customMessage ?? '').trim()
   const appBase = context.url.origin.replace(/\/+$/, '')
-  const templateValues: FollowUpTemplateValues = {
-    nama: order.name ?? '',
-    order_id: order.order_id,
-    produk: meta.product?.name ?? order.product_name ?? '',
-    pengiklan: meta.advertiserName ?? '',
-    jenis: meta.eventType?.name ?? order.event_type ?? '',
-    batch: meta.effBatch ?? '',
-    sesi: meta.effSessionLabel,
-    kota: meta.effCity ?? '',
-    tanggal: meta.schedule.date_label,
-    jam: meta.schedule.time_label,
-    lokasi: meta.schedule.location,
-    jadwal: meta.schedule.schedule_summary,
-    nominal: meta.nominal,
-    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
-  }
+  const templateValues = buildFollowUpTemplateValues(order, meta, appBase)
 
   if (custom !== '') {
     const renderedCustom = slot === 0 ? renderFollowUpTemplate(custom, templateValues).trim() : custom
@@ -566,22 +682,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
       throw new ApiFailure('INVALID_ARGUMENT', undefined, `Template ${formatFollowUpSlotLabel(slot)} belum diisi.`)
     }
     const appBase = context.url.origin.replace(/\/+$/, '')
-    const values: FollowUpTemplateValues = {
-      nama: order.name ?? '',
-      order_id: order.order_id,
-      produk: meta.product.name ?? order.product_name ?? '',
-      pengiklan: meta.advertiserName ?? '',
-      jenis: meta.eventType?.name ?? order.event_type ?? '',
-      batch: meta.effBatch ?? '',
-      sesi: meta.effSessionLabel,
-      kota: meta.effCity ?? '',
-      tanggal: meta.schedule.date_label,
-      jam: meta.schedule.time_label,
-      lokasi: meta.schedule.location,
-      jadwal: meta.schedule.schedule_summary,
-      nominal: meta.nominal,
-      link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
-    }
+    const values = buildFollowUpTemplateValues(order, meta, appBase)
     message = renderFollowUpTemplate(resolved.body, values).trim()
   }
 
@@ -804,11 +905,14 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
       ? advertisers.find((a) => normalizeCode(a.code) === normalizeCode(requestedAdvCode)) ?? null
       : null
 
-  const allTemplates = await context.db.selectRows<TemplateRow & { event_type_id: string }>(
-    'follow_up_templates',
-    { product_id: `eq.${product.id}`, order: 'event_type_id.asc,slot.asc' },
-    'event_type_id,advertiser_id,slot,label,body,updated_at,updated_by',
-  )
+  const [allTemplates, masterEnabled] = await Promise.all([
+    context.db.selectRows<TemplateRow & { event_type_id: string }>(
+      'follow_up_templates',
+      { product_id: `eq.${product.id}`, order: 'event_type_id.asc,slot.asc' },
+      'event_type_id,advertiser_id,slot,label,body,updated_at,updated_by',
+    ),
+    getFollowUpMasterEnabled(context.db),
+  ])
 
   const defaultTemplates = allTemplates.filter((row) => row.advertiser_id == null)
   const scopedTemplates = selectedAdv
@@ -816,6 +920,7 @@ export async function getFollowUpTemplates(context: RouteContext): Promise<Respo
     : defaultTemplates
 
   return ok({
+    master_enabled: masterEnabled,
     product: { code: product.code, name: product.name },
     event_types: eventTypes.map((row) => ({ id: row.id, code: row.code, name: row.name, kind: row.kind, active: row.active })),
     advertisers: advertisers.filter((a) => a.active !== false).map((a) => ({ id: a.id, code: a.code, name: a.name })),

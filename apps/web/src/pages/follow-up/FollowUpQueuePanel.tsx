@@ -8,6 +8,7 @@ import {
   fetchFollowUpQueue,
   retryFollowUpQueueItem,
   saveFollowUpQueueSettings,
+  setFollowUpMasterToggle,
   type FollowUpQueueOverview,
   type FollowUpQueueProductSummary,
 } from '../../lib/follow-up'
@@ -17,6 +18,7 @@ import { Card, CardHeader } from '../../ui/Card'
 import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { Select, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
+import { FollowUpMasterToggleBanner } from './FollowUpMasterToggleBanner'
 
 function priorityBadge(priority: number, triggerSource?: string) {
   if (priority <= 10) return <Badge tone="success">Prioritas #1 · Paid</Badge>
@@ -36,9 +38,11 @@ function statusBadge(status: string) {
 export function FollowUpQueuePanel({
   scopedProductCode = '',
   isProductLocked = false,
+  canToggleMaster = true,
 }: {
   scopedProductCode?: string
   isProductLocked?: boolean
+  canToggleMaster?: boolean
 }) {
   const toast = useToast()
   const [data, setData] = useState<FollowUpQueueOverview | null>(null)
@@ -155,6 +159,25 @@ export function FollowUpQueuePanel({
     }
   }
 
+  async function handleToggleMaster(nextEnabled: boolean) {
+    if (busyKey) return
+    setBusyKey('master')
+    try {
+      const res = await setFollowUpMasterToggle(nextEnabled)
+      setData((current) => (current ? { ...current, master_enabled: res.master_enabled } : current))
+      toast.show(
+        res.master_enabled
+          ? 'Pengiriman Auto-FU WhatsApp diaktifkan (ON).'
+          : 'Pengiriman Auto-FU WhatsApp dimatikan (OFF).',
+        'success',
+      )
+    } catch (err: unknown) {
+      toast.show(err instanceof ApiError ? err.message : 'Gagal mengubah status Auto-FU.', 'danger')
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   async function handleCancelAllProduct(productCode: string) {
     if (busyKey) return
     setBusyKey(`clear:${productCode}`)
@@ -196,6 +219,13 @@ export function FollowUpQueuePanel({
 
   return (
     <div className="flex flex-col gap-4">
+      <FollowUpMasterToggleBanner
+        enabled={data.master_enabled === true}
+        busy={busyKey === 'master'}
+        disabled={!canToggleMaster}
+        onToggle={(next) => void handleToggleMaster(next)}
+      />
+
       {/* 1. Kontrol Jeda Random-Delay */}
       <Card className="flex flex-col gap-3">
         <CardHeader

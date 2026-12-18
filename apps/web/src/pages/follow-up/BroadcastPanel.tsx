@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   FOLLOW_UP_TEMPLATE_MAX_LENGTH,
-  FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
+  buildFollowUpSampleValues,
   renderFollowUpTemplate,
   type FollowUpTemplateValues,
 } from '@dvflow/shared'
@@ -20,6 +20,7 @@ import { Card, CardHeader } from '../../ui/Card'
 import { ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
+import { FollowUpPlaceholderPicker } from './FollowUpPlaceholderPicker'
 import { cn } from '../../ui/cn'
 
 const PAYMENT_OPTIONS: Array<{ value: BroadcastPaymentStatus; label: string; hint: string }> = [
@@ -126,22 +127,17 @@ export function BroadcastPanel({
   }, [overview?.products, selectedProduct])
 
   const sampleValues = useMemo<FollowUpTemplateValues>(
-    () => ({
-      nama: 'Budi Santoso',
-      order_id: `${selectedProduct || 'MTIX'}-283818331`,
-      produk: selectedProductName,
-      pengiklan: 'Tim CS',
-      jenis: 'Seminar Offline',
-      batch: resolvedBatches[0] || availableBatches[0] || '60',
-      sesi: !allSessions && selectedSessions[0] ? selectedSessions[0] : 'Sesi - 1',
-      kota: city.trim() || 'Jakarta',
-      tanggal: 'Sabtu, 20 Des 2026',
-      jam: '10:00 WIB',
-      lokasi: 'Hotel Aston Jakarta',
-      jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Jakarta',
-      nominal: 'Rp 149.000',
-      link: `${window.location.origin}/access/${selectedProduct || 'MTIX'}/283818331`,
-    }),
+    () =>
+      buildFollowUpSampleValues({
+        order_id: `${selectedProduct || 'MTIX'}-283818331`,
+        produk: selectedProductName,
+        batch: resolvedBatches[0] || availableBatches[0] || '60',
+        sesi: !allSessions && selectedSessions[0] ? selectedSessions[0] : 'Sesi - 1',
+        kota: city.trim() || 'Jakarta',
+        lokasi: `Hotel Aston ${city.trim() || 'Jakarta'}`,
+        jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
+        link: `${window.location.origin}/access/${selectedProduct || 'MTIX'}/283818331`,
+      }),
     [selectedProduct, selectedProductName, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
   )
 
@@ -562,19 +558,7 @@ export function BroadcastPanel({
                 {message.length} / {FOLLOW_UP_TEMPLATE_MAX_LENGTH}
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {FOLLOW_UP_TEMPLATE_PLACEHOLDERS.map((placeholder) => (
-                <button
-                  key={placeholder}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => appendPlaceholder(placeholder)}
-                  className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/15"
-                >
-                  {`{${placeholder}}`}
-                </button>
-              ))}
-            </div>
+            <FollowUpPlaceholderPicker onPick={appendPlaceholder} disabled={busy} tone="pill" />
           </div>
 
           <div className="flex flex-col gap-1.5">

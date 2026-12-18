@@ -3,6 +3,7 @@ import { ok, readJsonObject, readString } from '../http/response'
 import type { RouteContext } from '../router'
 import { requirePermission, requirePermissions } from '../permissions'
 import { decrypt, encrypt, hash } from './crypto'
+import { fetchAndCacheOrderOnlineProfile } from './orderonline-profile'
 
 type Connection = { id: string; name: string; slug: string; active: boolean; api_token_encrypted: string | null; webhook_secret_encrypted: string; webhook_secret_hash: string; last_received_at: string | null; created_at: string }
 const fields = 'id,name,slug,active,api_token_encrypted,webhook_secret_encrypted,webhook_secret_hash,last_received_at,created_at'
@@ -120,9 +121,20 @@ export async function testConnection(context: RouteContext): Promise<Response> {
   const token = await decrypt(row.api_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
   try {
     // Runtime Workers menolak `redirect: 'error'`; biarkan default `follow`.
-    const response = await fetch('https://api.orderonline.id/v1/auth', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ token }) })
+    const apiBase = (context.env.ORDERONLINE_API_BASE ?? 'https://api.orderonline.id/v1').trim().replace(/\/$/, '')
+    const response = await fetch(`${apiBase}/auth`, { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ token }) })
     const body = await response.json() as { error_code?: number; data?: { access_token?: string } }
-    const connected = response.ok && body.error_code === 0 && typeof body.data?.access_token === 'string' && body.data.access_token.length > 0
+    const jwt = typeof body.data?.access_token === 'string' && body.data.access_token.length > 0 ? body.data.access_token : null
+    const connected = response.ok && body.error_code === 0 && jwt !== null
+    if (connected && jwt) {
+      await fetchAndCacheOrderOnlineProfile({
+        db: context.db,
+        connectionId: row.id,
+        apiBase,
+        jwt,
+        nowIso: context.now.toISOString(),
+      })
+    }
     return ok({ connected, message: connected ? 'Token API berhasil terhubung ke OrderOnline.' : 'Token ditolak OrderOnline. Periksa personal access token dan status akun.' })
   } catch { return ok({ connected: false, message: 'OrderOnline belum dapat dihubungi. Coba lagi nanti.' }) }
 }

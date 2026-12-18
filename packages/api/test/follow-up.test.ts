@@ -469,7 +469,9 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     const paidEnqueue = await call(ctx, ctx.admin, 'POST', '/api/orders/KM-1/follow-up/enqueue', { slot: 2 })
     expect(paidEnqueue.status).toBe(201)
 
-    // 3. Jalankan worker cron 1x -> yang terkirim pertama HARUS KM-1 (6281234567890, Paid priority 10), bukan KM-BULK-1!
+    // 3. Aktifkan Master Toggle (default OFF) lalu jalankan worker cron 1x -> yang terkirim pertama HARUS KM-1 (6281234567890, Paid priority 10), bukan KM-BULK-1!
+    expect((await call(ctx, ctx.admin, 'POST', '/api/follow-up/queue/master', { enabled: true })).status).toBe(200)
+
     const cronRes = await ctx.api(
       makeRequest({
         method: 'POST',
@@ -661,7 +663,9 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       broadcast_title: 'Reminder Batch 101 S2',
     })
 
-    // 4. Jalankan cron -> pesan broadcast ter-render personal, random-delay tersimpan, dan order_follow_up_marks TIDAK disentuh.
+    // 4. Aktifkan Master Toggle lalu jalankan cron -> pesan broadcast ter-render personal, random-delay tersimpan, dan order_follow_up_marks TIDAK disentuh.
+    expect((await call(ctx, ctx.admin, 'POST', '/api/follow-up/queue/master', { enabled: true })).status).toBe(200)
+
     const cronRes = await ctx.api(
       makeRequest({
         method: 'POST',
@@ -783,5 +787,167 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       is_active: true,
     })
     expect(badDays.status).toBe(400)
+  })
+
+  it('Master Switch default OFF: worker berhenti cepat (0 Fonnte call), dapat diubah ON/OFF, dan merender seluruh variabel OrderOnline + sesi Kalender Event', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const ctx = await setup()
+    // Seed 1 koneksi OrderOnline dengan cache profil (/v1/profile) & 2 jadwal Sesi 1 vs Sesi 2 di kota/tanggal sama
+    const connId = '33333333-3333-4333-8333-333333333333'
+    ctx.state.orderonlineConnections.push({
+      id: connId,
+      name: 'Toko Utama',
+      slug: 'KM',
+      active: true,
+      oo_username: 'divinationid',
+      oo_bank_accounts: [
+        { bank: 'BCA', account_number: '111222333', account_name: 'PT Divination' },
+        { bank: 'Mandiri', account_number: '444555666', account_name: 'PT Divination' },
+      ],
+    })
+    ctx.state.eventCalendar.push(
+      {
+        id: 'ev-s1',
+        product_code: 'KM',
+        category: 'Seminar',
+        event_date: '2026-12-20',
+        start_time: '09:00:00',
+        time_zone: 'WIB',
+        location: 'Hotel Solo Hall A',
+        city: 'Solo',
+        batch: '100',
+        session_code: 'S1',
+      },
+      {
+        id: 'ev-s2',
+        product_code: 'KM',
+        category: 'Seminar',
+        event_date: '2026-12-20',
+        start_time: '13:30:00',
+        time_zone: 'WIB',
+        location: 'Hotel Solo Hall B',
+        city: 'Solo',
+        batch: '100',
+        session_code: 'S2',
+      },
+    )
+    ctx.state.orders.push({
+      id: 'ord-full-vars',
+      order_id: 'KM-999001',
+      raw_order_id: '999001',
+      connection_id: connId,
+      source: 'orderonline',
+      name: 'Dewi Lengkap',
+      email: 'dewi@example.com',
+      phone: '081299990000',
+      product_code: 'KM',
+      product_name: 'Kuliner Masteri',
+      product_raw: 'KM01SO100 - S2 - Solo',
+      advertiser_code: '01',
+      advertiser_name: 'Zul',
+      event_type: 'Seminar Offline',
+      batch: '100',
+      session: 'S2',
+      city: 'Solo',
+      gross_amount: 199123,
+      app_status: 'Pending',
+      quantity: 2,
+      payment_method: 'instant',
+      payment_identifier: 'bca_va',
+      payment_link_url: 'https://payments.orderonline.id/?uid=u99&sub=s99',
+      source_created_at: '2026-12-18T07:30:00Z',
+      checkout_meta: {
+        product_price: 150000,
+        unique_code: 123,
+        coupon_code: 'VIP50',
+        coupon_discount: 50000,
+        bump_name: 'Ebook Bonus',
+        bump_price: 49000,
+        variation: 'Paket VIP',
+        notes: 'Mohon kursi depan',
+        customer_address: 'Jl. Slamet Riyadi 1',
+        customer_province: 'Jawa Tengah',
+        customer_city: 'Surakarta',
+        customer_district: 'Laweyan',
+        customer_zip: '57141',
+        customer_fields: [{ label: 'Profesi', value: 'Chef' }],
+      },
+    })
+
+    // 1. Default master_enabled adalah false pada GET /api/follow-up/queue & GET /api/follow-up-templates
+    const queueInit = await readBody<{ ok: true; data: { master_enabled: boolean } }>(
+      await call(ctx, ctx.admin, 'GET', '/api/follow-up/queue'),
+    )
+    expect(queueInit.data.master_enabled).toBe(false)
+
+    const tplInit = await readBody<{ ok: true; data: { master_enabled: boolean } }>(
+      await call(ctx, ctx.admin, 'GET', '/api/follow-up-templates?product=KM'),
+    )
+    expect(tplInit.data.master_enabled).toBe(false)
+
+    // 2. Enqueue 1 job, tapi karena Master Toggle OFF -> worker berhenti cepat (0 Fonnte call)
+    expect((await call(ctx, ctx.admin, 'POST', '/api/orders/KM-999001/follow-up/enqueue', { slot: 1 })).status).toBe(201)
+    const cronOff = await readBody<{ ok: true; data: { processed: number; master_enabled: boolean } }>(
+      await ctx.api(
+        makeRequest({
+          method: 'POST',
+          path: '/api/internal/follow-up-queue/run',
+          headers: { 'x-wa-cron-secret': 'test-cron-secret' },
+        }),
+      ),
+    )
+    expect(cronOff.data.processed).toBe(0)
+    expect(cronOff.data.master_enabled).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // 3. Toggle ON -> tercermin di GET /api/follow-up/queue & GET /api/follow-up-templates
+    const toggleOn = await call(ctx, ctx.admin, 'POST', '/api/follow-up/queue/master', { enabled: true })
+    expect(toggleOn.status).toBe(200)
+    const queueOn = await readBody<{ ok: true; data: { master_enabled: boolean } }>(
+      await call(ctx, ctx.admin, 'GET', '/api/follow-up/queue'),
+    )
+    expect(queueOn.data.master_enabled).toBe(true)
+
+    // 4. GET /api/orders/:orderId/follow-up mengembalikan template_values lengkap + cocok tepat Sesi 2 (Hall B 13:30 WIB)
+    const orderCtx = await readBody<{
+      ok: true
+      data: { template_values: Record<string, string>; order: { location: string; time_label: string } }
+    }>(await call(ctx, ctx.admin, 'GET', '/api/orders/KM-999001/follow-up'))
+
+    expect(orderCtx.data.order.location).toBe('Hotel Solo Hall B')
+    expect(orderCtx.data.order.time_label).toBe('13:30 WIB')
+    expect(orderCtx.data.template_values).toMatchObject({
+      nama: 'Dewi Lengkap',
+      email: 'dewi@example.com',
+      order_id: 'KM-999001',
+      order_id_asli: '999001',
+      tanggal_order: '18 Des 2026, 14:30 WIB',
+      qty: '2',
+      harga_produk: 'Rp 150.000',
+      bump: 'Ebook Bonus — Rp 49.000',
+      bump_nama: 'Ebook Bonus',
+      bump_harga: 'Rp 49.000',
+      variasi: 'Paket VIP',
+      catatan: 'Mohon kursi depan',
+      alamat: 'Jl. Slamet Riyadi 1',
+      provinsi: 'Jawa Tengah',
+      kota_peserta: 'Surakarta',
+      kecamatan: 'Laweyan',
+      kode_pos: '57141',
+      custom_field: 'Profesi: Chef',
+      sesi: 'Sesi - 2',
+      jam: '13:30 WIB',
+      lokasi: 'Hotel Solo Hall B',
+      kode_unik: '123',
+      kupon: 'VIP50',
+      diskon_kupon: 'Rp 50.000',
+      metode_bayar: 'E-Payment',
+      channel_bayar: 'BCA VA',
+      e_payment_link: 'https://payments.orderonline.id/?uid=u99&sub=s99',
+      payment_link: 'https://divinationid.orderonline.id/payment-confirmation?order_id=999001',
+      bank_accounts: 'BCA — 111222333 a.n. PT Divination\nMandiri — 444555666 a.n. PT Divination',
+    })
   })
 })

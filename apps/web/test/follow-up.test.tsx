@@ -792,4 +792,63 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
       }),
     )
   })
+
+  it('menampilkan Master Switch ON/OFF dan 3 grup chip placeholder + live preview variabel OrderOnline', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (path === '/api/follow-up/queue/master' && options?.method === 'POST') {
+        const body = options.body as { enabled: boolean }
+        return { master_enabled: body.enabled }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          master_enabled: false,
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-so', code: 'SO', name: 'Seminar Offline', kind: 'seminar', active: true }],
+          templates: [
+            {
+              event_type_id: 'et-so',
+              slot: 1,
+              body: 'Halo {nama}, bayar {e_payment_link} / {bank_accounts}',
+              updated_at: '2026-12-18T01:00:00.000Z',
+            },
+          ],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          master_enabled: false,
+          products: [{ code: 'MTIX', name: 'Master Tiktok Indonesia' }],
+          summary_by_product: [],
+          auto_rules: [],
+          items: [],
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+
+    // Master Switch default OFF tampil di atas Tab Template & Jadwal
+    expect(await screen.findByText('Pengiriman Auto-FU WhatsApp')).toBeDefined()
+    expect(screen.getByText('OFF · Nonaktif')).toBeDefined()
+
+    // 3 grup placeholder + live preview berisi sampel e_payment_link & bank_accounts
+    expect(await screen.findByText('Peserta & Order')).toBeDefined()
+    expect(screen.getByText('Acara & Jadwal')).toBeDefined()
+    expect(screen.getByText('Pembayaran & Link')).toBeDefined()
+    expect(screen.getByRole('button', { name: '{e_payment_link}' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '{bank_accounts}' })).toBeDefined()
+    expect(await screen.findByText(/payments\.orderonline\.id/)).toBeDefined()
+
+    // Klik Aktifkan Auto-FU (ON) -> memanggil POST /api/follow-up/queue/master
+    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan Auto-FU (ON)' }))
+    await waitFor(() => {
+      expect(authorizedRequest).toHaveBeenCalledWith(
+        '/api/follow-up/queue/master',
+        expect.objectContaining({ method: 'POST', body: { enabled: true } }),
+      )
+    })
+    expect(await screen.findByText('ON · Aktif')).toBeDefined()
+  })
 })

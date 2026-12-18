@@ -9,6 +9,8 @@ export type EventTimeZone = (typeof EVENT_TIME_ZONES)[number]
 
 export type CalendarProduct = { code: string; name: string }
 
+export type CalendarSession = { code: string; name: string }
+
 export type CalendarEvent = {
   id: string
   product_code: string
@@ -22,6 +24,10 @@ export type CalendarEvent = {
   location: string
   /** A82: kota opsional; diisi manual atau oleh Citta. */
   city: string | null
+  /** Opsional: nomor batch untuk pencocokan jadwal Follow-Up otomatis. */
+  batch?: string | null
+  /** Opsional: kode sesi (mis. S1, S2) untuk membedakan jadwal sesi di kota/tanggal sama. */
+  session_code?: string | null
   source?: 'manual' | 'ai'
   created_at: string
   updated_at: string
@@ -30,6 +36,7 @@ export type CalendarEvent = {
 export type EventCalendarPage = {
   events: CalendarEvent[]
   products: CalendarProduct[]
+  sessions?: CalendarSession[]
 }
 
 export type SaveEventInput = {
@@ -40,6 +47,8 @@ export type SaveEventInput = {
   time_zone: EventTimeZone
   location: string
   city?: string
+  batch?: string
+  session_code?: string
 }
 
 export async function fetchEventCalendar(from: string, to: string): Promise<EventCalendarPage> {

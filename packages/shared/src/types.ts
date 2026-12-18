@@ -202,6 +202,39 @@ export const ATTENDANCE_SOURCE_BY_TYPE: Record<AttendanceType, AttendanceSource>
   seminar: 'seminar_qr',
 }
 
+export type OrderCheckoutCustomField = {
+  label: string
+  value: string
+}
+
+export type OrderCheckoutMeta = {
+  oo_user_id?: string | null
+  oo_submission_id?: string | null
+  product_price?: number | null
+  unique_code?: number | null
+  unique_code_type?: string | null
+  coupon_code?: string | null
+  coupon_discount?: number | null
+  bump_name?: string | null
+  bump_price?: number | null
+  variation?: string | null
+  notes?: string | null
+  customer_address?: string | null
+  customer_province?: string | null
+  customer_city?: string | null
+  customer_district?: string | null
+  customer_zip?: string | null
+  customer_fields?: OrderCheckoutCustomField[] | null
+  payment_channels?: string[] | null
+  payment_type?: string | null
+}
+
+export type OrderOnlineBankAccount = {
+  bank: string
+  account_number: string
+  account_name: string
+}
+
 /**
  * Objek kanonik webhook (03-WORKER-API-CONTRACT §2).
  *
@@ -219,6 +252,8 @@ export type CanonicalOrderWebhook = {
   paymentMethod?: string | null
   paymentProvider?: string | null
   paymentIdentifier?: string | null
+  paymentLinkUrl?: string | null
+  checkoutMeta?: OrderCheckoutMeta | null
   grossAmount: number
   /** Jumlah tiket (CO Form `customer_data.quantity`, A19); null = tidak disebut. */
   quantity?: number | null

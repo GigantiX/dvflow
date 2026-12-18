@@ -1,4 +1,4 @@
-import { normalizeCode } from '@dvflow/shared'
+import { normalizeBatch, normalizeCode } from '@dvflow/shared'
 import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import type { RouteContext } from '../router'
@@ -7,9 +7,9 @@ import { requirePermission } from '../permissions'
 /**
  * Kalender Event (A79).
  *
- * Jadwal Seminar / Webinar / Workshop per produk. Field yang disimpan hanya
- * produk, jenis acara, tanggal, jam mulai, dan lokasi/platform. Tabel tertutup
- * untuk browser; baca dan tulis lewat Worker.
+ * Jadwal Seminar / Webinar / Workshop per produk. Field yang disimpan mencakup
+ * produk, jenis acara, tanggal, jam mulai, lokasi/platform, serta opsional kota,
+ * batch, dan sesi. Tabel tertutup untuk browser; baca dan tulis lewat Worker.
  */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -19,6 +19,9 @@ const TIME_ZONES = ['WIB', 'WITA', 'WIT'] as const
 type EventTimeZone = (typeof TIME_ZONES)[number]
 const MAX_LOCATION = 200
 const MAX_CITY = 80
+// Selaras constraint shared-DB `dvflow.pages.dev`: batch <= 32 char, session_code `^[A-Z0-9]{1,10}$`.
+const MAX_BATCH = 32
+const SESSION_CODE_PATTERN = /^[A-Z0-9]{1,10}$/
 const MAX_RANGE_DAYS = 400
 
 type EventRow = {
@@ -30,6 +33,8 @@ type EventRow = {
   time_zone?: EventTimeZone
   location: string
   city: string | null
+  batch?: string | null
+  session_code?: string | null
   source: string
   ai_draft_id: string | null
   created_by: string | null
@@ -64,13 +69,14 @@ export async function listEventCalendar(context: RouteContext): Promise<Response
   else if (from !== '') query['event_date'] = `gte.${from}`
   else if (to !== '') query['event_date'] = `lte.${to}`
 
-  const [rows, products] = await Promise.all([
+  const [rows, products, sessions] = await Promise.all([
     context.db.selectRows<EventRow>(
       'event_calendar',
       query,
-      'id,product_code,category,event_date,start_time,time_zone,location,city,source,ai_draft_id,created_by,updated_by,created_at,updated_at',
+      'id,product_code,category,event_date,start_time,time_zone,location,city,batch,session_code,source,ai_draft_id,created_by,updated_by,created_at,updated_at',
     ),
     context.db.selectRows<ProductRow>('products', { active: 'is.true', order: 'code.asc' }, 'code,name'),
+    context.db.selectRows<{ code: string; name: string }>('sessions_config', { active: 'is.true', order: 'code.asc' }, 'code,name'),
   ])
 
   const productNames = new Map(products.map((product) => [product.code.toUpperCase(), product.name]))
@@ -78,9 +84,12 @@ export async function listEventCalendar(context: RouteContext): Promise<Response
     events: rows.map((row) => ({
       ...row,
       time_zone: row.time_zone ?? 'WIB',
+      batch: row.batch ?? null,
+      session_code: row.session_code ?? null,
       product_name: productNames.get(row.product_code.toUpperCase()) ?? row.product_code,
     })),
     products,
+    sessions,
   })
 }
 
@@ -98,13 +107,26 @@ export async function createEventCalendar(context: RouteContext): Promise<Respon
       time_zone: input.timeZone,
       location: input.location,
       city: input.city,
+      batch: input.batch,
+      session_code: input.sessionCode,
       source: 'manual',
       created_by: actor.id,
       updated_by: actor.id,
     },
     '*',
   )
-  return ok({ event: { ...created, time_zone: created.time_zone ?? input.timeZone, product_name: input.productName } }, { status: 201 })
+  return ok(
+    {
+      event: {
+        ...created,
+        time_zone: created.time_zone ?? input.timeZone,
+        batch: created.batch ?? input.batch,
+        session_code: created.session_code ?? input.sessionCode,
+        product_name: input.productName,
+      },
+    },
+    { status: 201 },
+  )
 }
 
 /** PATCH /api/event-calendar/:id */
@@ -124,6 +146,8 @@ export async function updateEventCalendar(context: RouteContext): Promise<Respon
       time_zone: input.timeZone,
       location: input.location,
       city: input.city,
+      batch: input.batch,
+      session_code: input.sessionCode,
       updated_by: context.claims?.sub ?? null,
     },
   )
@@ -148,6 +172,8 @@ async function readEventInput(context: RouteContext): Promise<{
   timeZone: EventTimeZone
   location: string
   city: string | null
+  batch: string | null
+  sessionCode: string | null
 }> {
   const body = await readJsonObject(context.request)
   const productCode = (readString(body, 'product_code') ?? '').trim()
@@ -157,6 +183,8 @@ async function readEventInput(context: RouteContext): Promise<{
   const timeZoneRaw = (readString(body, 'time_zone') ?? '').trim().toUpperCase()
   const location = (readString(body, 'location') ?? '').trim()
   const cityRaw = (readString(body, 'city') ?? '').trim()
+  const batchRaw = (readString(body, 'batch') ?? '').trim()
+  const sessionRaw = (readString(body, 'session_code') ?? '').trim()
 
   if (productCode === '') throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Pilih produk terlebih dahulu.')
   if (!(CATEGORIES as readonly string[]).includes(category)) {
@@ -174,11 +202,20 @@ async function readEventInput(context: RouteContext): Promise<{
   if (cityRaw.length > MAX_CITY) {
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kota terlalu panjang (maks 80 karakter).')
   }
+  if (batchRaw.length > MAX_BATCH) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Batch terlalu panjang (maks 32 karakter).')
+  }
 
   const code = normalizeCode(productCode) ?? ''
   const products = await context.db.selectRows<ProductRow>('products', { code: `eq.${code}` }, 'code,name')
   const product = products[0]
   if (product === undefined) throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Produk tidak dikenal.')
+
+  const normalizedBatch = batchRaw === '' ? null : (normalizeBatch(batchRaw) || batchRaw)
+  const normalizedSession = sessionRaw === '' ? null : (normalizeCode(sessionRaw) ?? '').replace(/\s+/g, '')
+  if (normalizedSession !== null && !SESSION_CODE_PATTERN.test(normalizedSession)) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Kode sesi hanya huruf/angka tanpa spasi (maks 10), mis. S1.')
+  }
 
   return {
     productCode: product.code,
@@ -190,6 +227,8 @@ async function readEventInput(context: RouteContext): Promise<{
     timeZone,
     location,
     city: cityRaw === '' ? null : cityRaw,
+    batch: normalizedBatch,
+    sessionCode: normalizedSession,
   }
 }
 

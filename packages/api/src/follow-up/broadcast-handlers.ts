@@ -8,32 +8,15 @@ import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import { allowsOrder, assertProductAccess, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
-import { buildRenderedFollowUpForOrder } from './handlers'
+import {
+  FOLLOW_UP_ORDER_SELECT,
+  buildRenderedFollowUpForOrder,
+  type FollowUpOrderRow,
+} from './handlers'
 
-type BroadcastOrderRow = {
-  order_id: string
-  source: string | null
-  name: string | null
-  phone: string | null
-  product_code: string | null
-  product_name: string | null
-  product_raw: string | null
-  advertiser_code: string | null
-  advertiser_name: string | null
-  event_type: string | null
-  batch: string | null
-  session: string | null
-  city: string | null
-  effective_batch?: string | null
-  effective_session?: string | null
-  effective_city?: string | null
-  gross_amount?: number | string | null
-  app_status?: string | null
-  quantity: number
-}
+type BroadcastOrderRow = FollowUpOrderRow
 
-const ORDER_SELECT =
-  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity'
+const ORDER_SELECT = FOLLOW_UP_ORDER_SELECT
 
 type PaymentStatusFilter = 'paid' | 'unpaid' | 'both'
 

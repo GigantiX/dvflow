@@ -43,6 +43,7 @@ import {
   runFollowUpQueue,
   saveFollowUpAutoRules,
   saveFollowUpQueueSettings,
+  setFollowUpMasterToggle,
 } from './follow-up/queue-handlers'
 import {
   activateAdSpendCard,
@@ -218,6 +219,7 @@ export const ROUTES: Route[] = [
   { method: 'DELETE', path: '/api/follow-up/devices/:id', handler: deleteFollowUpDevice, auth: 'access' },
   // Priority Queue Follow-Up per Produk, Auto-Rules, & FU Massal (statis sebelum :id — A15).
   { method: 'GET', path: '/api/follow-up/queue', handler: getFollowUpQueueOverview, auth: 'access' },
+  { method: 'POST', path: '/api/follow-up/queue/master', handler: setFollowUpMasterToggle, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up/queue/settings', handler: saveFollowUpQueueSettings, auth: 'access' },
   { method: 'PUT', path: '/api/follow-up/auto-rules', handler: saveFollowUpAutoRules, auth: 'access' },
   { method: 'POST', path: '/api/follow-up/broadcast', handler: broadcastEnqueueFollowUp, auth: 'access' },

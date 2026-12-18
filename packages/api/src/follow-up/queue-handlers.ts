@@ -16,7 +16,14 @@ import { allowsOrder, assertOrderAccess, assertProductAccess, productAccess, req
 import type { RouteContext } from '../router'
 import { sendWhatsAppMessage } from '../wa-bot/fonnte'
 import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
-import { buildRenderedFollowUpForOrder } from './handlers'
+import {
+  FOLLOW_UP_ORDER_SELECT,
+  buildRenderedFollowUpForOrder,
+  type FollowUpOrderRow,
+} from './handlers'
+import { getFollowUpMasterEnabled, setFollowUpMasterToggle } from './master-toggle'
+
+export { setFollowUpMasterToggle }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DEFAULT_MIN_DELAY_SEC = 15
@@ -76,32 +83,11 @@ type QueueItemRow = {
   updated_at: string
 }
 
-type OrderRow = {
-  order_id: string
-  source: string | null
-  name: string | null
-  phone: string | null
-  product_code: string | null
-  product_name: string | null
-  product_raw: string | null
-  advertiser_code: string | null
-  advertiser_name: string | null
-  event_type: string | null
-  batch: string | null
-  session: string | null
-  city: string | null
-  effective_batch?: string | null
-  effective_session?: string | null
-  effective_city?: string | null
-  gross_amount?: number | string | null
-  app_status?: string | null
-  quantity: number
-}
+type OrderRow = FollowUpOrderRow
 
 const QUEUE_SELECT =
   'id,product_code,order_id,slot,priority,trigger_source,broadcast_id,broadcast_title,expected_order_status,custom_message,status,scheduled_at,attempts,claimed_at,sent_at,device_id,fonnte_message_id,last_error,created_by,created_by_name,created_at,updated_at'
-const ORDER_SELECT =
-  'order_id,source,name,phone,product_code,product_name,product_raw,advertiser_code,advertiser_name,event_type,batch,session,city,effective_batch,effective_session,effective_city,gross_amount,app_status,quantity'
+const ORDER_SELECT = FOLLOW_UP_ORDER_SELECT
 
 function randomDelaySeconds(minSec: number, maxSec: number): number {
   const low = Math.max(3, Math.round(minSec))
@@ -136,7 +122,7 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
   const productFilter = normalizeCode((context.url.searchParams.get('product') ?? '').trim())
   const statusFilter = (context.url.searchParams.get('status') ?? '').trim()
 
-  const [products, sessionsRows, settingsRows, rulesRows, queueRows] = await Promise.all([
+  const [products, sessionsRows, settingsRows, rulesRows, queueRows, masterEnabled] = await Promise.all([
     context.db.selectRows<{ id: string; code: string; name: string; active: boolean }>(
       'products',
       { order: 'code.asc' },
@@ -162,6 +148,7 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
       { order: 'priority.asc,scheduled_at.asc,created_at.desc', limit: '500' },
       QUEUE_SELECT,
     ),
+    getFollowUpMasterEnabled(context.db),
   ])
 
   const allowedSet = access.all ? null : new Set(access.codes.map((c) => normalizeCode(c)))
@@ -286,6 +273,7 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
   }
 
   return ok({
+    master_enabled: masterEnabled,
     products: visibleProducts.map((p) => ({ code: p.code, name: p.name })),
     sessions: productSessions,
     batches: availableBatches,
@@ -670,6 +658,12 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
   const providedSecret = (context.request.headers.get('x-wa-cron-secret') ?? '').trim()
   if (expectedSecret === '' || !constantTimeEqual(expectedSecret, providedSecret)) {
     throw new ApiFailure('RESOURCE_NOT_FOUND')
+  }
+
+  // Master Switch: bila OFF (default), berhenti cepat tanpa memanggil Fonnte atau mengklaim antrean.
+  const masterEnabled = await getFollowUpMasterEnabled(context.db)
+  if (!masterEnabled) {
+    return ok({ processed: 0, sent: 0, failed: 0, cancelled: 0, master_enabled: false })
   }
 
   const startedAtMs = Date.now()

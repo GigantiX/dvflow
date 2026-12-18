@@ -56,13 +56,34 @@ describe('OrderOnline connections', () => {
     context.params = { id: String(rows[0]!.id) }
     body({ name: 'Updated', api_token: '', active: true }); await saveConnection(context)
     expect(rows[0]!.api_token_encrypted).toBe(encrypted)
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error_code: 0, data: { access_token: 'upstream-secret' } })))
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/profile')) {
+        return new Response(
+          JSON.stringify({
+            error_code: 0,
+            data: {
+              username: 'divinationstore',
+              bank_accounts: [
+                { bank: 'BCA', account_number: '1234567890', account_name: 'PT Divination' },
+              ],
+            },
+          }),
+        )
+      }
+      return new Response(JSON.stringify({ error_code: 0, data: { access_token: 'upstream-secret' } }))
+    })
     vi.stubGlobal('fetch', fetchMock)
     const response = await (await testConnection(context)).text()
     expect(response).toContain('"connected":true')
     expect(response).not.toContain('upstream-secret')
     expect(fetchMock.mock.calls[0]![0]).toBe('https://api.orderonline.id/v1/auth')
-    expect(fetchMock.mock.calls[0]![1].body).toBe(JSON.stringify({ token: 'private-token' }))
+    expect(fetchMock.mock.calls[0]![1]?.body).toBe(JSON.stringify({ token: 'private-token' }))
+    expect(rows[0]!.oo_username).toBe('divinationstore')
+    expect(rows[0]!.oo_bank_accounts).toEqual([
+      { bank: 'BCA', account_number: '1234567890', account_name: 'PT Divination' },
+    ])
+    expect(typeof rows[0]!.oo_profile_synced_at).toBe('string')
     fetchMock.mockResolvedValue(new Response('{}', { status: 401 }))
     expect((await (await testConnection(context)).json()).data.connected).toBe(false)
   })

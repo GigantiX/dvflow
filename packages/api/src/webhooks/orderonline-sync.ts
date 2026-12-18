@@ -8,6 +8,11 @@ import type { Env } from '../env'
 import { ApiFailure } from '../http/errors'
 import { ok } from '../http/response'
 import { decrypt, encrypt } from '../integrations/crypto'
+import {
+  extractOrderOnlineProfile,
+  saveOrderOnlineProfileCache,
+  shouldSyncOrderOnlineProfile,
+} from '../integrations/orderonline-profile'
 import { requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
 import { adaptOrderOnlineApiOrder, toIsoTimestamp } from './adapter'
@@ -71,6 +76,7 @@ type ConnectionRow = {
   api_token_encrypted: string | null
   last_received_at: string | null
   created_at: string
+  oo_profile_synced_at?: string | null
 }
 
 type SyncStateRow = {
@@ -400,6 +406,17 @@ async function syncSingleConnection(
     return res
   }
 
+  // Cache profil toko (/v1/profile: oo_username + oo_bank_accounts) maksimal 1x per 24 jam (best-effort).
+  if (shouldSyncOrderOnlineProfile(conn.oo_profile_synced_at, nowMs)) {
+    const profileRes = await authedGet<unknown>('/profile')
+    if (profileRes.ok) {
+      const profile = extractOrderOnlineProfile(profileRes.data)
+      if (profile.username !== null || profile.bankAccounts.length > 0) {
+        await saveOrderOnlineProfileCache(db, conn.id, profile, nowIso)
+      }
+    }
+  }
+
   // Jika permintaan manual menyertakan rawOrderId spesifik, langsung tarik 1 order tsb.
   if (typeof targetOrderId === 'string' && targetOrderId.trim() !== '') {
     const rawId = extractRawOrderId({ order_id: targetOrderId.trim(), raw_order_id: null, created_at: nowIso }, conn.slug)
@@ -630,7 +647,7 @@ export async function runOrderOnlineSyncBatch(
     db.selectRows<ConnectionRow>(
       'orderonline_connections',
       { active: 'is.true', order: 'created_at.asc,id.asc', limit: '500' },
-      'id,name,slug,active,api_token_encrypted,last_received_at,created_at',
+      'id,name,slug,active,api_token_encrypted,last_received_at,created_at,oo_profile_synced_at',
     ),
     db.selectRows<SyncStateRow>(
       'orderonline_sync_state',

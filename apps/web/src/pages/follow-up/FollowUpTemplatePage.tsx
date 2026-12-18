@@ -4,7 +4,7 @@ import {
   FOLLOW_UP_DEFAULT_SEND_TIME,
   FOLLOW_UP_SCHEDULED_SLOTS,
   FOLLOW_UP_SLOTS,
-  FOLLOW_UP_TEMPLATE_PLACEHOLDERS,
+  buildFollowUpSampleValues,
   formatFollowUpSlotLabel,
   normalizeFollowUpSendTime,
   renderFollowUpTemplate,
@@ -18,6 +18,7 @@ import {
   fetchFollowUpTemplates,
   saveFollowUpAutoRule,
   saveFollowUpTemplates,
+  setFollowUpMasterToggle,
   type FollowUpAutoRuleItem,
   type FollowUpTemplateMatrix,
 } from '../../lib/follow-up'
@@ -30,9 +31,10 @@ import { Card, CardHeader } from '../../ui/Card'
 import { ErrorState } from '../../ui/Feedback'
 import { FieldLabel, Select } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
-import { cn } from '../../ui/cn'
 import { BroadcastPanel } from './BroadcastPanel'
 import { FonnteDevicePanel } from './FonnteDevicePanel'
+import { FollowUpMasterToggleBanner } from './FollowUpMasterToggleBanner'
+import { FollowUpPlaceholderPicker } from './FollowUpPlaceholderPicker'
 import { FollowUpQueuePanel } from './FollowUpQueuePanel'
 import { defaultRuleDraftForSlot, FollowUpSlotCard, type FollowUpRuleDraft } from './FollowUpSlotCard'
 
@@ -102,6 +104,8 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   const [previewSlot, setPreviewSlot] = useState<number>(1)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [masterEnabled, setMasterEnabled] = useState(false)
+  const [togglingMaster, setTogglingMaster] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -136,6 +140,9 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
       .then((result) => {
         if (cancelled) return
         setMatrix(result)
+        if (typeof result.master_enabled === 'boolean') {
+          setMasterEnabled(result.master_enabled)
+        }
         if (result.locked_advertiser_code && advertiserCode !== result.locked_advertiser_code) {
           setAdvertiserCode(result.locked_advertiser_code)
         }
@@ -162,6 +169,9 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     fetchFollowUpQueue({ product: productCode })
       .then((res) => {
         if (cancelled) return
+        if (typeof res?.master_enabled === 'boolean') {
+          setMasterEnabled(res.master_enabled)
+        }
         const bySlot = new Map<number, FollowUpAutoRuleItem>()
         for (const r of res?.auto_rules ?? []) {
           if (r.product_code.toUpperCase() === productCode.toUpperCase()) {
@@ -221,22 +231,13 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   }, [activeAdvCode, matrix?.advertisers])
 
   const sampleValues = useMemo<FollowUpTemplateValues>(
-    () => ({
-      nama: 'Budi Santoso',
-      order_id: 'MTIX-283818331',
-      produk: matrix?.product.name ?? 'Nama Produk',
-      pengiklan: selectedAdvName,
-      jenis: selectedEventType?.name ?? 'Jenis Acara',
-      batch: '60',
-      sesi: 'S1',
-      kota: 'Tegal',
-      tanggal: 'Sabtu, 20 Des 2026',
-      jam: '10:00 WIB',
-      lokasi: 'Hotel Aston Tegal',
-      jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal',
-      nominal: 'Rp 149.000',
-      link: `${window.location.origin}/access/MTIX/283818331`,
-    }),
+    () =>
+      buildFollowUpSampleValues({
+        produk: matrix?.product.name ?? 'Nama Produk',
+        pengiklan: selectedAdvName,
+        jenis: selectedEventType?.name ?? 'Jenis Acara',
+        link: `${window.location.origin}/access/MTIX/283818331`,
+      }),
     [matrix?.product.name, selectedAdvName, selectedEventType?.name],
   )
 
@@ -299,6 +300,25 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
       next.add(slot)
       return next
     })
+  }
+
+  async function handleToggleMaster(nextEnabled: boolean): Promise<void> {
+    if (togglingMaster) return
+    setTogglingMaster(true)
+    try {
+      const res = await setFollowUpMasterToggle(nextEnabled)
+      setMasterEnabled(res.master_enabled)
+      toast.show(
+        res.master_enabled
+          ? 'Pengiriman Auto-FU WhatsApp diaktifkan (ON).'
+          : 'Pengiriman Auto-FU WhatsApp dimatikan (OFF).',
+        'success',
+      )
+    } catch (failure) {
+      toast.show(failure instanceof ApiError ? failure.message : 'Gagal mengubah status Auto-FU.', 'danger')
+    } finally {
+      setTogglingMaster(false)
+    }
   }
 
   async function save(): Promise<void> {
@@ -411,9 +431,17 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
         <FollowUpQueuePanel
           scopedProductCode={isProductLocked ? scopedProductCode : ''}
           isProductLocked={isProductLocked}
+          canToggleMaster={!lockedAdvCode}
         />
       ) : (
         <>
+          <FollowUpMasterToggleBanner
+            enabled={masterEnabled}
+            busy={togglingMaster}
+            disabled={Boolean(lockedAdvCode)}
+            onToggle={(next) => void handleToggleMaster(next)}
+          />
+
           <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
             <Select
               id="follow-up-produk"
@@ -536,27 +564,15 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `${formatFollowUpSlotLabel(previewSlot)} masih kosong.`}
                 </pre>
                 <div className="mt-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
                     Klik Placeholder untuk Sisipkan ke {formatFollowUpSlotLabel(previewSlot)}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {FOLLOW_UP_TEMPLATE_PLACEHOLDERS.map((name) => (
-                      <button
-                        key={name}
-                        type="button"
-                        onClick={() => appendPlaceholder(name)}
-                        className={cn(
-                          'rounded-sm border border-line bg-soft px-2 py-0.5 font-mono text-[11px] text-ink-soft hover:border-primary hover:text-primary',
-                        )}
-                      >
-                        {`{${name}}`}
-                      </button>
-                    ))}
-                  </div>
+                  <FollowUpPlaceholderPicker onPick={appendPlaceholder} disabled={saving} />
                   <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
                     <strong>{'{sesi}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
                     <strong>{'{tanggal}'}</strong>, <strong>{'{jam}'}</strong>, <strong>{'{lokasi}'}</strong>, dan{' '}
                     <strong>{'{jadwal}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).
+                    Placeholder yang tidak ada pada order otomatis dikosongkan tanpa error.
                   </p>
                 </div>
               </Card>

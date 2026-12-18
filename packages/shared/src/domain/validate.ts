@@ -9,7 +9,7 @@
 import { MAX_TEXT_LENGTH, PASSWORD_MIN_LENGTH } from './constants'
 import { roundMoney } from './tax'
 import { isValidCodeFormat, toTrimmedOrNull } from './text'
-import type { CanonicalOrderWebhook } from '../types'
+import type { CanonicalOrderWebhook, OrderCheckoutMeta } from '../types'
 
 export const INVALID_PAYLOAD = 'INVALID_PAYLOAD'
 
@@ -154,6 +154,21 @@ export function validateCanonicalOrderWebhook(input: unknown): CanonicalValidati
   const sourceUpdatedAt = readOptionalTimestamp(input, 'sourceUpdatedAt', 'Waktu diubah sumber')
   if (!sourceUpdatedAt.ok) return sourceUpdatedAt
 
+  const paymentLinkUrl = readOptionalText(input, 'paymentLinkUrl', 1000, 'Link e-payment')
+  if (!paymentLinkUrl.ok) return paymentLinkUrl
+
+  const rawCheckoutMeta = input['checkoutMeta']
+  let checkoutMeta: OrderCheckoutMeta | null | undefined = undefined
+  if (rawCheckoutMeta !== undefined) {
+    if (rawCheckoutMeta === null) {
+      checkoutMeta = null
+    } else if (isPlainObject(rawCheckoutMeta)) {
+      checkoutMeta = rawCheckoutMeta as OrderCheckoutMeta
+    } else {
+      return fail('Metadata checkout harus berupa objek.')
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -166,6 +181,8 @@ export function validateCanonicalOrderWebhook(input: unknown): CanonicalValidati
       paymentMethod: paymentMethod.value,
       paymentProvider: paymentProvider.value,
       paymentIdentifier: paymentIdentifier.value,
+      ...(input['paymentLinkUrl'] !== undefined ? { paymentLinkUrl: paymentLinkUrl.value } : {}),
+      ...(checkoutMeta !== undefined ? { checkoutMeta } : {}),
       grossAmount: roundMoney(grossRaw),
       quantity,
       sourceCreatedAt: sourceCreatedAt.value,

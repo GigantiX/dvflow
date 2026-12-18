@@ -1,8 +1,9 @@
 # Cron Worker Divination (`divination-wa-cron`).
 #
 # Masa transisi shared-DB & prioritas sync order/QR:
-#   - WA Admin Bot, Citta AI, & FU Queue ditahan dulu (`RUN_WA_ADMIN_BOT = "false"`,
-#     `RUN_FU_QUEUE = "false"`).
+#   - WA Admin Bot & Citta AI masih berjalan di `dvflow` lama (`RUN_WA_ADMIN_BOT = "false"`).
+#   - Priority Queue Follow-Up diaktifkan (`RUN_FU_QUEUE = "true"`, tetap aman karena
+#     Master Switch `follow_up_master_enabled` di DB default `false`/OFF sampai cutover).
 #   - Backup sync OrderOnline REST API tiap 12 jam (00:00 & 12:00 WIB) aktif (`RUN_ORDERONLINE_SYNC = "true"`).
 #
 # Deploy:
@@ -18,5 +19,5 @@ crons = ["* * * * *"]
 [vars]
 APP_BASE_URL = "https://divination.my.id"
 RUN_WA_ADMIN_BOT = "false"
-RUN_FU_QUEUE = "false"
+RUN_FU_QUEUE = "true"
 RUN_ORDERONLINE_SYNC = "true"

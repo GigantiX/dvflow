@@ -93,6 +93,8 @@ describe('A79: Kalender Event', () => {
     fireEvent.change(screen.getByLabelText('Jam Mulai'), { target: { value: '09:30' } })
     fireEvent.change(screen.getByLabelText('Zona Waktu'), { target: { value: 'WIT' } })
     fireEvent.change(screen.getByLabelText('Lokasi / Platform'), { target: { value: 'Hotel Solo' } })
+    fireEvent.change(screen.getByLabelText('Batch (opsional)'), { target: { value: '60' } })
+    fireEvent.change(screen.getByLabelText('Sesi (opsional)'), { target: { value: 'S1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }))
 
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/event-calendar', expect.objectContaining({
@@ -104,6 +106,8 @@ describe('A79: Kalender Event', () => {
         start_time: '09:30',
         time_zone: 'WIT',
         location: 'Hotel Solo',
+        batch: '60',
+        session_code: 'S1',
       },
     })))
   })

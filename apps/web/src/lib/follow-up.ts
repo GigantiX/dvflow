@@ -1,3 +1,4 @@
+import type { FollowUpTemplateValues } from '@dvflow/shared'
 import { authorizedRequest } from './session'
 
 /**
@@ -5,7 +6,9 @@ import { authorizedRequest } from './session'
  */
 export type FollowUpOrderInfo = {
   order_id: string
+  raw_order_id?: string | null
   name: string | null
+  email?: string | null
   phone: string | null
   phone_wa: string | null
   product_code: string | null
@@ -47,6 +50,7 @@ export type FollowUpContextDevice = {
 
 export type FollowUpContext = {
   order: FollowUpOrderInfo
+  template_values?: FollowUpTemplateValues
   event_type: { code: string; name: string } | null
   templates: Array<{
     slot: number
@@ -89,6 +93,7 @@ export type FollowUpAdvertiserOption = {
 }
 
 export type FollowUpTemplateMatrix = {
+  master_enabled?: boolean
   product: { code: string; name: string }
   event_types: Array<{ id: string; code: string; name: string; kind: string; active: boolean }>
   advertisers?: FollowUpAdvertiserOption[]
@@ -280,6 +285,7 @@ export type FollowUpQueueItem = {
 }
 
 export type FollowUpQueueOverview = {
+  master_enabled?: boolean
   products: Array<{ code: string; name: string }>
   sessions?: Array<{ code: string; name: string }>
   batches?: string[]
@@ -294,6 +300,13 @@ export function fetchFollowUpQueue(filters: { product?: string; status?: string 
   if (filters.status) params.set('status', filters.status)
   const qs = params.toString()
   return authorizedRequest<FollowUpQueueOverview>(`/api/follow-up/queue${qs ? `?${qs}` : ''}`)
+}
+
+export function setFollowUpMasterToggle(enabled: boolean): Promise<{ master_enabled: boolean }> {
+  return authorizedRequest<{ master_enabled: boolean }>('/api/follow-up/queue/master', {
+    method: 'POST',
+    body: { enabled },
+  })
 }
 
 export function saveFollowUpQueueSettings(payload: {

@@ -1,17 +1,37 @@
+import type { OrderCheckoutCustomField, OrderOnlineBankAccount } from '../types'
+
 /**
  * Aturan murni Follow Up WhatsApp (F1-F6 — Manual & Fonnte Gateway).
  *
  * Mendukung:
  *   - 6 slot template (`F1`–`F6`) per Produk × Jenis Acara × Advertiser (dengan fallback Default Produk);
- *   - Placeholder dinamis dari data Order (jadwal efektif A58) + Kalender Event (`tanggal`, `jam`, `lokasi`, `jadwal`);
+ *   - Placeholder dinamis penuh dari data Order, Checkout OrderOnline, Profil Toko, & Kalender Event;
  *   - Format `{sesi}` yang selalu jelas untuk peserta (`Sesi - 1`, `Sesi - 2`, dst.).
  */
 export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
+  // Grup 1: Peserta & Order
   'nama',
+  'email',
   'order_id',
+  'order_id_asli',
+  'tanggal_order',
+  'qty',
   'produk',
+  'harga_produk',
   'pengiklan',
   'jenis',
+  'bump',
+  'bump_nama',
+  'bump_harga',
+  'variasi',
+  'catatan',
+  'alamat',
+  'provinsi',
+  'kota_peserta',
+  'kecamatan',
+  'kode_pos',
+  'custom_field',
+  // Grup 2: Acara & Jadwal
   'batch',
   'sesi',
   'kota',
@@ -19,8 +39,75 @@ export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   'jam',
   'lokasi',
   'jadwal',
-  'nominal',
   'link',
+  // Grup 3: Pembayaran & Link
+  'nominal',
+  'kode_unik',
+  'kupon',
+  'diskon_kupon',
+  'metode_bayar',
+  'channel_bayar',
+  'e_payment_link',
+  'payment_link',
+  'bank_accounts',
+] as const
+
+export type FollowUpPlaceholderGroupKey = 'peserta_order' | 'acara_jadwal' | 'pembayaran_link'
+
+export type FollowUpPlaceholderGroup = {
+  key: FollowUpPlaceholderGroupKey
+  label: string
+  placeholders: readonly FollowUpPlaceholder[]
+}
+
+export const FOLLOW_UP_PLACEHOLDER_GROUPS: readonly FollowUpPlaceholderGroup[] = [
+  {
+    key: 'peserta_order',
+    label: 'Peserta & Order',
+    placeholders: [
+      'nama',
+      'email',
+      'order_id',
+      'order_id_asli',
+      'tanggal_order',
+      'qty',
+      'produk',
+      'harga_produk',
+      'pengiklan',
+      'jenis',
+      'bump',
+      'bump_nama',
+      'bump_harga',
+      'variasi',
+      'catatan',
+      'alamat',
+      'provinsi',
+      'kota_peserta',
+      'kecamatan',
+      'kode_pos',
+      'custom_field',
+    ],
+  },
+  {
+    key: 'acara_jadwal',
+    label: 'Acara & Jadwal',
+    placeholders: ['batch', 'sesi', 'kota', 'tanggal', 'jam', 'lokasi', 'jadwal', 'link'],
+  },
+  {
+    key: 'pembayaran_link',
+    label: 'Pembayaran & Link',
+    placeholders: [
+      'nominal',
+      'kode_unik',
+      'kupon',
+      'diskon_kupon',
+      'metode_bayar',
+      'channel_bayar',
+      'e_payment_link',
+      'payment_link',
+      'bank_accounts',
+    ],
+  },
 ] as const
 
 export const FOLLOW_UP_SCHEDULE_PLACEHOLDERS = ['tanggal', 'jam', 'lokasi', 'jadwal'] as const
@@ -252,6 +339,165 @@ export function formatFollowUpScheduleSummary(parts: {
   const locPart = (parts.location ?? '').trim()
   const dateTime = [datePart, timePart].filter(Boolean).join(', ')
   return [dateTime, locPart].filter(Boolean).join(' — ')
+}
+
+const ID_SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'] as const
+
+/** Format timestamp ISO order ke tanggal-jam WIB siap baca untuk `{tanggal_order}`. */
+export function formatFollowUpOrderDateWib(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const wib = new Date(ms + 7 * 60 * 60 * 1000)
+  const day = wib.getUTCDate()
+  const month = ID_SHORT_MONTHS[wib.getUTCMonth()] ?? ''
+  const year = wib.getUTCFullYear()
+  const hh = String(wib.getUTCHours()).padStart(2, '0')
+  const mm = String(wib.getUTCMinutes()).padStart(2, '0')
+  return `${day} ${month} ${year}, ${hh}:${mm} WIB`
+}
+
+/** Format daftar rekening bank toko OrderOnline baris per baris untuk `{bank_accounts}`. */
+export function formatFollowUpBankAccounts(
+  accounts: readonly OrderOnlineBankAccount[] | null | undefined,
+): string {
+  if (!Array.isArray(accounts) || accounts.length === 0) return ''
+  const lines: string[] = []
+  for (const acc of accounts) {
+    const bank = (acc.bank ?? '').trim()
+    const num = (acc.account_number ?? '').trim()
+    const holder = (acc.account_name ?? '').trim()
+    if (!bank && !num) continue
+    const main = [bank, num].filter(Boolean).join(' — ')
+    lines.push(holder ? `${main} a.n. ${holder}` : main)
+  }
+  return lines.join('\n')
+}
+
+/** Format order bump untuk `{bump}` (`Nama — Rp Harga`). */
+export function formatFollowUpBump(
+  name: string | null | undefined,
+  price: number | null | undefined,
+): string {
+  const cleanName = (name ?? '').trim()
+  const formattedPrice = formatFollowUpNominal(price)
+  if (!cleanName && !formattedPrice) return ''
+  if (cleanName && formattedPrice) return `${cleanName} — ${formattedPrice}`
+  return cleanName || formattedPrice
+}
+
+/** Format custom field OrderOnline (`Label: Isi`) baris per baris untuk `{custom_field}`. */
+export function formatFollowUpCustomFields(
+  fields: readonly OrderCheckoutCustomField[] | null | undefined,
+): string {
+  if (!Array.isArray(fields) || fields.length === 0) return ''
+  const lines: string[] = []
+  for (const field of fields) {
+    const label = (field.label ?? '').trim()
+    const value = (field.value ?? '').trim()
+    if (!label || !value) continue
+    lines.push(`${label}: ${value}`)
+  }
+  return lines.join('\n')
+}
+
+/** Format metode bayar untuk `{metode_bayar}`. */
+export function formatFollowUpPaymentMethod(method: string | null | undefined): string {
+  const raw = (method ?? '').trim()
+  if (!raw) return ''
+  const lower = raw.toLowerCase()
+  if (lower === 'bank_transfer') return 'Transfer Bank'
+  if (lower === 'instant' || lower === 'instant_payment') return 'E-Payment'
+  if (lower === 'cod') return 'COD'
+  return raw
+}
+
+const PAYMENT_CHANNEL_LABELS: Readonly<Record<string, string>> = {
+  bca_va: 'BCA VA',
+  bni_va: 'BNI VA',
+  bri_va: 'BRI VA',
+  mandiri_va: 'Mandiri VA',
+  echannel: 'Mandiri VA',
+  permata_va: 'Permata VA',
+  cimb_va: 'CIMB Niaga VA',
+  bsi_va: 'BSI VA',
+  gopay: 'GoPay',
+  shopeepay: 'ShopeePay',
+  qris: 'QRIS',
+  other_qris: 'QRIS',
+  ovo: 'OVO',
+  dana: 'DANA',
+  linkaja: 'LinkAja',
+  alfamart: 'Alfamart',
+  indomaret: 'Indomaret',
+  bank_transfer: 'Transfer Bank',
+  instant: 'E-Payment',
+  instant_payment: 'E-Payment',
+}
+
+/** Format channel pembayaran untuk `{channel_bayar}`. */
+export function formatFollowUpPaymentChannel(channel: string | null | undefined): string {
+  const raw = (channel ?? '').trim()
+  if (!raw) return ''
+  return PAYMENT_CHANNEL_LABELS[raw.toLowerCase()] ?? raw
+}
+
+/** Rakit URL konfirmasi pembayaran OrderOnline untuk `{payment_link}`. */
+export function buildOrderOnlinePaymentConfirmationUrl(
+  ooUsername: string | null | undefined,
+  rawOrderId: string | null | undefined,
+): string {
+  const user = (ooUsername ?? '').trim().toLowerCase()
+  const orderId = (rawOrderId ?? '').trim()
+  if (!user || !orderId) return ''
+  return `https://${user}.orderonline.id/payment-confirmation?order_id=${encodeURIComponent(orderId)}`
+}
+
+/** Nilai contoh lengkap untuk Live Preview template & broadcast (seluruh 38 placeholder). */
+export function buildFollowUpSampleValues(
+  overrides: Partial<FollowUpTemplateValues> = {},
+): FollowUpTemplateValues {
+  return {
+    nama: 'Budi Santoso',
+    email: 'budi.santoso@example.com',
+    order_id: 'MTIX-283818331',
+    order_id_asli: '283818331',
+    tanggal_order: '18 Des 2026, 14:30 WIB',
+    qty: '1',
+    produk: 'Nama Produk',
+    harga_produk: 'Rp 149.000',
+    pengiklan: 'Tim CS',
+    jenis: 'Seminar Offline',
+    bump: 'Modul Eksklusif — Rp 49.000',
+    bump_nama: 'Modul Eksklusif',
+    bump_harga: 'Rp 49.000',
+    variasi: 'Reguler',
+    catatan: 'Hadir bersama istri',
+    alamat: 'Jl. Merdeka No. 12',
+    provinsi: 'Jawa Tengah',
+    kota_peserta: 'Kota Tegal',
+    kecamatan: 'Tegal Barat',
+    kode_pos: '52111',
+    custom_field: 'Profesi: Pengusaha\nSumber Info: Instagram',
+    batch: '60',
+    sesi: 'S1',
+    kota: 'Tegal',
+    tanggal: 'Sabtu, 20 Des 2026',
+    jam: '10:00 WIB',
+    lokasi: 'Hotel Aston Tegal',
+    jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal',
+    link: 'https://divination.my.id/access/MTIX/283818331',
+    nominal: 'Rp 198.123',
+    kode_unik: '123',
+    kupon: 'PROMO50',
+    diskon_kupon: 'Rp 50.000',
+    metode_bayar: 'E-Payment',
+    channel_bayar: 'BCA VA',
+    e_payment_link: 'https://payments.orderonline.id/?uid=5b18dd61&sub=6aa8ae05',
+    payment_link: 'https://toko.orderonline.id/payment-confirmation?order_id=283818331',
+    bank_accounts: 'BCA — 1234567890 a.n. PT Divination\nMandiri — 9876543210 a.n. PT Divination',
+    ...overrides,
+  }
 }
 
 /** Placeholder yang muncul di teks, termasuk yang tidak dikenal. */

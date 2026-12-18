@@ -1,4 +1,10 @@
-import { INSTANT_METHOD, isKnownPaymentChannel, type CanonicalOrderWebhook } from '@dvflow/shared'
+import {
+  INSTANT_METHOD,
+  isKnownPaymentChannel,
+  type CanonicalOrderWebhook,
+  type OrderCheckoutCustomField,
+  type OrderCheckoutMeta,
+} from '@dvflow/shared'
 
 /**
  * Batas adapter OrderOnline — SATU-SATUNYA berkas yang boleh menyentuh nama key
@@ -81,14 +87,25 @@ function adaptOrderObject(
   const payment = isPlainObject(order['payment']) ? (order['payment'] as Record<string, unknown>) : {}
 
   const paymentMethod = readText(payment['method'])
+  const paymentMethodLower = paymentMethod?.toLowerCase() ?? ''
+  const isInstantMethod = paymentMethodLower === INSTANT_METHOD || paymentMethodLower === 'instant_payment'
   const paymentProvider = readProviderLabel(payment)
-  // E-payment: method "instant", kode channel di payment.channels (info provider, VA-1/A16).
+  // E-payment: method "instant" / "instant_payment", kode channel di payment.channels (info provider, VA-1/A16).
   const paymentChannels = readChannelCodes(payment['channels'])
-  const instantChannel = paymentMethod?.toLowerCase() === INSTANT_METHOD ? singleKnownChannel(paymentChannels) : null
-  if (paymentMethod?.toLowerCase() === INSTANT_METHOD && instantChannel === null) {
+  const instantChannel = isInstantMethod ? singleKnownChannel(paymentChannels) : null
+  if (isInstantMethod && instantChannel === null) {
     // Kosong, lebih dari satu, atau kode di luar daftar provider: jangan menebak.
     warnings.push('payment_channel_undetermined')
   }
+
+  const ooUserId = readOid(order['user_id'])
+  const ooSubmissionId = readOid(order['_id'])
+  const paymentLinkUrl =
+    isInstantMethod && ooUserId && ooSubmissionId
+      ? `https://payments.orderonline.id/?uid=${encodeURIComponent(ooUserId)}&sub=${encodeURIComponent(ooSubmissionId)}`
+      : null
+
+  const checkoutMeta = extractCheckoutMeta(order, customer, payment, ooUserId, ooSubmissionId, paymentChannels)
 
   // product_raw = nama produk di OrderOnline (keputusan pengguna 2026-10-13).
   //
@@ -126,6 +143,8 @@ function adaptOrderObject(
       // Lihat VA-1: label provider lebih spesifik daripada `method`; keduanya
       // key yang teramati, dan urutannya didokumentasikan (bukan tebakan).
       paymentIdentifier: instantChannel ?? paymentProvider ?? paymentMethod,
+      paymentLinkUrl,
+      checkoutMeta,
       grossAmount,
       // A19: jumlah tiket = customer_data.quantity (CO Form). Bukan bilangan bulat >= 1 -> null.
       quantity: readQuantity(customer['quantity']),
@@ -133,6 +152,91 @@ function adaptOrderObject(
       sourceUpdatedAt: toIsoTimestamp(updatedAt ?? createdAt),
     },
   }
+}
+
+function readOid(value: unknown): string | null {
+  if (isPlainObject(value)) return readText(value['$oid'])
+  return readText(value)
+}
+
+function readCustomFields(value: unknown): OrderCheckoutCustomField[] {
+  if (!Array.isArray(value)) return []
+  const fields: OrderCheckoutCustomField[] = []
+  for (const item of value) {
+    if (!isPlainObject(item)) continue
+    const label = readText(item['label']) ?? readText(item['name'])
+    const fieldVal = readText(item['value'])
+    if (label && fieldVal) {
+      fields.push({ label: label.slice(0, 120), value: fieldVal.slice(0, 500) })
+    }
+  }
+  return fields
+}
+
+function extractCheckoutMeta(
+  order: Record<string, unknown>,
+  customer: Record<string, unknown>,
+  payment: Record<string, unknown>,
+  ooUserId: string | null,
+  ooSubmissionId: string | null,
+  paymentChannels: string[],
+): OrderCheckoutMeta | null {
+  const meta: OrderCheckoutMeta = {}
+  if (ooUserId) meta.oo_user_id = ooUserId
+  if (ooSubmissionId) meta.oo_submission_id = ooSubmissionId
+
+  const productPrice = readAmount(order['product_price'] ?? order['total_product_price'])
+  if (productPrice !== null) meta.product_price = productPrice
+
+  const uniqueObj = isPlainObject(order['unique_code_price'])
+    ? (order['unique_code_price'] as Record<string, unknown>)
+    : null
+  if (uniqueObj) {
+    const uniqueCode = readAmount(uniqueObj['unique_code'])
+    if (uniqueCode !== null && uniqueCode > 0) meta.unique_code = uniqueCode
+    const uniqueType = readText(uniqueObj['type'])
+    if (uniqueType) meta.unique_code_type = uniqueType
+  }
+
+  const couponObj = isPlainObject(order['coupon']) ? (order['coupon'] as Record<string, unknown>) : null
+  if (couponObj) {
+    const couponCode = readText(couponObj['code'])
+    if (couponCode) meta.coupon_code = couponCode
+    const couponDiscount = readAmount(couponObj['discount'])
+    if (couponDiscount !== null && couponDiscount > 0) meta.coupon_discount = couponDiscount
+  }
+
+  const bumpObj = isPlainObject(order['bump']) ? (order['bump'] as Record<string, unknown>) : null
+  if (bumpObj && bumpObj['checked'] === true) {
+    const bumpName = readText(bumpObj['name'])
+    if (bumpName) meta.bump_name = bumpName
+    const bumpPrice = readAmount(bumpObj['price'])
+    if (bumpPrice !== null && bumpPrice > 0) meta.bump_price = bumpPrice
+  }
+
+  const variation = readText(customer['variation'])
+  if (variation) meta.variation = variation.slice(0, 200)
+  const notes = readText(customer['notes'])
+  if (notes) meta.notes = notes.slice(0, 500)
+  const address = readText(customer['address'])
+  if (address) meta.customer_address = address.slice(0, 300)
+  const province = readText(customer['province_name']) ?? readText(customer['state'])
+  if (province) meta.customer_province = province.slice(0, 100)
+  const city = readText(customer['city_name']) ?? readText(customer['city'])
+  if (city) meta.customer_city = city.slice(0, 100)
+  const district = readText(customer['subdistrict_name']) ?? readText(customer['district'])
+  if (district) meta.customer_district = district.slice(0, 100)
+  const zip = readText(customer['zip'])
+  if (zip) meta.customer_zip = zip.slice(0, 20)
+
+  const customFields = readCustomFields(customer['meta'])
+  if (customFields.length > 0) meta.customer_fields = customFields
+
+  if (paymentChannels.length > 0) meta.payment_channels = paymentChannels
+  const paymentType = readText(payment['type'])
+  if (paymentType) meta.payment_type = paymentType.slice(0, 80)
+
+  return Object.keys(meta).length > 0 ? meta : null
 }
 
 /** Hanya string pendek; objek/angka dibuang. Dicatat ke webhook_logs untuk memastikan bentuk aslinya. */

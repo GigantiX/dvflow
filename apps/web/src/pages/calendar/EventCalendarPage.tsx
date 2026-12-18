@@ -40,6 +40,8 @@ function emptyForm(eventDate: string, productCode = ''): EventForm {
     time_zone: 'WIB',
     location: '',
     city: '',
+    batch: '',
+    session_code: '',
   }
 }
 
@@ -114,6 +116,11 @@ export function EventCalendarTab() {
     return list.filter((event) => event.product_code.toUpperCase() === target)
   }, [data, scopeCode])
   const products = data?.products ?? []
+  const sessions = data?.sessions ?? []
+  const sessionOptions = useMemo(
+    () => sessions.map((s) => ({ value: s.code, label: `${s.code} — ${s.name}` })),
+    [sessions],
+  )
   const scopedProducts =
     scopeCode === '' ? products : products.filter((product) => product.code.toUpperCase() === scopeCode.toUpperCase())
   const cells = useMemo(() => monthGrid(month.getFullYear(), month.getMonth()), [month])
@@ -162,6 +169,8 @@ export function EventCalendarTab() {
       time_zone: event.time_zone ?? 'WIB',
       location: event.location,
       city: event.city ?? '',
+      batch: event.batch ?? '',
+      session_code: event.session_code ?? '',
     })
     setFormError(null)
     setSelected(null)
@@ -176,15 +185,19 @@ export function EventCalendarTab() {
     if (form.start_time === '') { setFormError('Jam mulai wajib diisi.'); return }
     if (form.location.trim() === '') { setFormError('Lokasi / platform wajib diisi.'); return }
     if ((form.city ?? '').trim().length > 80) { setFormError('Kota maksimal 80 karakter.'); return }
+    if ((form.batch ?? '').trim().length > 32) { setFormError('Batch maksimal 32 karakter.'); return }
+    if ((form.session_code ?? '').trim().length > 10) { setFormError('Kode sesi maksimal 10 karakter (mis. S1).'); return }
 
     setSaving(true)
     setFormError(null)
     try {
-      const { city, ...rest } = form
+      const { city, batch, session_code, ...rest } = form
       const payload = {
         ...rest,
         location: rest.location.trim(),
         ...((city ?? '').trim() === '' ? {} : { city: (city ?? '').trim() }),
+        ...((batch ?? '').trim() === '' ? {} : { batch: (batch ?? '').trim() }),
+        ...((session_code ?? '').trim() === '' ? {} : { session_code: (session_code ?? '').trim() }),
       }
       if (editing === null) await createEventCalendar(payload)
       else await updateEventCalendar(editing.id, payload)
@@ -312,7 +325,11 @@ export function EventCalendarTab() {
                 <li key={event.id}>
                   <button type="button" onClick={() => setSelected(event)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-left hover:bg-soft lg:flex-nowrap">
                     <span className="w-[122px] shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink">{displayDate(event.event_date)}</span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{event.product_code} — {event.product_name}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
+                      {event.product_code} — {event.product_name}
+                      {event.batch ? ` · B${event.batch}` : ''}
+                      {event.session_code ? ` · ${event.session_code}` : ''}
+                    </span>
                     <span className="w-full break-words text-[12px] text-ink-soft lg:w-[42ch] lg:min-w-[260px] lg:shrink-0">{event.city ? `${event.city} · ${event.location}` : event.location}</span>
                     <span className="w-[84px] shrink-0 whitespace-nowrap text-right text-[12px] text-ink-soft">{formatEventTime(event.start_time, event.time_zone)}</span>
                     <Badge tone={categoryTone(event.category)}>{event.category}</Badge>
@@ -355,7 +372,11 @@ export function EventCalendarTab() {
                 >
                   <span className="w-[84px] shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink">{formatEventTime(event.start_time, event.time_zone)}</span>
                   <Badge tone={categoryTone(event.category)}>{event.category}</Badge>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{event.product_code} — {event.product_name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
+                    {event.product_code} — {event.product_name}
+                    {event.batch ? ` · B${event.batch}` : ''}
+                    {event.session_code ? ` · ${event.session_code}` : ''}
+                  </span>
                   <span className="w-full truncate text-[12px] text-ink-soft sm:w-auto">{event.city ? `${event.city} · ${event.location}` : event.location}</span>
                 </button>
               </li>
@@ -385,6 +406,22 @@ export function EventCalendarTab() {
           </div>
           <TextInput id="event-location" label="Lokasi / Platform" value={form.location} onChange={(value) => setForm((current) => ({ ...current, location: value }))} maxLength={200} placeholder="mis. Hotel Solo / Zoom" disabled={saving} />
           <TextInput id="event-city" label="Kota (opsional)" value={form.city ?? ''} onChange={(value) => setForm((current) => ({ ...current, city: value }))} maxLength={80} placeholder="mis. Pekalongan" disabled={saving} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <TextInput id="event-batch" label="Batch (opsional)" value={form.batch ?? ''} onChange={(value) => setForm((current) => ({ ...current, batch: value }))} maxLength={32} placeholder="mis. 60" disabled={saving} />
+            {sessionOptions.length > 0 ? (
+              <Select
+                id="event-session"
+                label="Sesi (opsional)"
+                value={form.session_code ?? ''}
+                placeholder="Semua / Tanpa Sesi"
+                options={sessionOptions}
+                onChange={(value) => setForm((current) => ({ ...current, session_code: value }))}
+                disabled={saving}
+              />
+            ) : (
+              <TextInput id="event-session" label="Sesi (opsional)" value={form.session_code ?? ''} onChange={(value) => setForm((current) => ({ ...current, session_code: value }))} maxLength={10} placeholder="mis. S1" disabled={saving} />
+            )}
+          </div>
           {formError === null ? null : <p className="text-[12px] text-danger">{formError}</p>}
           {scopedProducts.length === 0 ? <p className="text-[12px] text-ink-soft">Belum ada produk aktif. Tambahkan produk terlebih dahulu di Konfigurasi Produk.</p> : null}
         </div>
@@ -409,6 +446,10 @@ export function EventCalendarTab() {
             <dt className="text-ink-soft">Tanggal</dt><dd className="font-medium text-ink">{displayDate(selected.event_date)}</dd>
             <dt className="text-ink-soft">Jam Mulai</dt><dd className="font-medium text-ink">{formatEventTime(selected.start_time, selected.time_zone)}</dd>
             <dt className="text-ink-soft">Kota</dt><dd className="font-medium text-ink">{selected.city ?? '-'}</dd>
+            <dt className="text-ink-soft">Batch / Sesi</dt>
+            <dd className="font-medium text-ink">
+              {[selected.batch ? `Batch ${selected.batch}` : null, selected.session_code ?? null].filter(Boolean).join(' · ') || '-'}
+            </dd>
             <dt className="text-ink-soft">Lokasi / Platform</dt><dd className="break-words font-medium text-ink">{selected.location}</dd>
           </dl>
         )}

@@ -83,20 +83,21 @@ export function FollowUpModal({
     if (order === null) return {}
     const info = data?.order
     return {
-      nama: info?.name ?? order.name ?? '',
-      order_id: order.order_id,
-      produk: info?.product_name ?? order.product_name ?? '',
-      pengiklan: info?.advertiser_name ?? order.advertiser_name ?? '',
-      jenis: data?.event_type?.name ?? info?.event_type ?? order.event_type ?? '',
-      batch: info?.batch ?? order.batch ?? '',
-      sesi: formatFollowUpSessionLabel(info?.session ?? order.session ?? ''),
-      kota: info?.city ?? order.city ?? '',
-      tanggal: info?.date_label ?? '',
-      jam: info?.time_label ?? '',
-      lokasi: info?.location ?? '',
-      jadwal: info?.schedule_summary ?? '',
-      nominal: info?.nominal ?? '',
-      link: info?.is_ots === true ? '' : participantAccessUrl(order.order_id),
+      ...(data?.template_values ?? {}),
+      nama: data?.template_values?.nama ?? info?.name ?? order.name ?? '',
+      order_id: data?.template_values?.order_id ?? order.order_id,
+      produk: data?.template_values?.produk ?? info?.product_name ?? order.product_name ?? '',
+      pengiklan: data?.template_values?.pengiklan ?? info?.advertiser_name ?? order.advertiser_name ?? '',
+      jenis: data?.template_values?.jenis ?? data?.event_type?.name ?? info?.event_type ?? order.event_type ?? '',
+      batch: data?.template_values?.batch ?? info?.batch ?? order.batch ?? '',
+      sesi: formatFollowUpSessionLabel(data?.template_values?.sesi ?? info?.session ?? order.session ?? ''),
+      kota: data?.template_values?.kota ?? info?.city ?? order.city ?? '',
+      tanggal: data?.template_values?.tanggal ?? info?.date_label ?? '',
+      jam: data?.template_values?.jam ?? info?.time_label ?? '',
+      lokasi: data?.template_values?.lokasi ?? info?.location ?? '',
+      jadwal: data?.template_values?.jadwal ?? info?.schedule_summary ?? '',
+      nominal: data?.template_values?.nominal ?? info?.nominal ?? '',
+      link: info?.is_ots === true ? '' : (data?.template_values?.link || participantAccessUrl(order.order_id)),
     }
   }, [order, data])
 

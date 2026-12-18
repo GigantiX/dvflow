@@ -109,4 +109,32 @@ describe('A79: Kalender Event', () => {
     expect(deleted.status).toBe(200)
     expect(state.eventCalendar).toHaveLength(0)
   })
+
+  it('menyimpan dan memperbarui field opsional batch & session_code', async () => {
+    const { request, state } = await setup(canManage)
+    const created = await request('POST', '/api/event-calendar', {
+      ...valid,
+      category: 'Seminar',
+      city: 'Solo',
+      batch: '060',
+      session_code: 's1',
+    })
+    expect(created.status).toBe(201)
+    const createdBody = await readBody<{
+      data: { event: { id: string; batch: string | null; session_code: string | null } }
+    }>(created)
+    expect(createdBody.data.event.batch).toBe('60')
+    expect(createdBody.data.event.session_code).toBe('S1')
+
+    const updated = await request('PATCH', `/api/event-calendar/${createdBody.data.event.id}`, {
+      ...valid,
+      category: 'Seminar',
+      city: 'Solo',
+      batch: '61',
+      session_code: 'S2',
+    })
+    expect(updated.status).toBe(200)
+    expect(state.eventCalendar[0]?.['batch']).toBe('61')
+    expect(state.eventCalendar[0]?.['session_code']).toBe('S2')
+  })
 })
