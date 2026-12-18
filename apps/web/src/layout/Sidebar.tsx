@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { useGuardedNavigate } from '../lib/unsaved-guard'
 import { cn } from '../ui/cn'
 import { useSession } from '../lib/useSession'
 import { canAccessPath } from '../lib/roles'
@@ -98,10 +99,11 @@ function NavItemLink({
   item: NavSection['items'][number]
   onNavigate?: () => void
 }) {
+  const { handleLinkClick } = useGuardedNavigate()
   return (
     <NavLink
       to={item.path}
-      onClick={onNavigate}
+      onClick={(event) => handleLinkClick(event, item.path, onNavigate)}
       end={item.path === '/'}
       className={({ isActive }) =>
         cn(

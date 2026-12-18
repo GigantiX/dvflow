@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { UnsavedChangesModal, useUnsavedChangesGuard } from '../../lib/unsaved-guard'
 import {
   LP_DEFAULT_BG_COLOR,
   LP_DEFAULT_MAX_WIDTH,
@@ -98,12 +99,44 @@ export function LpEditorView({
   )
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const navigate = useNavigate()
 
   const parsedPixelIds = parseMetaPixelIdsInput(metaPixelIdsInput)
   const serializedPixelCode =
     parsedPixelIds.ids.length > 0
       ? serializeLpMetaPixelConfig(parsedPixelIds.ids, pagePixelEvents, ctaPixelEvents)
       : initialLegacyPixel
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        advertiserCode,
+        productCode,
+        title,
+        slug,
+        serializedPixelCode,
+        useCtaSection,
+        ctaBatchId,
+        ctaStickyEnabled,
+        htmlContent: mode === 'html' ? htmlContent : null,
+        imageConfig: mode === 'image' ? imageConfig : null,
+      }),
+    [
+      advertiserCode,
+      productCode,
+      title,
+      slug,
+      serializedPixelCode,
+      useCtaSection,
+      ctaBatchId,
+      ctaStickyEnabled,
+      mode,
+      htmlContent,
+      imageConfig,
+    ],
+  )
+  const [savedSnapshot, setSavedSnapshot] = useState(currentSnapshot)
+  const isDirty = currentSnapshot !== savedSnapshot
 
   const validSlug = validateLpSlug(slug)
   const selectedCta = useCtaSection ? (ctaBatches.find((b) => b.id === ctaBatchId) ?? null) : null
@@ -127,41 +160,41 @@ export function LpEditorView({
     setCtaPixelEvents((prev) => (prev.includes(ev) ? prev.filter((item) => item !== ev) : [...prev, ev]))
   }
 
-  async function submit(publish: boolean) {
-    if (saving) return
+  async function submit(publish: boolean, skipOnSaved = false): Promise<boolean> {
+    if (saving) return false
     setFormError(null)
 
     if (!advertiserCode) {
       setFormError('Kode pengiklan wajib dipilih.')
-      return
+      return false
     }
     if (productOptions.length > 0 && !productCode) {
       setFormError('Produk wajib dipilih.')
-      return
+      return false
     }
     if (!title.trim()) {
       setFormError('Judul Landing Page wajib diisi.')
-      return
+      return false
     }
     if (!validSlug) {
       setFormError('Slug harus 2–80 karakter (huruf kecil, angka, dan tanda hubung).')
-      return
+      return false
     }
     if (parsedPixelIds.invalid.length > 0) {
       setFormError(`Meta Pixel ID harus berupa angka 5–25 digit (tidak valid: ${parsedPixelIds.invalid.join(', ')}).`)
-      return
+      return false
     }
     if (useCtaSection && ctaBatchId === '') {
       setFormError('Pilih CTA Section terlebih dahulu, atau matikan saklar "Gunakan CTA Section dari Sistem".')
-      return
+      return false
     }
     if (publish && mode === 'html' && htmlContent.trim() === '') {
       setFormError('Kode HTML belum diisi.')
-      return
+      return false
     }
     if (publish && mode === 'image' && imageConfig.items.length === 0) {
       setFormError('Pilih minimal 1 gambar dari Galeri R2 sebelum publish.')
-      return
+      return false
     }
 
     setSaving(true)
@@ -182,21 +215,38 @@ export function LpEditorView({
       }
       const res = isEditing ? await updateLp(initialPage.id, payload) : await createLp(payload)
       const isNowPublished = res.page.status === 'published'
+      setSavedSnapshot(currentSnapshot)
       toast.show(
         isNowPublished
           ? `LP dipublish ke ${res.page.public_url} (tayang di Cloudflare Pages dalam ~15 detik).`
           : 'Draft Landing Page berhasil disimpan.',
         'success',
       )
-      onSaved(res.page, isNowPublished)
+      if (!skipOnSaved) {
+        onSaved(res.page, isNowPublished)
+      }
+      return true
     } catch (err: unknown) {
       const msg = err instanceof ApiError ? err.message : 'Gagal menyimpan Landing Page.'
       setFormError(msg)
       toast.show(msg, 'danger')
+      return false
     } finally {
       setSaving(false)
     }
   }
+
+  const {
+    confirmLeave,
+    localModalOpen,
+    localSaving,
+    closeLocalModal,
+    discardLocalModal,
+    saveLocalModal,
+  } = useUnsavedChangesGuard('lp-editor', {
+    isDirty,
+    onSave: () => submit(isEditing && initialPage.status === 'published', true),
+  })
 
   const advOptions = advertisers.map((adv) => ({
     value: adv.code,
@@ -275,7 +325,7 @@ export function LpEditorView({
                   : 'Draft'}
             </Badge>
           ) : null}
-          <Button variant="secondary" size="sm" disabled={saving} onClick={onCancel}>
+          <Button variant="secondary" size="sm" disabled={saving} onClick={() => confirmLeave(onCancel)}>
             Kembali ke Daftar
           </Button>
         </div>
@@ -433,7 +483,14 @@ export function LpEditorView({
           ctaBatches.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line bg-card px-3 py-2.5 text-[12px] text-ink-soft">
               <span>Belum ada CTA Section yang aktif. Buat dulu di menu CTA Section.</span>
-              <Link to="/cta-jadwal" className="font-semibold text-primary hover:underline">
+              <Link
+                to="/cta-jadwal"
+                onClick={(event) => {
+                  event.preventDefault()
+                  confirmLeave(() => navigate('/cta-jadwal'))
+                }}
+                className="font-semibold text-primary hover:underline"
+              >
                 Buka Menu CTA Section →
               </Link>
             </div>
@@ -607,7 +664,7 @@ export function LpEditorView({
 
       {/* Tombol Aksi */}
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
-        <Button variant="secondary" disabled={saving} onClick={onCancel}>
+        <Button variant="secondary" disabled={saving} onClick={() => confirmLeave(onCancel)}>
           Batal
         </Button>
         {!isEditing || initialPage.status !== 'published' ? (
@@ -623,6 +680,14 @@ export function LpEditorView({
               : 'Simpan & Publish ke Pages'}
         </Button>
       </div>
+
+      <UnsavedChangesModal
+        open={localModalOpen}
+        saving={localSaving}
+        onClose={closeLocalModal}
+        onDiscard={discardLocalModal}
+        onSave={saveLocalModal}
+      />
     </Card>
   )
 }

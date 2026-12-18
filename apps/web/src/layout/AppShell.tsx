@@ -5,6 +5,7 @@ import { FieldAppShell } from './FieldAppShell'
 import { GlobalSearchButton, GlobalSearchDialog } from './GlobalSearch'
 import { HeaderAccountMenu } from './HeaderAccountMenu'
 import { ProductScopeLock, ProductScopeOutlet, ProductScopeProvider } from './ProductScope'
+import { UnsavedChangesProvider } from '../lib/unsaved-guard'
 import { ChatWorkspace } from '../pages/chat/ChatWorkspace'
 import { useSession } from '../lib/useSession'
 import { isProductScopedPath } from '../lib/product-scope'
@@ -90,8 +91,10 @@ export function AppShell() {
   )
 
   return (
-    <ProductScopeProvider>
-      <ProductScopeLock>{content}</ProductScopeLock>
-    </ProductScopeProvider>
+    <UnsavedChangesProvider>
+      <ProductScopeProvider>
+        <ProductScopeLock>{content}</ProductScopeLock>
+      </ProductScopeProvider>
+    </UnsavedChangesProvider>
   )
 }

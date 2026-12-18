@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildCtaEmbedScriptSource } from '@dvflow/shared'
 import { canAccessPath } from '../src/lib/roles'
+import { UnsavedChangesProvider, useGuardedNavigate } from '../src/lib/unsaved-guard'
 import { ProductScopeContext, type ProductScope } from '../src/layout/ProductScope'
 import { CtaJadwalPage } from '../src/pages/landing-page/CtaJadwalPage'
 import { LandingPageHub } from '../src/pages/landing-page/LandingPageHub'
@@ -731,4 +732,112 @@ describe('Landing Page UI, CRUD lengkap, menu CTA Jadwal & RBAC', () => {
       vi.stubGlobal('fetch', originalFetch)
     }
   })
+
+  it('menampilkan editor kode HTML kiri & live preview kanan bersamaan serta guard Perubahan belum disimpan (Simpan / Buang)', async () => {
+    const savedCalls: Array<{ path: string; body: Record<string, unknown> }> = []
+    mockAuthorizedRequest.mockImplementation(async (path: string, options?: { method?: string; body?: unknown }) => {
+      if (path === '/api/lp/pages' && options?.method === 'POST') {
+        const body = (options.body ?? {}) as Record<string, unknown>
+        savedCalls.push({ path, body })
+        return {
+          page: {
+            id: 'lp-saved-1',
+            advertiser_code: '01',
+            product_code: 'KM',
+            slug: 'promo-html',
+            title: 'Promo HTML',
+            category: null,
+            mode: 'html',
+            status: 'draft',
+            public_url: 'https://lp.divination.my.id/01/promo-html',
+            updated_at: '2026-12-18T00:00:00Z',
+          },
+        }
+      }
+      if (path.startsWith('/api/lp/cta-batches')) return { batches: [] }
+      if (path.startsWith('/api/lp/media')) return { assets: [], media_base_url: 'https://cdn.divination.my.id' }
+      return {
+        pages: [],
+        advertisers: [{ code: '01', name: 'Adv 01' }],
+        products: [{ code: 'KM', name: 'Kuliner Mastery' }],
+        locked_advertiser_code: '01',
+        public_base_url: 'https://lp.divination.my.id',
+        media_base_url: 'https://cdn.divination.my.id',
+      }
+    })
+
+    function NavProbeButton() {
+      const { guardedNavigate } = useGuardedNavigate()
+      return (
+        <button type="button" onClick={() => guardedNavigate('/order')}>
+          Pindah Menu Order
+        </button>
+      )
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/landing-page']}>
+        <UnsavedChangesProvider>
+          <ToastProvider>
+            <NavProbeButton />
+            <Routes>
+              <Route path="/landing-page" element={<LandingPageHub />} />
+              <Route path="/order" element={<div>Halaman Order</div>} />
+            </Routes>
+          </ToastProvider>
+        </UnsavedChangesProvider>
+      </MemoryRouter>,
+    )
+
+    // 1. Buka Buat LP HTML -> tanpa ubahan, Kembali ke Daftar langsung menutup tanpa peringatan
+    fireEvent.click(await screen.findByRole('button', { name: '+ Buat Landing Page' }))
+    fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
+
+    // Kode HTML (kiri) dan Live Preview (kanan) tampil bersamaan (tanpa perlu pindah tab)
+    const htmlArea = (await screen.findByLabelText(/Kode HTML Landing Page/i)) as HTMLTextAreaElement
+    const previewIframe = screen.getByTitle('Preview Landing Page HTML') as HTMLIFrameElement
+    expect(htmlArea).toBeTruthy()
+    expect(previewIframe).toBeTruthy()
+
+    // Ganti Preview HP <-> Desktop tidak menyembunyikan textarea kode HTML
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Desktop' }))
+    expect(screen.getByLabelText(/Kode HTML Landing Page/i)).toBeTruthy()
+    expect(screen.getByTitle('Preview Landing Page HTML').className).toContain('w-[1024px]')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kembali ke Daftar' }))
+    expect(screen.queryByRole('dialog', { name: 'Perubahan belum disimpan' })).toBeNull()
+
+    // 2. Edit lalu coba keluar via Kembali ke Daftar -> muncul dialog "Perubahan belum disimpan" -> klik Buang
+    fireEvent.click(await screen.findByRole('button', { name: '+ Buat Landing Page' }))
+    fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
+    fireEvent.change(await screen.findByLabelText(/Judul LP/i), { target: { value: 'Promo HTML' } })
+    fireEvent.change(screen.getByLabelText(/Kode HTML Landing Page/i), { target: { value: '<h1>Halo</h1>' } })
+    expect(screen.getByTitle('Preview Landing Page HTML').getAttribute('srcdoc')).toContain('<h1>Halo</h1>')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kembali ke Daftar' }))
+    const warnDialog = await screen.findByRole('dialog', { name: 'Perubahan belum disimpan' })
+    expect(within(warnDialog).getByRole('button', { name: 'Buang' })).toBeTruthy()
+    expect(within(warnDialog).getByRole('button', { name: 'Simpan' })).toBeTruthy()
+    fireEvent.click(within(warnDialog).getByRole('button', { name: 'Buang' }))
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/Kode HTML Landing Page/i)).toBeNull()
+    })
+
+    // 3. Edit lagi lalu pindah menu Sidebar/nav -> muncul "Perubahan belum disimpan" -> klik Simpan -> tersimpan & pindah halaman
+    fireEvent.click(await screen.findByRole('button', { name: '+ Buat Landing Page' }))
+    fireEvent.click(await screen.findByRole('button', { name: /LP HTML/i }))
+    const prodSelect = (await screen.findByLabelText('Produk')) as HTMLSelectElement
+    fireEvent.change(prodSelect, { target: { value: 'KM' } })
+    fireEvent.change(screen.getByLabelText(/Judul LP/i), { target: { value: 'Promo HTML' } })
+    fireEvent.change(screen.getByLabelText(/Kode HTML Landing Page/i), { target: { value: '<h1>Simpan Ya</h1>' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pindah Menu Order' }))
+    const navDialog = await screen.findByRole('dialog', { name: 'Perubahan belum disimpan' })
+    fireEvent.click(within(navDialog).getByRole('button', { name: 'Simpan' }))
+
+    await screen.findByText('Halaman Order')
+    expect(savedCalls).toHaveLength(1)
+    expect(savedCalls[0]!.body['title']).toBe('Promo HTML')
+    expect(savedCalls[0]!.body['publish']).toBe(false)
+  }, 15_000)
 })

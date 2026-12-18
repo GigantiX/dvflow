@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useGuardedNavigate } from '../lib/unsaved-guard'
 import { clearPersistedFilters } from '../lib/filter-storage'
 import { fetchProductOptions, type ConfigOption } from '../lib/queries'
 import {
@@ -362,6 +363,7 @@ export function ProductSwitcher({
   onOpen?: () => void
 }) {
   const scope = useProductScope()
+  const { guardAction } = useGuardedNavigate()
   if (scope === null) return null
 
   const selected = scope.options.find((option) => option.value === scope.code)
@@ -375,8 +377,10 @@ export function ProductSwitcher({
     <button
       type="button"
       onClick={() => {
-        onOpen?.()
-        scope.openPicker()
+        guardAction(() => {
+          onOpen?.()
+          scope.openPicker()
+        })
       }}
       aria-label={scope.chosen ? `Ganti produk (${name})` : 'Pilih produk'}
       className={cn(

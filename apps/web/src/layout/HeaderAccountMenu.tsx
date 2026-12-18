@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
+import { useGuardedNavigate } from '../lib/unsaved-guard'
 import { ROLE_LABELS, canAccessPath } from '../lib/roles'
 import { useSession } from '../lib/useSession'
 import { cn } from '../ui/cn'
@@ -60,7 +61,7 @@ export function formatAccountGreeting(
 export function HeaderAccountMenu({ now }: { now?: Date }) {
   const { profile } = useSession()
   const location = useLocation()
-  const navigate = useNavigate()
+  const { guardedNavigate } = useGuardedNavigate()
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -132,7 +133,7 @@ export function HeaderAccountMenu({ now }: { now?: Date }) {
                 role="menuitem"
                 onClick={() => {
                   setOpen(false)
-                  navigate('/profil')
+                  guardedNavigate('/profil')
                 }}
                 className="block w-full px-3 py-2 text-left text-[12px] font-medium text-ink hover:bg-soft"
               >
@@ -144,7 +145,7 @@ export function HeaderAccountMenu({ now }: { now?: Date }) {
               role="menuitem"
               onClick={() => {
                 setOpen(false)
-                navigate('/logout')
+                guardedNavigate('/logout')
               }}
               className="block w-full border-t border-line px-3 py-2 text-left text-[12px] font-medium text-danger hover:bg-soft"
             >

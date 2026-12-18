@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useGuardedNavigate } from '../lib/unsaved-guard'
 import { canAccessPath } from '../lib/roles'
 import { useSession } from '../lib/useSession'
 import { cn } from '../ui/cn'
@@ -98,7 +98,7 @@ export function GlobalSearchButton({ className }: { compact?: boolean; className
 
 export function GlobalSearchDialog() {
   const { profile } = useSession()
-  const navigate = useNavigate()
+  const { guardedNavigate } = useGuardedNavigate()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -126,8 +126,8 @@ export function GlobalSearchDialog() {
 
   function choose(result: SearchResult | undefined): void {
     if (result === undefined) return
-    navigate(result.item.path)
     close()
+    guardedNavigate(result.item.path)
   }
 
   useEffect(() => {
