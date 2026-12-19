@@ -183,4 +183,42 @@ describe('A80: Kalender Iklan', () => {
     expect(screen.getAllByText(/8 November 2026/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/leads/).length).toBeGreaterThan(0)
   })
+
+  it('menampilkan label jenis acara pada agenda saat batch sama dipakai Seminar dan Webinar', async () => {
+    const seminarRow = {
+      ...adPage.rows[0]!,
+      id: '44444444-4444-4444-8444-444444444444',
+      event_id: '55555555-5555-4555-8555-555555555555',
+      category: 'Seminar',
+      event_type: 'Seminar Offline',
+      batch: '5',
+      deadline_date: '2026-11-12',
+    }
+    const webinarRow = {
+      ...adPage.rows[0]!,
+      id: '44444444-4444-4444-8444-444444444445',
+      event_id: EVENT_ID,
+      category: 'Webinar',
+      event_type: 'Webinar Online',
+      batch: '5',
+      deadline_date: '2026-11-14',
+    }
+    requestMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
+      if (path.startsWith('/api/event-calendar') && (init?.method === undefined || init.method === 'GET')) {
+        return { events: [], products: [{ code: 'BM', name: 'Bisnis Masteri' }] }
+      }
+      if (path.startsWith('/api/ad-calendar') && (init?.method === undefined || init.method === 'GET')) {
+        return {
+          ...adPage,
+          rows: [seminarRow, webinarRow],
+        }
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+
+    renderCalendar()
+    fireEvent.click(screen.getByRole('tab', { name: 'Kalender Iklan' }))
+    expect(await screen.findByText(/Batch 5 · Seminar/)).toBeTruthy()
+    expect(screen.getByText(/Batch 5 · Webinar/)).toBeTruthy()
+  })
 })

@@ -322,6 +322,7 @@ export type FollowUpQueueOverview = {
   products: Array<{ code: string; name: string; bank_accounts?: OrderOnlineBankAccount[] }>
   sessions?: Array<{ code: string; name: string }>
   batches?: string[]
+  event_types?: string[]
   summary_by_product: FollowUpQueueProductSummary[]
   auto_rules: FollowUpAutoRuleItem[]
   items: FollowUpQueueItem[]
@@ -463,6 +464,7 @@ export type BroadcastDryRunResult = {
     name: string | null
     phone: string | null
     product_code: string | null
+    event_type?: string | null
     batch: string | null
     session: string
     city: string | null
@@ -485,6 +487,8 @@ export function sendFollowUpBroadcast(payload: {
   product_code: string
   batches?: string[]
   sessions?: string[]
+  event_types?: string[]
+  event_type?: string
   payment_status: BroadcastPaymentStatus
   city?: string
   dedupe_by_phone?: boolean

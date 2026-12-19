@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 120 (`0001_extensions.sql` .. `20261219020000_product_logo_url.sql`)
-- **`public.schema_version()` tertinggi:** **124** (`20261219020000_product_logo_url.sql`)
+- **Total file migrasi:** 121 (`0001_extensions.sql` .. `20261219030000_same_batch_event_type_isolation.sql`)
+- **`public.schema_version()` tertinggi:** **125** (`20261219030000_same_batch_event_type_isolation.sql`)
 - **Tabel aktif:** 55 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -13,7 +13,7 @@
 
 | Tabel | Dibuat di | Alter Terakhir (jumlah) |
 |---|---|---|
-| `ad_calendar` | `20261119120000_ad_calendar_dan_performance_discipline.sql`#L36 | `20261120110000_ad_calendar_auto_incomplete.sql`#L16 (2x) |
+| `ad_calendar` | `20261119120000_ad_calendar_dan_performance_discipline.sql`#L36 | `20261219030000_same_batch_event_type_isolation.sql`#L10 (3x) |
 | `ad_spend_cards` | `20261121120000_ad_spend_cards.sql`#L13 | `20261121120000_ad_spend_cards.sql`#L49 (1x) |
 | `ad_spend_report_entries` | `20261121160000_ad_spend_entries_schema.sql`#L11 | `20261121160000_ad_spend_entries_schema.sql`#L28 (1x) |
 | `ad_spend_reports` | `0048_ad_spend_reports.sql`#L9 | `20261121160000_ad_spend_entries_schema.sql`#L41 (4x) |
@@ -83,9 +83,9 @@
 | `actor_can_order` | `0054_advertiser_shared_product.sql` | L9-L11 | 2x | `(p_actor uuid, p_product_code text, p_advertiser_code text)` |
 | `actor_can_product` | `0047_remove_legacy_roles.sql` | L49-L62 | 2x | `(p_actor uuid, p_code text)` |
 | `actor_has_permission` | `0058_team_manage_delegation.sql` | L13-L25 | 3x | `(p_actor uuid, p_key text)` |
-| `ad_calendar_page` | `20261120110000_ad_calendar_auto_incomplete.sql` | L45-L166 | 3x | `(p_actor uuid, p_from date default null, p_to date default null)` |
-| `ad_calendar_publish_date` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L670-L719 | 2x | `(p_advertiser_id uuid, p_product_id uuid, p_batch text)` |
-| `ad_calendar_scores` | `20261119120000_ad_calendar_dan_performance_discipline.sql` | L107-L175 | 1x | `(p_actor uuid, p_date_from date, p_date_to date, p_advertiser_key text default null, p_...)` |
+| `ad_calendar_page` | `20261219030000_same_batch_event_type_isolation.sql` | L206-L352 | 4x | `(p_actor uuid, p_from date default null, p_to date default null)` |
+| `ad_calendar_publish_date` | `20261219030000_same_batch_event_type_isolation.sql` | L44-L103 | 3x | `(p_advertiser_id uuid, p_product_id uuid, p_batch text, p_event_type text default null)` |
+| `ad_calendar_scores` | `20261219030000_same_batch_event_type_isolation.sql` | L110-L204 | 2x | `(p_actor uuid, p_date_from date, p_date_to date, p_advertiser_key text default null, p_...)` |
 | `ad_spend_actor_advertiser` | `0048_ad_spend_reports.sql` | L161-L171 | 1x | `(p_actor uuid)` |
 | `ad_spend_actor_can_edit_card` | `20261121170000_ad_spend_resumes.sql` | L53-L83 | 1x | `(p_actor uuid, p_card_id uuid)` |
 | `ad_spend_cards_list` | `20261123130000_ad_spend_cards_list.sql` | L10-L51 | 1x | `()` |
@@ -96,12 +96,12 @@
 | `admin_create_user` | `20261121150000_product_assignment_sync.sql` | L125-L253 | 6x | `(p_actor_user_id uuid, p_username text, p_display_name text, p_initial_password text, p...)` |
 | `admin_delete_user` | `0060_team_delete_policy.sql` | L24-L42 | 3x | `(p_actor uuid, p_target uuid)` |
 | `admin_update_user` | `20261121150000_product_assignment_sync.sql` | L258-L372 | 5x | `(p_actor_user_id uuid, p_target_user_id uuid, p_display_name text, p_role text, p_activ...)` |
-| `advertiser_breakdown` | `0062_performance_recent_batches.sql` | L18-L289 | 2x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
-| `advertiser_performance` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L858-L1460 | 4x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
+| `advertiser_breakdown` | `20261219030000_same_batch_event_type_isolation.sql` | L1289-L1566 | 3x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
+| `advertiser_performance` | `20261219030000_same_batch_event_type_isolation.sql` | L641-L1281 | 5x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
 | `advertiser_performance_year` | `20261120100000_performance_kpi_dan_snapshot.sql` | L252-L455 | 1x | `(p_advertiser_code text, p_product_code text default null)` |
 | `advertiser_status_list` | `0059_status_pages.sql` | L128-L171 | 1x | `()` |
 | `ai_cancel_draft` | `20261119140000_citta_ai_grup.sql` | L391-L420 | 1x | `(p_draft_id uuid, p_group_id text)` |
-| `ai_confirm_draft` | `20261120110000_ad_calendar_auto_incomplete.sql` | L172-L445 | 2x | `(p_actor uuid, p_draft_id uuid, p_group_id text, p_selection integer[] default null)` |
+| `ai_confirm_draft` | `20261219030000_same_batch_event_type_isolation.sql` | L355-L633 | 3x | `(p_actor uuid, p_draft_id uuid, p_group_id text, p_selection integer[] default null)` |
 | `ai_retention` | `20261119140000_citta_ai_grup.sql` | L426-L439 | 1x | `()` |
 | `app_role` | `0027_permission_enforcement.sql` | L2-L4 | 2x | `()` |
 | `batch_remap_orders` | `0029_post_audit_fixes.sql` | L77-L152 | 3x | `(p_order_ids text[], p_canonical_target text, p_parsed jsonb, p_save_alias boolean defa...)` |
@@ -163,7 +163,7 @@
 | `purge_ad_spend_drafts` | `20261121170000_ad_spend_resumes.sql` | L712-L742 | 1x | `()` |
 | `purge_expired_sessions` | `0026_master_features_and_stability.sql` | L185-L201 | 1x | `()` |
 | `purge_expired_unmapped_orders` | `0026_master_features_and_stability.sql` | L134-L176 | 1x | `(p_retention_days int default 90)` |
-| `recent_batches` | `20261106090000_advertiser_notes_and_recent_batches.sql` | L50-L140 | 1x | `(p_product_code text, p_advertiser_code text default null, p_limit integer default 3)` |
+| `recent_batches` | `20261219030000_same_batch_event_type_isolation.sql` | L1574-L1670 | 2x | `(p_product_code text, p_advertiser_code text default null, p_limit integer default 3, p...)` |
 | `refresh_ad_spend_resume` | `20261207100000_ad_spend_kpi_and_permanent_history.sql` | L27-L156 | 2x | `(p_card_id uuid)` |
 | `refund_order` | `0063_reschedule_and_refund.sql` | L294-L358 | 1x | `(p_actor uuid, p_order_id text, p_reason text)` |
 | `refund_page` | `20261216211000_phone_search_refund_tax_ots.sql` | L6-L124 | 2x | `(p_search text DEFAULT NULL::text, p_date_from date DEFAULT NULL::date, p_date_to date ...)` |
@@ -179,7 +179,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261219020000_product_logo_url.sql` | L11-L12 | 92x | `()` |
+| `schema_version` | `20261219030000_same_batch_event_type_isolation.sql` | L4-L5 | 93x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

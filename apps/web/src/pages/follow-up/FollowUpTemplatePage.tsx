@@ -263,6 +263,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   }, [matrix?.product.bank_accounts, matrix?.product.fallback_bank_accounts])
 
   const samplePrefix = matrix?.product.code || 'DV03'
+  const isWebinarPreview = selectedEventType?.kind === 'webinar'
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
       buildFollowUpSampleValues({
@@ -270,10 +271,18 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
         produk: matrix?.product.name ?? 'Master Tiktok Indonesia',
         pengiklan: selectedAdvName,
         jenis: selectedEventType?.name ?? 'Jenis Acara',
+        ...(isWebinarPreview
+          ? {
+              jam: '19:00 WIB',
+              kota: '-',
+              venue: 'Zoom Meeting',
+              jadwal: 'Sabtu, 20 Des 2026, 19:00 WIB — Zoom Meeting',
+            }
+          : {}),
         'e-ticket': `${window.location.origin}/access/${samplePrefix}-283818331`,
         ...(resolvedBankAccountsText ? { bank_accounts: resolvedBankAccountsText } : {}),
       }),
-    [samplePrefix, matrix?.product.name, selectedAdvName, selectedEventType?.name, resolvedBankAccountsText],
+    [samplePrefix, matrix?.product.name, selectedAdvName, selectedEventType?.name, isWebinarPreview, resolvedBankAccountsText],
   )
 
   const productOptions = useMemo(() => {

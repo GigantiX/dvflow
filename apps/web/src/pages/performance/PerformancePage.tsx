@@ -69,8 +69,23 @@ type PerformanceFilters = {
   advertiserCode: string
   productCode: string
   batch: string
+  eventType: string
   dateFrom: string
   dateTo: string
+}
+
+const EVENT_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'Seminar Offline', label: 'Seminar Offline' },
+  { value: 'Webinar Online', label: 'Webinar Online' },
+  { value: 'Hybrid', label: 'Hybrid' },
+]
+
+function shortEventTypeLabel(eventType: string | null | undefined): string | null {
+  const norm = (eventType ?? '').trim()
+  if (norm === 'Seminar Offline') return 'Seminar'
+  if (norm === 'Webinar Online') return 'Webinar'
+  if (norm === '') return null
+  return norm
 }
 
 const DEFAULT_PERIOD: PeriodPresetKey = 'thisMonth'
@@ -182,6 +197,7 @@ export function PerformancePage() {
     advertiserCode: '',
     productCode: scopeProduct ?? '',
     batch: '',
+    eventType: '',
     dateFrom: initial.from,
     dateTo: initial.to,
   })
@@ -237,6 +253,7 @@ export function PerformancePage() {
       p_advertiser_code: null,
       p_product_code: emptyToNull(filters.productCode),
       p_batch: emptyToNull(filters.batch),
+      p_event_type: emptyToNull(filters.eventType),
       p_date_from: emptyToNull(filters.dateFrom),
       p_date_to: emptyToNull(filters.dateTo),
       p_granularity: effectiveGranularity,
@@ -250,7 +267,7 @@ export function PerformancePage() {
   // punya parameter tanggal. Hanya pengiklan + filter produk/batch yang diteruskan.
   // `key` disimpan bersama hasil agar data pengiklan lama tidak tampil sesaat
   // ketika pengguna berpindah pengiklan (useAsyncData menahan data sebelumnya).
-  const breakdownKey = JSON.stringify([effectiveAdvertiserCode, filters.productCode, detailMode ? '' : filters.batch])
+  const breakdownKey = JSON.stringify([effectiveAdvertiserCode, filters.productCode, detailMode ? '' : filters.batch, detailMode ? '' : filters.eventType])
   const {
     data: breakdownState,
     loading: breakdownLoading,
@@ -263,6 +280,7 @@ export function PerformancePage() {
       p_advertiser_code: code,
       p_product_code: emptyToNull(filters.productCode),
       p_batch: detailMode ? null : emptyToNull(filters.batch),
+      p_event_type: detailMode ? null : emptyToNull(filters.eventType),
       p_limit: 200,
       // A57: produk = 2 batch terakhir per produk; batch = 5 terakhir (dipakai
       // hanya setelah produk dipilih).
@@ -387,7 +405,7 @@ export function PerformancePage() {
   function clearAll(): void {
     const range = periodPresetRange(DEFAULT_PERIOD)
     // Produk adalah scope global: Clear All tidak boleh melepasnya (A97).
-    setFilters({ advertiserCode: '', productCode: scopeProduct ?? '', batch: '', dateFrom: range.from, dateTo: range.to })
+    setFilters({ advertiserCode: '', productCode: scopeProduct ?? '', batch: '', eventType: '', dateFrom: range.from, dateTo: range.to })
     setGranularityMode('auto')
     setCustomPeriod(false)
     setSearch('')
@@ -410,6 +428,11 @@ export function PerformancePage() {
       label: `Batch: ${filters.batch}`,
       onRemove: () => changeFilters({ batch: '' }),
     },
+    detailMode || filters.eventType === '' ? null : {
+      key: 'eventType',
+      label: `Jenis: ${filters.eventType}`,
+      onRemove: () => changeFilters({ eventType: '' }),
+    },
     detailMode ? null : {
       key: 'period',
       label: `Periode: ${periodLabel}`,
@@ -421,16 +444,27 @@ export function PerformancePage() {
     <div className="filter-bar flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-card p-3.5">
       <div className="filter-row flex min-w-0 flex-wrap items-center gap-2.5">
         {detailMode ? null : (
-          <SuggestInput
-            id="filter-batch-performa"
-            ariaLabel="Filter batch"
-            className={CONTROL_WIDTH}
-            value={filters.batch}
-            placeholder={filters.productCode === '' ? 'Batch (pilih produk untuk saran)' : 'Batch (mis. 392)'}
-            options={batchSuggestions}
-            onFocus={() => setBatchSuggestOpen(true)}
-            onChange={(value) => changeFilters({ batch: value })}
-          />
+          <>
+            <SuggestInput
+              id="filter-batch-performa"
+              ariaLabel="Filter batch"
+              className={CONTROL_WIDTH}
+              value={filters.batch}
+              placeholder={filters.productCode === '' ? 'Batch (pilih produk untuk saran)' : 'Batch (mis. 392)'}
+              options={batchSuggestions}
+              onFocus={() => setBatchSuggestOpen(true)}
+              onChange={(value) => changeFilters({ batch: value })}
+            />
+            <Select
+              id="filter-jenis-performa"
+              ariaLabel="Filter jenis acara"
+              className={CONTROL_WIDTH}
+              value={filters.eventType}
+              placeholder="Semua jenis acara"
+              options={EVENT_TYPE_OPTIONS}
+              onChange={(value) => changeFilters({ eventType: value })}
+            />
+          </>
         )}
         {ownScope ? null : (
           <Select
@@ -1147,7 +1181,11 @@ function BatchBreakdownCard({
         <>
           <div className="px-3.5 pb-3">
             <ComparisonChart
-              labels={chartRows.map((batch) => batch.batch ?? 'Tanpa batch')}
+              labels={chartRows.map((batch) => {
+                const shortType = shortEventTypeLabel(batch.event_type)
+                const base = batch.batch ?? 'Tanpa batch'
+                return shortType === null ? base : `${base} · ${shortType}`
+              })}
               series={[
                 { key: 'spend', label: 'Total Spend', color: '#4f46f5', values: chartRows.map((batch) => metricNumber(batch.total_spend)) },
                 { key: 'omzet', label: 'Omzet', color: '#35c96c', values: chartRows.map((batch) => metricNumber(batch.omzet)) },
@@ -1162,7 +1200,7 @@ function BatchBreakdownCard({
           <DataTable
             rowNumbers
             columns={[
-              { key: 'batch', header: 'Batch', minWidth: 80 },
+              { key: 'batch', header: 'Batch', minWidth: 130 },
               { key: 'activity', header: 'Aktivitas Terakhir', minWidth: 130 },
               { key: 'spend', header: 'Total Spend', align: 'right', minWidth: 130 },
               { key: 'tickets', header: 'Tiket', align: 'right', minWidth: 80 },
@@ -1172,10 +1210,17 @@ function BatchBreakdownCard({
             ]}
             stickyHeader={false}
           >
-            {batches.map((batch) => (
-              <TableRow key={`${batch.product_code ?? ''}-${batch.batch ?? 'tanpa-batch'}`}>
-                <TableCell>{batch.batch ?? '-'}</TableCell>
-                <TableCell>{formatDate(batch.last_activity)}</TableCell>
+            {batches.map((batch) => {
+              const shortType = shortEventTypeLabel(batch.event_type)
+              return (
+                <TableRow key={`${batch.product_code ?? ''}-${batch.batch ?? 'tanpa-batch'}-${batch.event_type ?? ''}`}>
+                  <TableCell>
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span>{batch.batch ?? '-'}</span>
+                      {shortType === null ? null : <Badge tone="neutral">{shortType}</Badge>}
+                    </span>
+                  </TableCell>
+                  <TableCell>{formatDate(batch.last_activity)}</TableCell>
                 <TableCell align="right">{formatMoney(batch.total_spend)}</TableCell>
                 <TableCell align="right">{formatCount(batch.tickets)}</TableCell>
                 <TableCell align="right">{formatMoney(batch.omzet)}</TableCell>
@@ -1184,7 +1229,8 @@ function BatchBreakdownCard({
                 </TableCell>
                 <TableCell align="right">{formatRoas(batch.roas)}</TableCell>
               </TableRow>
-            ))}
+              )
+            })}
           </DataTable>
         </>
       )}

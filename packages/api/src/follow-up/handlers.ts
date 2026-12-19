@@ -299,6 +299,15 @@ function categoryMatchesKind(category: string | null | undefined, kind: EventKin
   return null
 }
 
+function eventKindFromOrderEventType(eventType: string | null | undefined): EventKind | null {
+  if (!eventType) return null
+  const norm = eventType.trim().toLowerCase()
+  if (norm === 'webinar online' || norm === 'webinar') return 'webinar'
+  if (norm === 'seminar offline' || norm === 'seminar' || norm === 'workshop') return 'seminar'
+  if (norm === 'hybrid') return 'hybrid'
+  return null
+}
+
 async function resolveOrderSchedule(
   context: RouteContext,
   target: {
@@ -346,13 +355,13 @@ async function resolveOrderSchedule(
       if (!sameLoose(row.city, target.city)) continue
       score += 4
     }
+    const catMatch = categoryMatchesKind(row.category, target.eventKind)
+    if (catMatch === false) continue
     if (target.eventTypeCode && row.event_type_code) {
       if (normalizeCode(row.event_type_code) !== normalizeCode(target.eventTypeCode)) continue
       score += 2
-    } else {
-      const catMatch = categoryMatchesKind(row.category, target.eventKind)
-      if (catMatch === false) continue
-      if (catMatch === true) score += 2
+    } else if (catMatch === true) {
+      score += 2
     }
     if (score > 0 && score > bestScore) {
       best = row
@@ -492,13 +501,16 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow, 
   const effSessionRaw = effectiveSessionOf(order)
   const effCity = effectiveCityOf(order)
 
+  const resolvedEventKind: EventKind | null =
+    (eventType?.kind as EventKind | undefined) ?? eventKindFromOrderEventType(order.event_type)
+
   const schedule = await resolveOrderSchedule(
     context,
     {
       productCode: product?.code ?? productCode,
       batch: effBatch,
       sessionCode: effSessionRaw,
-      eventKind: (eventType?.kind as EventKind | undefined) ?? null,
+      eventKind: resolvedEventKind,
       eventTypeCode: eventType?.code ?? null,
       city: effCity,
     },

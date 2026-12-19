@@ -51,10 +51,18 @@ function deadlineAdvertiserCodes(
       item.event_id === row.event_id
       && item.product_code === row.product_code
       && item.batch === row.batch
+      && (item.event_type ?? null) === (row.event_type ?? null)
       && item.deadline_date === row.deadline_date)
     .map((item) => item.advertiser_code)
     .filter((code): code is string => code !== null && active.has(code))
   return [...new Set(codes)]
+}
+
+function adEventLabel(row: Pick<AdCalendarRow, 'category' | 'event_type'>): string | null {
+  if (row.category !== null && row.category.trim() !== '') return row.category.trim()
+  if (row.event_type === 'Webinar Online') return 'Webinar'
+  if (row.event_type === 'Seminar Offline') return 'Seminar'
+  return row.event_type ?? null
 }
 
 function displayDate(value: string): string {
@@ -335,7 +343,7 @@ export function AdCalendarTab() {
                           >
                             <span className="flex min-w-0 items-center gap-1">
                               <span className="shrink-0 font-bold">{row.advertiser_code ?? '-'}</span>
-                              <span className="shrink-0 font-semibold">{row.batch}</span>
+                              <span className="shrink-0 font-semibold">{row.batch}{adEventLabel(row) ? `·${adEventLabel(row)?.slice(0, 3)}` : ''}</span>
                               <span className={cn('shrink-0 rounded-full px-1 py-0 text-[9px] font-semibold', statusChip(row.status))}>{row.product_code}</span>
                               {row.incomplete === true ? <span className="shrink-0 font-bold text-danger" title="Batch/pengiklan belum lengkap">!</span> : null}
                             </span>
@@ -372,7 +380,7 @@ export function AdCalendarTab() {
                   <button type="button" onClick={() => setSelected(row)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-left hover:bg-soft lg:flex-nowrap">
                     <span className="w-[122px] shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink">{displayDate(row.deadline_date)}</span>
                     {row.incomplete === true ? <span className="shrink-0 font-bold text-danger" title="Batch/pengiklan belum lengkap">!</span> : null}
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{row.advertiser_code ?? '-'} — {row.advertiser_name ?? 'Tanpa pengiklan'} · {row.product_code} · Batch {row.batch}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{row.advertiser_code ?? '-'} — {row.advertiser_name ?? 'Tanpa pengiklan'} · {row.product_code} · Batch {row.batch}{adEventLabel(row) ? ` · ${adEventLabel(row)}` : ''}</span>
                     <span className="w-full text-[12px] text-ink-soft lg:w-[180px] lg:shrink-0">{row.publish_date === null ? 'Belum tayang' : `Tayang ${displayDate(row.publish_date)}`}</span>
                     <span className="w-[54px] shrink-0 text-right text-[12px] font-semibold text-ink-soft">{adCalendarScoreText(row)}</span>
                     <Badge tone={statusTone(row.status)}>{adCalendarStatusLabel(row)}</Badge>
@@ -413,7 +421,7 @@ export function AdCalendarTab() {
                   <Badge tone={statusTone(row.status)}>{adCalendarStatusLabel(row)}</Badge>
                   <span className="shrink-0 text-[12px] font-semibold text-ink">{row.advertiser_code ?? '-'}</span>
                   {row.incomplete === true ? <span className="shrink-0 font-bold text-danger" title="Batch/pengiklan belum lengkap">!</span> : null}
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{row.product_code} · Batch {row.batch}</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{row.product_code} · Batch {row.batch}{adEventLabel(row) ? ` · ${adEventLabel(row)}` : ''}</span>
                   <span className="text-[12px] text-ink-soft">{adCalendarScoreText(row)}</span>
                 </button>
               </li>

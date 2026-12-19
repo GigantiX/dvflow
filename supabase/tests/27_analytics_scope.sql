@@ -93,9 +93,9 @@ select throws_ok($$select public.advertiser_performance(null,null,null,'2026-09-
   'DF006', 'FORBIDDEN', 'member tanpa izin Performa ditolak');
 
 reset role;
-select is(has_function_privilege('anon','public.advertiser_performance(text,text,text,date,date,text)','execute'), false,
+select is(has_function_privilege('anon','public.advertiser_performance(text,text,text,date,date,text,text)','execute'), false,
   'advertiser_performance tidak bisa dipanggil anon');
-select is(has_function_privilege('authenticated','public.advertiser_performance(text,text,text,date,date,text)','execute'), true,
+select is(has_function_privilege('authenticated','public.advertiser_performance(text,text,text,date,date,text,text)','execute'), true,
   'advertiser_performance bisa dipanggil authenticated');
 
 select * from finish();

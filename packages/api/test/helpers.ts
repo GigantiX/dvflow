@@ -1333,6 +1333,15 @@ export function createFakeDb(state: FakeState): Db {
             const advertiser = state.config.advertisers.find((item) => item['id'] === row['advertiser_id'])
             const event = state.eventCalendar.find((item) => item['id'] === row['event_id'])
             const batch = String(row['batch'] ?? '')
+            const category = String(event?.['category'] ?? '').trim().toLowerCase()
+            const derivedEventType = category === 'webinar'
+              ? 'Webinar Online'
+              : category === 'seminar' || category === 'workshop'
+                ? 'Seminar Offline'
+                : category === 'hybrid'
+                  ? 'Hybrid'
+                  : null
+            const rowEventType = (row['event_type'] as string | null | undefined) ?? derivedEventType
             const orderDates = state.orders
               .filter((order) => {
                 const productCode = String(order['product_code'] ?? '').toUpperCase()
@@ -1340,6 +1349,7 @@ export function createFakeDb(state: FakeState): Db {
                 return productCode === String(row['product_code'] ?? '').toUpperCase()
                   && advertiserCode === String(advertiser?.['code'] ?? '').toUpperCase()
                   && String(order['batch'] ?? '') === batch
+                  && (rowEventType === null || order['event_type'] === rowEventType)
                   && order['source'] !== 'ots'
                   && order['product_parse_status'] !== 'invalid'
               })
@@ -1349,7 +1359,8 @@ export function createFakeDb(state: FakeState): Db {
             const reportDates = state.adSpendReports
               .filter((report) => report['advertiser_id'] === row['advertiser_id']
                 && (report['product_id'] === product?.['id'] || report['product_code'] === row['product_code'])
-                && String(report['batch'] ?? '') === batch)
+                && String(report['batch'] ?? '') === batch
+                && (rowEventType === null || report['event_type'] == null || report['event_type'] === rowEventType))
               .map((report) => String(report['date_from'] ?? '').slice(0, 10))
               .filter((value) => value !== '')
               .sort()
@@ -1375,6 +1386,7 @@ export function createFakeDb(state: FakeState): Db {
               event_id: row['event_id'],
               event_date: event?.['event_date'] ?? null,
               category: event?.['category'] ?? null,
+              event_type: rowEventType,
               start_time: event?.['start_time'] ?? null,
               location: event?.['location'] ?? null,
               product_code: row['product_code'],
@@ -1436,6 +1448,7 @@ export function createFakeDb(state: FakeState): Db {
         let firstEventId: string | null = null
         let firstDate: string | null = null
         let firstTime: string | null = null
+        let firstCategory: string | null = null
         let adSaved = 0
         let adSkipped = 0
         let adIncomplete = false
@@ -1480,6 +1493,7 @@ export function createFakeDb(state: FakeState): Db {
             if (firstDate === null || eventDate < firstDate || (eventDate === firstDate && eventTime < (firstTime ?? '99:99'))) {
               firstDate = eventDate
               firstTime = eventTime
+              firstCategory = String(item['category'] ?? '')
               firstEventId = id
             }
           })
@@ -1509,11 +1523,20 @@ export function createFakeDb(state: FakeState): Db {
               : [null]
             adIncomplete = adBatch === '?' || advertisers.length === 0
 
+            const catNorm = (firstCategory ?? '').trim().toLowerCase()
+            const adEventType = catNorm === 'webinar'
+              ? 'Webinar Online'
+              : catNorm === 'seminar' || catNorm === 'workshop'
+                ? 'Seminar Offline'
+                : catNorm === 'hybrid'
+                  ? 'Hybrid'
+                  : null
             for (const advertiserId of targets) {
               const existing = state.adCalendar.find((row) =>
                 row['advertiser_id'] === advertiserId
                 && row['product_code'] === draft['product_code']
                 && row['batch'] === adBatch
+                && (row['event_type'] ?? null) === adEventType
                 && (advertiserId !== null || row['event_id'] === firstEventId),
               )
               if (advertiserId !== null && existing !== undefined && existing['source'] === 'manual') {
@@ -1522,6 +1545,7 @@ export function createFakeDb(state: FakeState): Db {
               }
               if (existing !== undefined) {
                 existing['event_id'] = firstEventId
+                existing['event_type'] = adEventType
                 existing['deadline_date'] = adDeadline
                 existing['source'] = 'ai'
                 existing['ai_draft_id'] = draft['id']
@@ -1533,6 +1557,7 @@ export function createFakeDb(state: FakeState): Db {
                   advertiser_id: advertiserId,
                   product_code: draft['product_code'],
                   batch: adBatch,
+                  event_type: adEventType,
                   deadline_date: adDeadline,
                   source: 'ai',
                   ai_draft_id: draft['id'],

@@ -1321,4 +1321,138 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
     const stillQueued = ctx.state.followUpQueue.filter((q) => q['status'] === 'queued')
     expect(stillQueued.length).toBe(1)
   })
+
+  it('memisahkan jadwal variabel FU dan Broadcast saat Batch 5 punya Seminar Offline & Webinar Online sekaligus', async () => {
+    const ctx = await setup()
+    ctx.state.config.products[0]!['active'] = true
+    // Tambah event type kedua berkategori seminar agar pencocokan via kind menjadi ambigu bila parse invalid.
+    ctx.state.config.eventTypes.push({
+      id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+      name: 'Bootcamp',
+      code: 'BC',
+      kind: 'seminar',
+      active: true,
+    })
+
+    // Dua jadwal di Kalender Event dengan produk KM & batch sama-sama "5": 1 Seminar, 1 Webinar.
+    ctx.state.eventCalendar.push(
+      {
+        id: 'evt-sem-b5',
+        product_code: 'KM',
+        category: 'Seminar',
+        event_date: '2026-12-20',
+        start_time: '09:00:00',
+        time_zone: 'WIB',
+        location: 'Hotel Aston Jakarta',
+        city: 'Jakarta',
+        batch: '5',
+        session_code: 'S1',
+      },
+      {
+        id: 'evt-web-b5',
+        product_code: 'KM',
+        category: 'Webinar',
+        event_date: '2026-12-22',
+        start_time: '19:30:00',
+        time_zone: 'WIB',
+        location: 'Zoom Meeting Link B5',
+        city: 'Online',
+        batch: '5',
+        session_code: 'S1',
+      },
+    )
+
+    // Order tanpa format raw valid / event_type eksplisit dari DB (mis. OTS atau multi-seminar) + order Webinar Batch 5.
+    ctx.state.orders.push(
+      {
+        id: 'ord-sem-b5',
+        order_id: 'KM-SEM-B5',
+        source: 'orderonline',
+        name: 'Andi Seminar',
+        phone: '081211112222',
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'Legacy Seminar B5',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Seminar Offline',
+        batch: '5',
+        session: 'S1',
+        city: 'Jakarta',
+        app_status: 'Paid',
+        quantity: 1,
+        gross_amount: 100000,
+        created_at: '2026-12-01T01:00:00Z',
+      },
+      {
+        id: 'ord-web-b5',
+        order_id: 'KM-WEB-B5',
+        source: 'orderonline',
+        name: 'Sinta Webinar',
+        phone: '081233334444',
+        product_code: 'KM',
+        product_name: 'Kuliner Masteri',
+        product_raw: 'Legacy Webinar B5',
+        advertiser_code: '01',
+        advertiser_name: 'Zul',
+        event_type: 'Webinar Online',
+        batch: '5',
+        session: 'S1',
+        city: 'Online',
+        app_status: 'Paid',
+        quantity: 1,
+        gross_amount: 100000,
+        created_at: '2026-12-01T02:00:00Z',
+      },
+    )
+
+    const semCtxRes = await call(ctx, ctx.admin, 'GET', '/api/orders/KM-SEM-B5/follow-up')
+    expect(semCtxRes.status).toBe(200)
+    const semCtx = await readBody<{
+      ok: true
+      data: {
+        order: { location: string | null; date_label: string | null; time_label: string | null; schedule_found: boolean }
+      }
+    }>(semCtxRes)
+    expect(semCtx.data.order.schedule_found).toBe(true)
+    expect(semCtx.data.order.location).toBe('Hotel Aston Jakarta')
+    expect(semCtx.data.order.time_label).toBe('09:00 WIB')
+
+    const webCtxRes = await call(ctx, ctx.admin, 'GET', '/api/orders/KM-WEB-B5/follow-up')
+    expect(webCtxRes.status).toBe(200)
+    const webCtx = await readBody<{
+      ok: true
+      data: {
+        order: { location: string | null; date_label: string | null; time_label: string | null; schedule_found: boolean }
+      }
+    }>(webCtxRes)
+    expect(webCtx.data.order.schedule_found).toBe(true)
+    expect(webCtx.data.order.location).toBe('Zoom Meeting Link B5')
+    expect(webCtx.data.order.time_label).toBe('19:30 WIB')
+
+    // Broadcast filter event_types memisahkan Batch 5 Webinar dari Batch 5 Seminar.
+    const bcWebRes = await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'KM',
+      batches: ['5'],
+      event_types: ['Webinar Online'],
+      payment_status: 'paid',
+      message: 'Halo {nama}, webinar {venue}',
+      dry_run: true,
+    })
+    expect(bcWebRes.status).toBe(200)
+    const bcWeb = await readBody<{
+      ok: true
+      data: { matched_count: number; sample: Array<{ order_id: string; event_type?: string | null }>; preview_message: string | null }
+    }>(bcWebRes)
+    expect(bcWeb.data.matched_count).toBe(1)
+    expect(bcWeb.data.sample[0]?.order_id).toBe('KM-WEB-B5')
+    expect(bcWeb.data.sample[0]?.event_type).toBe('Webinar Online')
+    expect(bcWeb.data.preview_message).toContain('Zoom Meeting Link B5')
+
+    // Queue overview mengembalikan event_types yang dipakai produk.
+    const overviewRes = await call(ctx, ctx.admin, 'GET', '/api/follow-up/queue?product=KM')
+    expect(overviewRes.status).toBe(200)
+    const overviewBody = await readBody<{ ok: true; data: { event_types?: string[] } }>(overviewRes)
+    expect(overviewBody.data.event_types).toEqual(expect.arrayContaining(['Seminar Offline', 'Webinar Online']))
+  })
 })

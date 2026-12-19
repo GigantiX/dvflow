@@ -28,6 +28,14 @@ function parseStringArray(value: unknown): string[] {
     .filter((item) => item !== '')
 }
 
+function normalizeBroadcastEventType(value: string): string {
+  const norm = value.trim().toLowerCase()
+  if (norm === 'seminar' || norm === 'seminar offline') return 'seminar offline'
+  if (norm === 'webinar' || norm === 'webinar online') return 'webinar online'
+  if (norm === 'hybrid') return 'hybrid'
+  return norm
+}
+
 function parsePaymentStatus(value: string | null): PaymentStatusFilter {
   const norm = (value ?? '').trim().toLowerCase()
   if (norm === 'paid') return 'paid'
@@ -67,6 +75,10 @@ export async function broadcastEnqueueFollowUp(context: RouteContext): Promise<R
 
   const rawSessions = parseStringArray(body['sessions'])
   const sessionSet = new Set(rawSessions.map((s) => normalizeCode(s)).filter(Boolean))
+  const rawEventTypes = parseStringArray(body['event_types'])
+  const singleEventType = (readString(body, 'event_type') ?? '').trim()
+  if (singleEventType !== '') rawEventTypes.push(singleEventType)
+  const eventTypeSet = new Set(rawEventTypes.map((et) => normalizeBroadcastEventType(et)).filter(Boolean))
   const cityFilter = (readString(body, 'city') ?? '').trim().toLowerCase()
   const dedupeByPhone = body['dedupe_by_phone'] === undefined ? true : Boolean(body['dedupe_by_phone'])
   const dryRun = Boolean(body['dry_run'])
@@ -125,6 +137,10 @@ export async function broadcastEnqueueFollowUp(context: RouteContext): Promise<R
       const effSession = normalizeCode(o.effective_session ?? o.session ?? '')
       if (!sessionSet.has(effSession)) return false
     }
+    if (eventTypeSet.size > 0) {
+      const orderEventType = normalizeBroadcastEventType(o.event_type ?? '')
+      if (!eventTypeSet.has(orderEventType)) return false
+    }
     if (cityFilter !== '') {
       const effCity = (o.effective_city ?? o.city ?? '').trim().toLowerCase()
       if (!effCity.includes(cityFilter)) return false
@@ -182,6 +198,7 @@ export async function broadcastEnqueueFollowUp(context: RouteContext): Promise<R
         name: o.name,
         phone: o.phone,
         product_code: o.product_code,
+        event_type: o.event_type ?? null,
         batch: o.effective_batch ?? o.batch,
         session: formatFollowUpSessionLabel(o.effective_session ?? o.session ?? ''),
         city: o.effective_city ?? o.city,

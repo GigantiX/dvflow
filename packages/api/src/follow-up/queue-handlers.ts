@@ -236,8 +236,9 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
     return true
   })
 
-  // Kumpulkan daftar batch & sesi unik yang benar-benar dipakai di produk terpilih (untuk Broadcast Manual).
+  // Kumpulkan daftar batch, sesi, & jenis acara unik yang benar-benar dipakai di produk terpilih (untuk Broadcast Manual).
   let availableBatches: string[] = []
+  let availableEventTypes: string[] = []
   let productSessions = sessionsRows
     .filter((s) => s.active !== false)
     .map((s) => ({ code: s.code, name: s.name }))
@@ -248,6 +249,7 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
       const prodOrders = await context.db.selectRows<{
         product_code: string | null
         advertiser_code: string | null
+        event_type?: string | null
         batch: string | null
         effective_batch?: string | null
         session: string | null
@@ -255,18 +257,22 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
       }>(
         'orders',
         { product_code: `eq.${prod.code}`, order: 'created_at.desc', limit: '2000' },
-        'product_code,advertiser_code,batch,effective_batch,session,effective_session',
+        'product_code,advertiser_code,event_type,batch,effective_batch,session,effective_session',
       )
       const batchSet = new Set<string>()
+      const eventTypeSet = new Set<string>()
       const usedSessionSet = new Set<string>()
       for (const row of prodOrders) {
         if (!allowsOrder(access, row)) continue
         const normalizedBatch = normalizeBatch(row.effective_batch ?? row.batch ?? '')
         if (normalizedBatch !== '') batchSet.add(normalizedBatch)
+        const eventTypeName = (row.event_type ?? '').trim()
+        if (eventTypeName !== '') eventTypeSet.add(eventTypeName)
         const normalizedSess = normalizeCode(row.effective_session ?? row.session ?? '')
         if (normalizedSess !== '') usedSessionSet.add(normalizedSess)
       }
       availableBatches = [...batchSet].sort((a, b) => b.localeCompare(a, 'id', { numeric: true }))
+      availableEventTypes = [...eventTypeSet].sort((a, b) => a.localeCompare(b, 'id'))
       if (usedSessionSet.size > 0) {
         const filtered = productSessions.filter((s) => usedSessionSet.has(normalizeCode(s.code)))
         if (filtered.length > 0) productSessions = filtered
@@ -283,6 +289,7 @@ export async function getFollowUpQueueOverview(context: RouteContext): Promise<R
     })),
     sessions: productSessions,
     batches: availableBatches,
+    event_types: availableEventTypes,
     summary_by_product: summaryByProduct,
     auto_rules: filteredRules,
     items,
@@ -480,6 +487,7 @@ export async function bulkEnqueueFollowUp(context: RouteContext): Promise<Respon
   if (!isFollowUpSlot(slot)) throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Slot Follow-Up harus 1 sampai 6.')
 
   const appStatus = (readString(body, 'app_status') ?? '').trim()
+  const eventTypeFilter = (readString(body, 'event_type') ?? '').trim().toLowerCase()
   const batchFilter = normalizeBatch((readString(body, 'batch') ?? '').trim())
   const sessionFilter = normalizeCode((readString(body, 'session') ?? '').trim())
   const cityFilter = (readString(body, 'city') ?? '').trim().toLowerCase()
@@ -500,6 +508,7 @@ export async function bulkEnqueueFollowUp(context: RouteContext): Promise<Respon
   const matched = orders.filter((o) => {
     if (normalizeCode(o.product_code ?? '') !== productCode) return false
     if (appStatus !== '' && appStatus !== 'all' && o.app_status !== appStatus) return false
+    if (eventTypeFilter !== '' && (o.event_type ?? '').trim().toLowerCase() !== eventTypeFilter) return false
     const effBatch = normalizeBatch(o.effective_batch ?? o.batch ?? '')
     if (batchFilter !== '' && effBatch !== batchFilter) return false
     const effSession = normalizeCode(o.effective_session ?? o.session ?? '')

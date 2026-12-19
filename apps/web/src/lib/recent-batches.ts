@@ -3,6 +3,7 @@ import { useAsyncData, useDebouncedValue } from './useAsyncData'
 
 export type RecentBatch = {
   batch: string
+  event_type?: string | null
   product_code: string | null
   product_name: string | null
   advertiser_code: string | null
@@ -45,8 +46,9 @@ export function describeRecentBatch(batch: RecentBatch): { label: string; hint: 
     ? `${batch.advertiser_name}${batch.advertiser_code ? ` (${batch.advertiser_code})` : ''}`
     : 'Tanpa pengiklan'
   const date = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(batch.last_activity))
+  const eventPrefix = batch.event_type ? `${batch.event_type} · ` : ''
   return {
-    label: `${advertiser} · aktivitas terakhir ${date}`,
+    label: `${eventPrefix}${advertiser} · aktivitas terakhir ${date}`,
     hint: `${batch.orders} order · ${batch.tickets} tiket`,
   }
 }

@@ -77,6 +77,7 @@ export type PerformancePeriodRow = PerformanceMetrics & {
 
 export type BatchPerformance = {
   batch: string | null
+  event_type?: string | null
   spend: Numeric
   tax_amount: Numeric
   total_spend: Numeric
@@ -122,6 +123,7 @@ export type ProductPerformance = BreakdownMetrics & {
 
 export type BatchBreakdown = BreakdownMetrics & {
   batch: string | null
+  event_type?: string | null
   /** Produk pemilik batch; satu nomor batch bisa ada di beberapa produk. */
   product_code: string | null
   product_name: string | null

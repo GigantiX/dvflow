@@ -34,7 +34,18 @@ type AdCalendarRecord = {
   advertiser_id: string | null
   product_code: string
   batch: string
+  event_type?: string | null
   deadline_date: string
+}
+
+function eventTypeFromCategory(
+  category: string | null | undefined,
+): 'Seminar Offline' | 'Webinar Online' | 'Hybrid' | null {
+  const norm = (category ?? '').trim().toLowerCase()
+  if (norm === 'webinar') return 'Webinar Online'
+  if (norm === 'seminar' || norm === 'workshop') return 'Seminar Offline'
+  if (norm === 'hybrid') return 'Hybrid'
+  return null
 }
 
 /** GET /api/ad-calendar?from=YYYY-MM-DD&to=YYYY-MM-DD */
@@ -66,12 +77,14 @@ export async function createAdCalendar(context: RouteContext): Promise<Response>
   const actor = await requirePermission(context, 'action.manage_ad_calendar')
   const input = await readAdCalendarInput(context, actor)
 
+  const eventType = eventTypeFromCategory(input.event.category)
   const existing = await context.db.selectRows<{ id: string; advertiser_id: string }>(
     'ad_calendar',
     {
       product_code: `eq.${input.event.product_code}`,
       batch: `eq.${input.batch}`,
       advertiser_id: `in.(${input.advertisers.map((advertiser) => `"${advertiser.id}"`).join(',')})`,
+      ...(eventType === null ? { event_type: 'is.null' } : { event_type: `eq.${eventType}` }),
     },
     'id,advertiser_id',
   )
@@ -91,6 +104,7 @@ export async function createAdCalendar(context: RouteContext): Promise<Response>
         advertiser_id: advertiser.id,
         product_code: input.event.product_code,
         batch: input.batch,
+        event_type: eventType,
         deadline_date: input.deadlineDate,
         source: 'manual',
         created_by: actor.id,
@@ -105,6 +119,7 @@ export async function createAdCalendar(context: RouteContext): Promise<Response>
       advertiser_code: advertiser.code,
       advertiser_name: advertiser.name,
       batch: input.batch,
+      event_type: eventType,
       deadline_date: input.deadlineDate,
     })
   }
@@ -130,11 +145,12 @@ export async function updateAdCalendar(context: RouteContext): Promise<Response>
   const currentRows = await context.db.selectRows<AdCalendarRecord>(
     'ad_calendar',
     { id: `eq.${id}` },
-    'id,event_id,advertiser_id,product_code,batch,deadline_date',
+    'id,event_id,advertiser_id,product_code,batch,event_type,deadline_date',
   )
   const current = currentRows[0]
   if (current === undefined) throw new ApiFailure('RESOURCE_NOT_FOUND')
 
+  const eventType = eventTypeFromCategory(input.event.category)
   const group = input.codeList ? await loadDeadlineGroup(context, current) : [current]
   const groupIds = new Set(group.map((row) => row.id))
   const activeIds = await activeAdvertiserIds(context, group)
@@ -146,6 +162,7 @@ export async function updateAdCalendar(context: RouteContext): Promise<Response>
       product_code: `eq.${input.event.product_code}`,
       batch: `eq.${input.batch}`,
       advertiser_id: `in.(${targetIds.map((advertiserId) => `"${advertiserId}"`).join(',')})`,
+      ...(eventType === null ? { event_type: 'is.null' } : { event_type: `eq.${eventType}` }),
     },
     'id',
   )
@@ -173,6 +190,7 @@ export async function updateAdCalendar(context: RouteContext): Promise<Response>
     event_id: input.event.id,
     product_code: input.event.product_code,
     batch: input.batch,
+    event_type: eventType,
     deadline_date: input.deadlineDate,
     source: 'manual',
     updated_by: context.claims?.sub ?? null,
@@ -199,6 +217,7 @@ export async function updateAdCalendar(context: RouteContext): Promise<Response>
         advertiser_id: advertiser.id,
         product_code: input.event.product_code,
         batch: input.batch,
+        event_type: eventType,
         deadline_date: input.deadlineDate,
         source: 'manual',
         created_by: actor.id,
@@ -224,9 +243,14 @@ async function loadDeadlineGroup(context: RouteContext, current: AdCalendarRecor
       event_id: current.event_id === null ? 'is.null' : `eq.${current.event_id}`,
       product_code: `eq.${current.product_code}`,
       batch: `eq.${current.batch}`,
+      ...(current.event_type === undefined
+        ? {}
+        : current.event_type === null
+          ? { event_type: 'is.null' }
+          : { event_type: `eq.${current.event_type}` }),
       deadline_date: `eq.${current.deadline_date}`,
     },
-    'id,event_id,advertiser_id,product_code,batch,deadline_date',
+    'id,event_id,advertiser_id,product_code,batch,event_type,deadline_date',
   )
 }
 

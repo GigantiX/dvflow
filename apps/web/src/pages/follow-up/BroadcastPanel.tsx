@@ -55,6 +55,8 @@ export function BroadcastPanel({
   const [allBatches, setAllBatches] = useState(true)
   const [selectedBatches, setSelectedBatches] = useState<string[]>([])
   const [manualBatches, setManualBatches] = useState('')
+  const [allEventTypes, setAllEventTypes] = useState(true)
+  const [selectedEventTypes, setSelectedEventTypes] = useState<string[]>([])
   const [allSessions, setAllSessions] = useState(true)
   const [selectedSessions, setSelectedSessions] = useState<string[]>([])
   const [showMoreSessions, setShowMoreSessions] = useState(false)
@@ -106,6 +108,7 @@ export function BroadcastPanel({
   }, [productOptions, overview?.products])
 
   const availableBatches = overview?.batches ?? []
+  const availableEventTypes = overview?.event_types ?? []
   const sessions = overview?.sessions ?? []
 
   const productDelaySummary = useMemo(
@@ -135,6 +138,7 @@ export function BroadcastPanel({
     [selectedProductObj?.bank_accounts],
   )
 
+  const isWebinarPreview = !allEventTypes && selectedEventTypes.length === 1 && selectedEventTypes[0] === 'Webinar Online'
   const sampleValues = useMemo<FollowUpTemplateValues>(
     () =>
       buildFollowUpSampleValues({
@@ -142,13 +146,16 @@ export function BroadcastPanel({
         produk: selectedProductName,
         batch: resolvedBatches[0] || availableBatches[0] || '60',
         sesi: !allSessions && selectedSessions[0] ? selectedSessions[0] : 'Sesi - 1',
-        kota: city.trim() || 'Jakarta',
-        venue: `Hotel Aston ${city.trim() || 'Jakarta'}`,
-        jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
+        jenis: !allEventTypes && selectedEventTypes[0] ? selectedEventTypes[0] : 'Seminar Offline',
+        kota: isWebinarPreview ? '-' : city.trim() || 'Jakarta',
+        venue: isWebinarPreview ? 'Zoom Meeting' : `Hotel Aston ${city.trim() || 'Jakarta'}`,
+        jadwal: isWebinarPreview
+          ? 'Sabtu, 20 Des 2026, 19:00 WIB — Zoom Meeting'
+          : `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
         'e-ticket': `${window.location.origin}/access/${selectedProduct || 'DV03'}-283818331`,
         ...(selectedProductBankAccounts ? { bank_accounts: selectedProductBankAccounts } : {}),
       }),
-    [selectedProduct, selectedProductName, selectedProductBankAccounts, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
+    [selectedProduct, selectedProductName, selectedProductBankAccounts, resolvedBatches, availableBatches, allSessions, selectedSessions, allEventTypes, selectedEventTypes, isWebinarPreview, city],
   )
 
   const livePreview = useMemo(
@@ -167,7 +174,19 @@ export function BroadcastPanel({
     setAllBatches(true)
     setSelectedBatches([])
     setManualBatches('')
+    setAllEventTypes(true)
+    setSelectedEventTypes([])
     onChangeProduct?.(code)
+  }
+
+  function toggleEventType(name: string) {
+    invalidatePreview()
+    setAllEventTypes(false)
+    setSelectedEventTypes((prev) => {
+      const next = prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+      if (next.length === 0) setAllEventTypes(true)
+      return next
+    })
   }
 
   function toggleBatch(batchCode: string) {
@@ -250,6 +269,7 @@ export function BroadcastPanel({
         product_code: selectedProduct,
         batches: resolvedBatches,
         sessions: allSessions ? [] : selectedSessions,
+        ...(!allEventTypes && selectedEventTypes.length > 0 ? { event_types: selectedEventTypes } : {}),
         payment_status: paymentStatus,
         city: city.trim() || undefined,
         dedupe_by_phone: dedupeByPhone,
@@ -441,6 +461,53 @@ export function BroadcastPanel({
             />
           </div>
         </div>
+
+        {availableEventTypes.length > 0 ? (
+          <div>
+            <FieldLabel htmlFor="bc-event-types">Jenis Acara (opsional)</FieldLabel>
+            <div id="bc-event-types" className="mt-1.5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                aria-pressed={allEventTypes}
+                disabled={busy}
+                onClick={() => {
+                  invalidatePreview()
+                  setAllEventTypes(true)
+                  setSelectedEventTypes([])
+                }}
+                className={cn(
+                  'rounded-md border px-3 py-1.5 text-[12px] font-semibold transition-colors',
+                  allEventTypes
+                    ? 'border-primary bg-primary text-white'
+                    : 'border-line bg-card text-ink-soft hover:bg-soft hover:text-ink',
+                )}
+              >
+                Semua Jenis
+              </button>
+              {availableEventTypes.map((eventTypeName) => {
+                const active = !allEventTypes && selectedEventTypes.includes(eventTypeName)
+                return (
+                  <button
+                    key={eventTypeName}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={busy}
+                    onClick={() => toggleEventType(eventTypeName)}
+                    className={cn(
+                      'flex items-center gap-1 rounded-md border px-3 py-1.5 text-[12px] font-medium transition-colors',
+                      active
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-line bg-card text-ink-soft hover:bg-soft hover:text-ink',
+                    )}
+                  >
+                    <span>{active ? '✓' : '+'}</span>
+                    <span>{eventTypeName}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
 
         {/* Pilih Sesi (Semua Sesi atau pilih sesi tertentu — tampil 2 utama dulu agar ringkas) */}
         <div>

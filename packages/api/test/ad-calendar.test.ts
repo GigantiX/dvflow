@@ -74,10 +74,10 @@ describe('A80: Kalender Iklan', () => {
   it('tanggal tayang memakai order pertama dan mengalahkan report', async () => {
     const { request } = await setup(canManage, {
       orders: [
-        fakeOrder({ id: 'o1', order_id: 'A1', product_code: 'BM', advertiser_code: '01', batch: '392', source: 'orderonline', source_created_at: '2026-11-10T03:00:00Z' }),
-        fakeOrder({ id: 'o2', order_id: 'A2', product_code: 'BM', advertiser_code: '01', batch: '392', source: 'orderonline', source_created_at: '2026-11-12T03:00:00Z' }),
+        fakeOrder({ id: 'o1', order_id: 'A1', product_code: 'BM', advertiser_code: '01', batch: '392', event_type: 'Webinar Online', source: 'orderonline', source_created_at: '2026-11-10T03:00:00Z' }),
+        fakeOrder({ id: 'o2', order_id: 'A2', product_code: 'BM', advertiser_code: '01', batch: '392', event_type: 'Webinar Online', source: 'orderonline', source_created_at: '2026-11-12T03:00:00Z' }),
         // OTS tidak boleh dianggap iklan tayang.
-        fakeOrder({ id: 'o3', order_id: 'OTS-000001', product_code: 'BM', advertiser_code: '01', batch: '392', source: 'ots', source_created_at: '2026-11-01T03:00:00Z' }),
+        fakeOrder({ id: 'o3', order_id: 'OTS-000001', product_code: 'BM', advertiser_code: '01', batch: '392', event_type: 'Webinar Online', source: 'ots', source_created_at: '2026-11-01T03:00:00Z' }),
       ],
       reports: [{ advertiser_id: '33333333-3333-3333-3333-333333333333', product_code: 'BM', batch: '392', date_from: '2026-11-02' }],
     })
@@ -258,5 +258,65 @@ describe('A80: Kalender Iklan', () => {
     const deleted = await request('DELETE', `/api/ad-calendar/${id}`)
     expect(deleted.status).toBe(200)
     expect(state.adCalendar).toHaveLength(0)
+  })
+
+  it('mengizinkan batch sama untuk Seminar Offline dan Webinar Online serta menghitung tanggal tayang masing-masing', async () => {
+    const seminarEventId = '22222222-2222-4222-8222-222222222299'
+    const { request, state } = await setup(canManage, {
+      orders: [
+        fakeOrder({
+          id: 'o-sem-5',
+          order_id: 'BM-SEM-5',
+          product_code: 'BM',
+          advertiser_code: '01',
+          batch: '5',
+          event_type: 'Seminar Offline',
+          source: 'orderonline',
+          source_created_at: '2026-11-08T03:00:00Z',
+        }),
+        fakeOrder({
+          id: 'o-web-5',
+          order_id: 'BM-WEB-5',
+          product_code: 'BM',
+          advertiser_code: '01',
+          batch: '5',
+          event_type: 'Webinar Online',
+          source: 'orderonline',
+          source_created_at: '2026-11-14T03:00:00Z',
+        }),
+      ],
+    })
+    state.eventCalendar.push({
+      id: seminarEventId,
+      product_code: 'BM',
+      category: 'Seminar',
+      event_date: '2026-11-28',
+      start_time: '09:00:00',
+      location: 'Hotel Aston Jakarta',
+    })
+
+    const resWeb = await request('POST', '/api/ad-calendar', {
+      event_id: EVENT_ID,
+      advertiser_code: '01',
+      batch: '5',
+      deadline_date: '2026-11-10',
+    })
+    expect(resWeb.status).toBe(201)
+
+    const resSem = await request('POST', '/api/ad-calendar', {
+      event_id: seminarEventId,
+      advertiser_code: '01',
+      batch: '5',
+      deadline_date: '2026-11-12',
+    })
+    expect(resSem.status).toBe(201)
+
+    expect(state.adCalendar).toHaveLength(2)
+    const listed = await request('GET', '/api/ad-calendar?from=2026-11-01&to=2026-11-30')
+    const body = await readBody<{ data: { rows: Array<{ batch: string; event_type?: string | null; publish_date: string | null }> } }>(listed)
+    const semRow = body.data.rows.find((r) => r.batch === '5' && r.event_type === 'Seminar Offline')
+    const webRow = body.data.rows.find((r) => r.batch === '5' && r.event_type === 'Webinar Online')
+    expect(semRow?.publish_date).toBe('2026-11-08')
+    expect(webRow?.publish_date).toBe('2026-11-14')
   })
 })

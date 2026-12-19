@@ -1163,4 +1163,73 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect(await screen.findByText('Penjelasan Variabel Dinamis')).toBeDefined()
     expect(screen.getByText(/Jam mulai acara \+ zona waktu/)).toBeDefined()
   })
+
+  it('menampilkan filter Jenis Acara pada Broadcast Manual dan preview Zoom untuk template Webinar', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [
+            { id: 'et-sem', code: 'SM', name: 'Seminar Offline', kind: 'seminar', active: true },
+            { id: 'et-web', code: 'WB', name: 'Webinar Online', kind: 'webinar', active: true },
+          ],
+          advertisers: [],
+          templates: [
+            { event_type_id: 'et-web', advertiser_id: null, slot: 1, label: 'Welcome', body: 'Lokasi: {{venue}}', updated_at: '', updated_by: null },
+          ],
+          default_templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return {
+          products: [{ code: 'MTIX', name: 'Master Tiktok Indonesia' }],
+          sessions: [{ code: 'S1', name: 'Sesi 1' }],
+          batches: ['5'],
+          event_types: ['Seminar Offline', 'Webinar Online'],
+          summary_by_product: [],
+          auto_rules: [],
+          items: [],
+        }
+      }
+      if (path === '/api/follow-up/broadcast') {
+        return {
+          dry_run: true,
+          product_code: 'MTIX',
+          product_name: 'Master Tiktok Indonesia',
+          matched_count: 4,
+          eligible_count: 4,
+          invalid_phone_count: 0,
+          skipped_duplicate_phone_count: 0,
+          by_batch: [{ batch: '5', count: 4 }],
+          preview_message: 'Halo Webinar',
+          sample: [],
+        }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    await screen.findByRole('option', { name: 'Webinar Online' })
+    fireEvent.change(screen.getByLabelText('Jenis Acara'), { target: { value: 'WB' } })
+    expect(await screen.findByText(/Lokasi: Zoom Meeting/)).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Broadcast Manual' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Webinar Online/ }))
+    fireEvent.change(screen.getByLabelText('Isi Pesan Broadcast'), {
+      target: { value: 'Halo {{nama}}, link Zoom {{venue}}' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Cek Jumlah Penerima' }))
+
+    await waitFor(() => {
+      expect(authorizedRequest).toHaveBeenCalledWith(
+        '/api/follow-up/broadcast',
+        expect.objectContaining({
+          body: expect.objectContaining({
+            event_types: ['Webinar Online'],
+          }),
+        }),
+      )
+    })
+  })
 })

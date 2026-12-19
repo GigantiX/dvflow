@@ -13,6 +13,7 @@ export type AdCalendarRow = {
   event_id: string | null
   event_date: string | null
   category: string | null
+  event_type?: string | null
   start_time: string | null
   location: string | null
   product_code: string

@@ -110,9 +110,9 @@ select is((select v->'batches'->0->>'batch' from recent_both), '900',
   'kombinasi: batch terbaru keseluruhan adalah batch spend-only PBBB');
 
 reset role;
-select is(has_function_privilege('anon','public.advertiser_breakdown(text,text,text,integer,integer,integer)','execute'), false,
+select is(has_function_privilege('anon','public.advertiser_breakdown(text,text,text,integer,integer,integer,text)','execute'), false,
   'advertiser_breakdown baru tidak bisa dipanggil anon');
-select is(has_function_privilege('authenticated','public.advertiser_breakdown(text,text,text,integer,integer,integer)','execute'), true,
+select is(has_function_privilege('authenticated','public.advertiser_breakdown(text,text,text,integer,integer,integer,text)','execute'), true,
   'advertiser_breakdown baru bisa dipanggil authenticated');
 
 select * from finish();

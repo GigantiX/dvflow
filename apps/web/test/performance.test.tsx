@@ -439,4 +439,73 @@ describe('Performa / Analitik: halaman', () => {
     expect(await screen.findByText('KPI disimpan.')).toBeTruthy()
     expect(screen.getAllByText('Tidak Memenuhi KPI').length).toBeGreaterThanOrEqual(2)
   }, 20_000)
+
+  it('meneruskan filter Jenis Acara dan menampilkan badge jenis acara pada breakdown batch kembar', async () => {
+    vi.mocked(supabaseSelect).mockImplementation(async (table: string) => {
+      if (table === 'products') return [{ code: 'PAAA', name: 'Produk A' }]
+      if (table === 'advertisers') return [{ code: '01', name: 'Zul' }]
+      return []
+    })
+    vi.mocked(supabaseRpc).mockImplementation(async (fn) => {
+      if (fn === 'recent_batches') return { batches: [] }
+      if (fn === 'advertiser_breakdown') {
+        return {
+          ...breakdown,
+          batches: [
+            {
+              batch: '5',
+              event_type: 'Seminar Offline',
+              product_code: 'PAAA',
+              product_name: 'Produk A',
+              last_activity: '2026-10-12',
+              leads: 10,
+              paid: 5,
+              tickets: 6,
+              omzet: 600_000,
+              spend: 200_000,
+              tax_amount: 0,
+              total_spend: 200_000,
+              profit: 400_000,
+              roas: 3,
+            },
+            {
+              batch: '5',
+              event_type: 'Webinar Online',
+              product_code: 'PAAA',
+              product_name: 'Produk A',
+              last_activity: '2026-10-11',
+              leads: 8,
+              paid: 2,
+              tickets: 2,
+              omzet: 200_000,
+              spend: 50_000,
+              tax_amount: 0,
+              total_spend: 50_000,
+              profit: 150_000,
+              roas: 4,
+            },
+          ],
+        }
+      }
+      if (fn === 'advertiser_performance_year') return detail
+      return dashboard
+    })
+
+    render(<WithProductScope code="PAAA"><PerformancePage /></WithProductScope>)
+
+    const jenisSelect = await screen.findByLabelText('Filter jenis acara')
+    fireEvent.change(jenisSelect, { target: { value: 'Webinar Online' } })
+
+    await waitFor(() => {
+      expect(supabaseRpc).toHaveBeenCalledWith(
+        'advertiser_performance',
+        expect.objectContaining({ p_event_type: 'Webinar Online' }),
+        expect.anything(),
+      )
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Zul \(01\)/ }))
+    expect(await screen.findByText('Seminar')).toBeTruthy()
+    expect(screen.getByText('Webinar')).toBeTruthy()
+  }, 20_000)
 })
