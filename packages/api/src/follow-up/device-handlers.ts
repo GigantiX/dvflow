@@ -4,7 +4,8 @@ import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import { assertProductAccess, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
-import { checkFonnteDevice, sendWhatsAppMessage } from '../wa-bot/fonnte'
+import { checkGatewayDevice, formatProviderLabel, normalizeWaGatewayProvider, sendGatewayMessage, type WaGatewayProvider } from '../wa-bot/gateway'
+import { normalizeWoowaBaseUrl } from '../wa-bot/woowa'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -12,6 +13,8 @@ export type WaFuDeviceScope = 'global' | 'product' | 'advertiser'
 
 export type WaFuDeviceRow = {
   id: string
+  provider: WaGatewayProvider
+  provider_base_url?: string | null
   scope_type: WaFuDeviceScope
   advertiser_id: string | null
   product_id: string | null
@@ -25,6 +28,7 @@ export type WaFuDeviceRow = {
   device_expired: string | null
   last_error?: string | null
   last_checked_at: string | null
+  next_allowed_at?: string | null
   is_active: boolean
   updated_by: string | null
   created_at: string
@@ -34,8 +38,9 @@ export type WaFuDeviceRow = {
 type AdvertiserRow = { id: string; code: string; name: string; active: boolean }
 type ProductRow = { id: string; code: string; name: string; active: boolean }
 
-const DEVICE_SELECT =
-  'id,scope_type,advertiser_id,product_id,label,fonnte_token_encrypted,device_number,device_name,device_status,device_quota,device_package,device_expired,last_error,last_checked_at,is_active,updated_by,created_at,updated_at'
+export const WA_FU_DEVICE_SELECT =
+  'id,provider,provider_base_url,scope_type,advertiser_id,product_id,label,fonnte_token_encrypted,device_number,device_name,device_status,device_quota,device_package,device_expired,last_error,last_checked_at,next_allowed_at,is_active,updated_by,created_at,updated_at'
+const DEVICE_SELECT = WA_FU_DEVICE_SELECT
 
 function canManageAllDevices(role: string, hasAllProducts: boolean | undefined, advertiserId: string | null | undefined): boolean {
   if (advertiserId) return false
@@ -51,8 +56,11 @@ function formatDevicePublic(
 ) {
   const adv = row.advertiser_id ? advById.get(row.advertiser_id) : undefined
   const prod = row.product_id ? prodById.get(row.product_id) : undefined
+  const provider: WaGatewayProvider = row.provider === 'woowa' ? 'woowa' : 'fonnte'
   return {
     id: row.id,
+    provider,
+    provider_base_url: provider === 'woowa' ? (row.provider_base_url ?? null) : null,
     scope_type: row.scope_type,
     advertiser_id: row.advertiser_id,
     advertiser_code: adv?.code ?? null,
@@ -70,6 +78,7 @@ function formatDevicePublic(
     device_expired: row.device_expired,
     last_error: row.last_error ?? null,
     last_checked_at: row.last_checked_at,
+    next_allowed_at: row.next_allowed_at ?? null,
     is_active: row.is_active,
     updated_at: row.updated_at,
     can_edit: canEdit,
@@ -77,11 +86,41 @@ function formatDevicePublic(
 }
 
 /**
- * Resolusi device Fonnte aktif untuk mengirim Follow-Up satu order.
+ * Resolusi murni device WA Gateway aktif dari list preloaded (untuk antrean & kirim 1-klik).
  * Urutan prioritas:
  *   1. Device milik Advertiser pemilik order (`scope_type = 'advertiser'`)
  *   2. Device milik Produk order (`scope_type = 'product'`)
  *   3. Device Fallback Global (`scope_type = 'global'`)
+ */
+export function resolveFollowUpDeviceFromList(
+  devices: readonly WaFuDeviceRow[],
+  advertisers: readonly Pick<AdvertiserRow, 'id' | 'code'>[],
+  products: readonly Pick<ProductRow, 'id' | 'code'>[],
+  productCode: string | null,
+  advertiserCode: string | null,
+): WaFuDeviceRow | null {
+  if (devices.length === 0) return null
+
+  const advId = advertiserCode
+    ? advertisers.find((a) => normalizeCode(a.code) === normalizeCode(advertiserCode))?.id ?? null
+    : null
+  const prodId = productCode
+    ? products.find((p) => normalizeCode(p.code) === normalizeCode(productCode))?.id ?? null
+    : null
+
+  if (advId) {
+    const byAdv = devices.find((d) => d.is_active !== false && d.scope_type === 'advertiser' && d.advertiser_id === advId)
+    if (byAdv) return byAdv
+  }
+  if (prodId) {
+    const byProd = devices.find((d) => d.is_active !== false && d.scope_type === 'product' && d.product_id === prodId)
+    if (byProd) return byProd
+  }
+  return devices.find((d) => d.is_active !== false && d.scope_type === 'global') ?? null
+}
+
+/**
+ * Resolusi device WA Gateway aktif untuk mengirim Follow-Up satu order.
  */
 export async function resolveFollowUpDeviceForOrder(
   context: RouteContext,
@@ -93,24 +132,7 @@ export async function resolveFollowUpDeviceForOrder(
     context.db.selectRows<AdvertiserRow>('advertisers', {}, 'id,code,name,active'),
     context.db.selectRows<ProductRow>('products', {}, 'id,code,name,active'),
   ])
-  if (devices.length === 0) return null
-
-  const advId = advertiserCode
-    ? advertisers.find((a) => normalizeCode(a.code) === normalizeCode(advertiserCode))?.id ?? null
-    : null
-  const prodId = productCode
-    ? products.find((p) => normalizeCode(p.code) === normalizeCode(productCode))?.id ?? null
-    : null
-
-  if (advId) {
-    const byAdv = devices.find((d) => d.scope_type === 'advertiser' && d.advertiser_id === advId)
-    if (byAdv) return byAdv
-  }
-  if (prodId) {
-    const byProd = devices.find((d) => d.scope_type === 'product' && d.product_id === prodId)
-    if (byProd) return byProd
-  }
-  return devices.find((d) => d.scope_type === 'global') ?? null
+  return resolveFollowUpDeviceFromList(devices, advertisers, products, productCode, advertiserCode)
 }
 
 /** GET /api/follow-up/devices */
@@ -167,13 +189,31 @@ export async function listFollowUpDevices(context: RouteContext): Promise<Respon
   })
 }
 
-/** PUT /api/follow-up/devices — Simpan / perbarui koneksi Device Token Fonnte (terenkripsi) */
+/** PUT /api/follow-up/devices — Simpan / perbarui koneksi Device WA Gateway (Fonnte / WooWA) */
 export async function saveFollowUpDevice(context: RouteContext): Promise<Response> {
   const actor = await requirePermission(context, 'operasional.order')
   const access = await productAccess(context, actor)
   const manageAll = canManageAllDevices(actor.role, actor.has_all_product_access, actor.advertiser_id)
 
   const body = await readJsonObject(context.request)
+  const provider = normalizeWaGatewayProvider(body['provider'])
+  if (provider === null) {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Provider WA Gateway harus fonnte atau woowa.')
+  }
+
+  let providerBaseUrl: string | null = null
+  if (provider === 'woowa') {
+    try {
+      providerBaseUrl = normalizeWoowaBaseUrl(readString(body, 'provider_base_url'))
+    } catch (error) {
+      throw new ApiFailure(
+        'INVALID_ARGUMENT',
+        undefined,
+        error instanceof Error ? error.message : 'Base URL WooWA tidak valid.',
+      )
+    }
+  }
+
   const scopeType = (readString(body, 'scope_type') ?? '').trim().toLowerCase() as WaFuDeviceScope
   if (scopeType !== 'global' && scopeType !== 'product' && scopeType !== 'advertiser') {
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Scope device harus advertiser, product, atau global.')
@@ -184,9 +224,23 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
     throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nama nomor WA wajib diisi (maks 100 karakter).')
   }
 
-  const rawToken = (readString(body, 'fonnte_token') ?? '').trim()
+  const rawDeviceNumber = (readString(body, 'device_number') ?? '').trim()
+  let manualDeviceNumber: string | null | undefined = undefined
+  if (body['device_number'] !== undefined) {
+    if (rawDeviceNumber === '') {
+      manualDeviceNumber = null
+    } else {
+      const normalizedWa = toWhatsAppNumber(rawDeviceNumber)
+      if (!normalizedWa) {
+        throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Nomor WA pengirim harus nomor Indonesia yang valid (mis. 0812... / 62812...).')
+      }
+      manualDeviceNumber = normalizedWa
+    }
+  }
+
+  const rawToken = (readString(body, 'api_token') ?? readString(body, 'fonnte_token') ?? '').trim()
   if (rawToken.length > WA_TOKEN_MAX_LENGTH) {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Device Token terlalu panjang (maks ${WA_TOKEN_MAX_LENGTH} karakter).`)
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `API Token/Key terlalu panjang (maks ${WA_TOKEN_MAX_LENGTH} karakter).`)
   }
   const isActive = body['is_active'] === undefined ? true : Boolean(body['is_active'])
 
@@ -226,8 +280,12 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
   if (productId) filter['product_id'] = `eq.${productId}`
   const existing = (await context.db.selectRows<WaFuDeviceRow>('wa_fu_devices', filter, DEVICE_SELECT))[0] ?? null
 
+  const providerLabel = formatProviderLabel(provider)
   if (existing === null && rawToken === '') {
-    throw new ApiFailure('INVALID_ARGUMENT', undefined, 'Device Token Fonnte wajib diisi saat menambah koneksi baru.')
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `API ${provider === 'woowa' ? 'Key' : 'Token'} ${providerLabel} wajib diisi saat menambah nomor baru.`)
+  }
+  if (existing !== null && existing.provider !== provider && rawToken === '') {
+    throw new ApiFailure('INVALID_ARGUMENT', undefined, `Masukkan API ${provider === 'woowa' ? 'Key' : 'Token'} ${providerLabel} yang baru saat mengganti provider.`)
   }
 
   const encryptedToken =
@@ -242,11 +300,14 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
     saved = await context.db.insertRow<WaFuDeviceRow>(
       'wa_fu_devices',
       {
+        provider,
+        provider_base_url: providerBaseUrl,
         scope_type: scopeType,
         advertiser_id: advertiserId,
         product_id: productId,
         label,
         fonnte_token_encrypted: encryptedToken,
+        device_number: manualDeviceNumber ?? null,
         is_active: isActive,
         updated_by: actor.id,
         updated_at: nowIso,
@@ -254,16 +315,23 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
       DEVICE_SELECT,
     )
   } else {
+    const providerOrUrlChanged =
+      existing.provider !== provider || (existing.provider_base_url ?? null) !== providerBaseUrl
     const patch: Record<string, unknown> = {
+      provider,
+      provider_base_url: providerBaseUrl,
       label,
       fonnte_token_encrypted: encryptedToken,
       is_active: isActive,
       updated_by: actor.id,
       updated_at: nowIso,
     }
-    // Jika token diganti, reset metadata cek sebelumnya agar jelas perlu verifikasi ulang.
-    if (rawToken !== '') {
-      patch['device_number'] = null
+    if (manualDeviceNumber !== undefined) {
+      patch['device_number'] = manualDeviceNumber
+    }
+    // Jika token atau provider/URL diganti, reset metadata cek sebelumnya agar jelas perlu verifikasi ulang.
+    if (rawToken !== '' || providerOrUrlChanged) {
+      if (manualDeviceNumber === undefined) patch['device_number'] = null
       patch['device_name'] = null
       patch['device_status'] = null
       patch['device_quota'] = null
@@ -279,11 +347,17 @@ export async function saveFollowUpDevice(context: RouteContext): Promise<Respons
     }
   }
 
-  let check: Awaited<ReturnType<typeof checkFonnteDevice>> | null = null
-  if (rawToken !== '') {
-    const verified = await verifyAndPersistDevice(context, actor.id, saved, rawToken)
-    saved = verified.device
-    check = verified.check
+  let check: Awaited<ReturnType<typeof checkGatewayDevice>> | null = null
+  if (rawToken !== '' || (existing !== null && (existing.provider_base_url ?? null) !== providerBaseUrl)) {
+    const plainForCheck =
+      rawToken !== ''
+        ? rawToken
+        : await decrypt(saved.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY).catch(() => '')
+    if (plainForCheck !== '') {
+      const verified = await verifyAndPersistDevice(context, actor.id, saved, plainForCheck)
+      saved = verified.device
+      check = verified.check
+    }
   }
 
   const advById = new Map(advertisers.map((a) => [a.id, a]))
@@ -300,13 +374,14 @@ async function verifyAndPersistDevice(
   actorId: string,
   device: WaFuDeviceRow,
   plainToken: string,
-): Promise<{ device: WaFuDeviceRow; check: Awaited<ReturnType<typeof checkFonnteDevice>> }> {
-  const check = await checkFonnteDevice(context.env, plainToken)
+): Promise<{ device: WaFuDeviceRow; check: Awaited<ReturnType<typeof checkGatewayDevice>> }> {
+  const provider: WaGatewayProvider = device.provider === 'woowa' ? 'woowa' : 'fonnte'
+  const check = await checkGatewayDevice(context.env, provider, plainToken, device.provider_base_url)
   const nowIso = context.now.toISOString()
 
   if (check.reachable && check.device !== null) {
     const patch = {
-      device_number: check.device.number,
+      device_number: check.device.number ?? device.device_number ?? null,
       device_name: check.device.name,
       device_status: check.device.status,
       device_quota: check.device.quota,
@@ -412,7 +487,7 @@ export async function verifyFollowUpDevice(context: RouteContext): Promise<Respo
   })
 }
 
-/** POST /api/follow-up/devices/:id/test-send — Kirim pesan tes via Fonnte */
+/** POST /api/follow-up/devices/:id/test-send — Kirim pesan tes via provider device (Fonnte / WooWA) */
 export async function testSendFollowUpDevice(context: RouteContext): Promise<Response> {
   const { device } = await loadAndAssertDeviceAccess(context)
   const body = await readJsonObject(context.request)
@@ -435,7 +510,9 @@ export async function testSendFollowUpDevice(context: RouteContext): Promise<Res
       phone: phoneWa,
     })
   }
-  const result = await sendWhatsAppMessage(context.env, token, phoneWa, message, {
+  const provider: WaGatewayProvider = device.provider === 'woowa' ? 'woowa' : 'fonnte'
+  const result = await sendGatewayMessage(context.env, provider, token, phoneWa, message, {
+    customBaseUrl: device.provider_base_url,
     typing: true,
     duration: 2,
   })

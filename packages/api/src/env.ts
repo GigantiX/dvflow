@@ -55,6 +55,8 @@ export type Env = {
   FONNTE_WEBHOOK_SECRET?: string
   /** Override base URL Fonnte; dipakai test dan bila gateway memakai domain lain. */
   WA_FONNTE_BASE_URL?: string
+  /** Override base URL WooWA (default `https://notifapi.com`); dipakai test/staging. */
+  WA_WOOWA_BASE_URL?: string
   /** Maksimum pesan per pemanggilan cron (default 10, dibatasi 25). */
   WA_BATCH_LIMIT?: string
   /** Jeda antar pesan dalam satu run (default 1500 ms). */

@@ -85,7 +85,7 @@ type Ctx = Awaited<ReturnType<typeof setup>>
 function call(
   ctx: Ctx,
   token: string,
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
 ) {
@@ -1056,5 +1056,269 @@ describe('Fonnte Gateway & 6 Slot FU Per Advertiser + Auto-Fill Kalender Event',
       await call(ctx, ctx.admin, 'GET', '/api/orders/DV01-5001/follow-up'),
     )
     expect(ctxAfterClear.data.template_values.bank_accounts).toBe('BRI — 999000 a.n. Toko DV01')
+  })
+
+  it('mendukung multi-provider WooWA (notifapi.com), validasi Base URL, & kirim 1-klik', async () => {
+    const sentWooWa: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input)
+        const parsed = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+        if (url.endsWith('/info')) {
+          return new Response(
+            JSON.stringify({ status: 'success', data: { phone: '6285511122233', name: 'WooWA CS 1', package: 'Eco', expired: '2027-01-01' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/qr_status')) {
+          return new Response(JSON.stringify({ status: true, connected: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/send_message')) {
+          sentWooWa.push({ url, body: parsed })
+          return new Response(JSON.stringify({ status: 'success', msg_id: 'woowa-msg-1' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const ctx = await setup()
+
+    // Base URL non-HTTPS atau privat harus ditolak
+    const badUrl = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+      provider: 'woowa',
+      provider_base_url: 'http://127.0.0.1:8080',
+      scope_type: 'product',
+      product_code: 'KM',
+      label: 'WA WooWA Produk KM',
+      api_token: 'woowa-key-123',
+    })
+    expect(badUrl.status).toBe(400)
+
+    // Simpan koneksi WooWA memakai default https://notifapi.com
+    const saved = await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+      provider: 'woowa',
+      scope_type: 'product',
+      product_code: 'KM',
+      label: 'WA WooWA Produk KM',
+      api_token: 'woowa-key-123',
+    })
+    expect(saved.status).toBe(200)
+    const savedBody = await readBody<{
+      ok: true
+      data: { device: { id: string; provider: string; device_status: string; device_number: string; device_package: string } }
+    }>(saved)
+    expect(savedBody.data.device.provider).toBe('woowa')
+    expect(savedBody.data.device.device_status).toBe('connect')
+    expect(savedBody.data.device.device_number).toBe('6285511122233')
+    expect(savedBody.data.device.device_package).toBe('Eco')
+
+    // Tes Kirim via WooWA
+    const testSend = await call(ctx, ctx.admin, 'POST', `/api/follow-up/devices/${savedBody.data.device.id}/test-send`, {
+      phone: '081234567890',
+      message: 'Halo tes WooWA',
+    })
+    expect(testSend.status).toBe(200)
+    const testBody = await readBody<{ ok: true; data: { sent: boolean; message_id: string | null } }>(testSend)
+    expect(testBody.data.sent).toBe(true)
+    expect(testBody.data.message_id).toBe('woowa-msg-1')
+    expect(sentWooWa[0]?.url).toBe('https://notifapi.com/send_message')
+    expect(sentWooWa[0]?.body).toEqual({ phone_no: '6281234567890', key: 'woowa-key-123', message: 'Halo tes WooWA' })
+
+    // Kirim 1-klik Follow-Up langsung lewat WooWA
+    const oneClick = await call(ctx, ctx.admin, 'POST', '/api/orders/KM-1/follow-up/send', { slot: 1 })
+    expect(oneClick.status).toBe(200)
+    const oneBody = await readBody<{
+      ok: true
+      data: { sent: boolean; dispatch: { provider: string; fonnte_message_id: string }; device: { provider: string } }
+    }>(oneClick)
+    expect(oneBody.data.sent).toBe(true)
+    expect(oneBody.data.device.provider).toBe('woowa')
+    expect(oneBody.data.dispatch.provider).toBe('woowa')
+    expect(oneBody.data.dispatch.fonnte_message_id).toBe('woowa-msg-1')
+  })
+
+  it('antrean paralel mengirim produk/device berbeda secara bersamaan & menahan device yang sama', async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/device')) {
+          return new Response(JSON.stringify({ status: true, device: '6281111111111', device_status: 'connect' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/info')) {
+          return new Response(JSON.stringify({ status: 'success', data: { phone: '6282222222222' } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/qr_status')) {
+          return new Response(JSON.stringify({ status: true, connected: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/send')) {
+          const p = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
+          calls.push(`fonnte:${p.get('target')}`)
+          return new Response(JSON.stringify({ status: true, id: ['fnt-p1'] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/send_message')) {
+          const b = JSON.parse(String(init?.body ?? '{}')) as { phone_no?: string }
+          calls.push(`woowa:${b.phone_no}`)
+          return new Response(JSON.stringify({ status: 'success', msg_id: 'woo-p2' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }),
+    )
+
+    const ctx = await setup()
+    // Tambah produk ke-2 (PR2) + order masing-masing
+    const PR2_ID = '22222222-2222-2222-2222-222222222222'
+    ctx.state.config.products.push({ id: PR2_ID, name: 'Produk Dua', code: 'PR2', active: true })
+    ctx.state.orders.push({
+      id: 'order-uuid-pr2',
+      order_id: 'PR2-1',
+      source: 'orderonline',
+      name: 'Sari Dua',
+      phone: '081988887777',
+      product_code: 'PR2',
+      product_name: 'Produk Dua',
+      product_raw: 'PR201WS100 - S1 - Solo',
+      advertiser_code: '01',
+      advertiser_name: 'Zul',
+      event_type: 'Hybrid',
+      batch: '100',
+      session: 'S1',
+      city: 'Solo',
+      app_status: 'Paid',
+      quantity: 1,
+    })
+
+    // 1. Produk KM pakai Fonnte, Produk PR2 pakai WooWA -> keduanya harus terkirim paralel dalam 1 tick!
+    expect(
+      (
+        await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+          provider: 'fonnte',
+          scope_type: 'product',
+          product_code: 'KM',
+          label: 'Nomor KM Fonnte',
+          fonnte_token: 'fnt-tok-km',
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+          provider: 'woowa',
+          scope_type: 'product',
+          product_code: 'PR2',
+          label: 'Nomor PR2 WooWA',
+          api_token: 'woo-key-pr2',
+        })
+      ).status,
+    ).toBe(200)
+
+    expect((await call(ctx, ctx.admin, 'POST', '/api/follow-up/queue/master', { enabled: true })).status).toBe(200)
+    expect(
+      (
+        await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+          product_code: 'KM',
+          batches: ['100'],
+          sessions: [],
+          payment_status: 'both',
+          message: 'Broadcast KM {nama}',
+          dry_run: false,
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+          product_code: 'PR2',
+          batches: ['100'],
+          sessions: [],
+          payment_status: 'both',
+          message: 'Broadcast PR2 {nama}',
+          dry_run: false,
+        })
+      ).status,
+    ).toBe(200)
+
+    const cronRes = await ctx.api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/internal/follow-up-queue/run',
+        headers: { 'x-wa-cron-secret': 'test-cron-secret' },
+      }),
+    )
+    expect(cronRes.status).toBe(200)
+    const cronBody = await readBody<{ ok: true; data: { sent: number; processed: number } }>(cronRes)
+    expect(cronBody.data.sent).toBe(2)
+    expect(calls.sort()).toEqual(['fonnte:6281234567890', 'woowa:6281988887777'].sort())
+
+    // 2. Uji proteksi device bersama: hapus device khusus KM & PR2, sisakan 1 Global WooWA -> hanya 1 yang terkirim di ronde ini, sisanya ditunda aman ke status queued!
+    for (const dev of [...ctx.state.waFuDevices]) {
+      await call(ctx, ctx.admin, 'DELETE', `/api/follow-up/devices/${String(dev['id'])}`)
+    }
+    expect(
+      (
+        await call(ctx, ctx.admin, 'PUT', '/api/follow-up/devices', {
+          provider: 'woowa',
+          scope_type: 'global',
+          label: 'Global WooWA',
+          api_token: 'woo-key-global',
+        })
+      ).status,
+    ).toBe(200)
+    ctx.state.followUpQueueSettings = []
+    calls.length = 0
+
+    await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'KM',
+      batches: ['100'],
+      sessions: [],
+      payment_status: 'both',
+      message: 'Shared KM {nama}',
+      dry_run: false,
+    })
+    await call(ctx, ctx.admin, 'POST', '/api/follow-up/broadcast', {
+      product_code: 'PR2',
+      batches: ['100'],
+      sessions: [],
+      payment_status: 'both',
+      message: 'Shared PR2 {nama}',
+      dry_run: false,
+    })
+
+    const sharedRes = await ctx.api(
+      makeRequest({
+        method: 'POST',
+        path: '/api/internal/follow-up-queue/run',
+        headers: { 'x-wa-cron-secret': 'test-cron-secret' },
+      }),
+    )
+    expect(sharedRes.status).toBe(200)
+    const sharedBody = await readBody<{ ok: true; data: { sent: number } }>(sharedRes)
+    expect(sharedBody.data.sent).toBe(1)
+    expect(calls.length).toBe(1)
+    const stillQueued = ctx.state.followUpQueue.filter((q) => q['status'] === 'queued')
+    expect(stillQueued.length).toBe(1)
   })
 })

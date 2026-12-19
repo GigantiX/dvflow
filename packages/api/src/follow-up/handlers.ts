@@ -34,9 +34,9 @@ import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import { assertOrderAccess, assertProductAccess, allowsOrder, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
-import { sendWhatsAppMessage } from '../wa-bot/fonnte'
+import { sendGatewayMessage, type WaGatewayProvider } from '../wa-bot/gateway'
 import { loadProductConfig, resolveProductAlias } from '../webhooks/handlers'
-import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
+import { formatDeviceIdentity, resolveFollowUpDeviceForOrder, WA_FU_DEVICE_SELECT, type WaFuDeviceRow } from './device-handlers'
 import { getFollowUpMasterEnabled } from './master-toggle'
 
 /**
@@ -101,11 +101,137 @@ type MarkRow = {
   used_by_name: string | null
 }
 
+type ProductFullRow = {
+  id: string
+  code: string
+  name: string
+  active: boolean
+  bank_accounts?: OrderOnlineBankAccount[] | null
+}
+
+type EventTypeFullRow = {
+  id: string
+  code: string
+  name: string
+  kind: EventKind
+  active: boolean
+}
+
+type AdvertiserFullRow = {
+  id: string
+  code: string
+  name: string
+  active: boolean
+}
+
+type SessionFullRow = {
+  name: string
+  code: string
+  active: boolean
+}
+
+type TemplateCacheRow = TemplateRow & {
+  product_id: string
+  event_type_id: string
+}
+
+export type FollowUpRuntimeCache = {
+  config: {
+    products: ProductFullRow[]
+    advertisers: AdvertiserFullRow[]
+    eventTypes: EventTypeFullRow[]
+    sessions: SessionFullRow[]
+  }
+  aliasesByRaw: Map<string, string>
+  productsByCode: Map<string, ProductFullRow>
+  eventTypesByCode: Map<string, EventTypeFullRow>
+  advertisersList: AdvertiserFullRow[]
+  connectionsById: Map<string, ConnectionProfileRow>
+  eventsByProduct: Map<string, EventCalendarLookupRow[]>
+  templatesByProdEvent: Map<string, TemplateRow[]>
+  activeDevices: WaFuDeviceRow[]
+}
+
+/**
+ * Preload seluruh konfigurasi, template, jadwal, & device aktif dalam 1 batch query
+ * agar eksekusi antrean paralel (10-15 nomor WA) hemat subrequest dan tidak N+1.
+ */
+export async function loadFollowUpRuntimeCache(db: RouteContext['db']): Promise<FollowUpRuntimeCache> {
+  const [products, advertisers, eventTypes, sessions, aliases, connections, events, templates, activeDevices] =
+    await Promise.all([
+      db.selectRows<ProductFullRow>('products', {}, 'id,code,name,active,bank_accounts'),
+      db.selectRows<AdvertiserFullRow>('advertisers', {}, 'id,code,name,active'),
+      db.selectRows<EventTypeFullRow>('event_types', {}, 'id,code,name,kind,active'),
+      db.selectRows<SessionFullRow>('sessions_config', {}, 'name,code,active'),
+      db.selectRows<{ alias_name_normalized: string; canonical_target: string }>(
+        'product_aliases',
+        {},
+        'alias_name_normalized,canonical_target',
+      ),
+      db.selectRows<ConnectionProfileRow>('orderonline_connections', {}, 'id,slug,oo_username,oo_bank_accounts'),
+      db.selectRows<EventCalendarLookupRow>(
+        'event_calendar',
+        { order: 'event_date.desc,start_time.asc', limit: '500' },
+        'id,product_code,category,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
+      ),
+      db.selectRows<TemplateCacheRow>(
+        'follow_up_templates',
+        { order: 'slot.asc' },
+        'product_id,event_type_id,slot,label,body,advertiser_id,updated_at,updated_by',
+      ),
+      db.selectRows<WaFuDeviceRow>('wa_fu_devices', { is_active: 'eq.true' }, WA_FU_DEVICE_SELECT),
+    ])
+
+  const aliasesByRaw = new Map<string, string>()
+  for (const a of aliases) {
+    if (a.alias_name_normalized && a.canonical_target) {
+      aliasesByRaw.set(a.alias_name_normalized.trim().toLowerCase(), a.canonical_target)
+    }
+  }
+  const productsByCode = new Map<string, ProductFullRow>()
+  for (const p of products) productsByCode.set(normalizeCode(p.code), p)
+
+  const eventTypesByCode = new Map<string, EventTypeFullRow>()
+  for (const e of eventTypes) eventTypesByCode.set(normalizeCode(e.code), e)
+
+  const connectionsById = new Map<string, ConnectionProfileRow>()
+  for (const c of connections) connectionsById.set(c.id, c)
+
+  const eventsByProduct = new Map<string, EventCalendarLookupRow[]>()
+  for (const ev of events) {
+    const code = normalizeCode(ev.product_code)
+    const bucket = eventsByProduct.get(code)
+    if (bucket) bucket.push(ev)
+    else eventsByProduct.set(code, [ev])
+  }
+
+  const templatesByProdEvent = new Map<string, TemplateRow[]>()
+  for (const tpl of templates) {
+    const key = `${tpl.product_id}|${tpl.event_type_id}`
+    const bucket = templatesByProdEvent.get(key)
+    if (bucket) bucket.push(tpl)
+    else templatesByProdEvent.set(key, [tpl])
+  }
+
+  return {
+    config: { products, advertisers, eventTypes, sessions },
+    aliasesByRaw,
+    productsByCode,
+    eventTypesByCode,
+    advertisersList: advertisers,
+    connectionsById,
+    eventsByProduct,
+    templatesByProdEvent,
+    activeDevices,
+  }
+}
+
 type DispatchRow = {
   id: string
   order_id: string
   slot: number
   device_id: string | null
+  provider?: WaGatewayProvider
   phone: string
   status: 'sent' | 'failed'
   fonnte_message_id: string | null
@@ -182,16 +308,20 @@ async function resolveOrderSchedule(
     eventTypeCode: string | null
     city: string | null
   },
+  cache?: FollowUpRuntimeCache,
 ): Promise<ResolvedSchedule> {
   if (!target.productCode) {
     return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
   }
-  const rows = await context.db.selectRows<EventCalendarLookupRow>(
-    'event_calendar',
-    { order: 'event_date.desc,start_time.asc', limit: '500' },
-    'id,product_code,category,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
-  )
-  const sameProd = rows.filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
+  const sameProd = cache
+    ? (cache.eventsByProduct.get(normalizeCode(target.productCode)) ?? [])
+    : (
+        await context.db.selectRows<EventCalendarLookupRow>(
+          'event_calendar',
+          { order: 'event_date.desc,start_time.asc', limit: '500' },
+          'id,product_code,category,event_date,start_time,time_zone,location,city,batch,session_code,event_type_code',
+        )
+      ).filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
   if (sameProd.length === 0) {
     return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
   }
@@ -284,10 +414,12 @@ function mergeTemplatesForAdvertiser(
   return [...bySlot.values()].sort((a, b) => a.slot - b.slot)
 }
 
-async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) {
+async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow, cache?: FollowUpRuntimeCache) {
   const isOts = order.source === 'ots' || /^OTS-\d+$/.test(order.order_id)
-  const config = await loadProductConfig(context.db)
-  const aliasTarget = await resolveProductAlias(context.db, order.product_raw)
+  const config = cache ? cache.config : await loadProductConfig(context.db)
+  const aliasTarget = cache
+    ? (order.product_raw ? cache.aliasesByRaw.get(order.product_raw.trim().toLowerCase()) ?? null : null)
+    : await resolveProductAlias(context.db, order.product_raw)
   const parsed = parseProductRaw(aliasTarget ?? order.product_raw, config)
 
   let productCode = order.product_code
@@ -307,28 +439,44 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
     ? null
     : config.eventTypes.find((row) => normalizeCode(row.code) === normalizeCode(eventTypeCode)) ?? null
 
-  const [productRows, eventTypeRows, advRows, connRows] = await Promise.all([
-    productCode
-      ? context.db.selectRows<{ id: string; code: string; name: string; bank_accounts?: OrderOnlineBankAccount[] | null }>(
-          'products',
-          { code: `eq.${productCode}` },
-          'id,code,name,bank_accounts',
-        )
-      : Promise.resolve([]),
-    eventType
-      ? context.db.selectRows<{ id: string }>('event_types', { code: `eq.${normalizeCode(eventType.code)}` }, 'id')
-      : Promise.resolve([]),
-    order.advertiser_code
-      ? context.db.selectRows<{ id: string; code: string; name: string }>('advertisers', {}, 'id,code,name')
-      : Promise.resolve([]),
-    order.connection_id
-      ? context.db.selectRows<ConnectionProfileRow>(
-          'orderonline_connections',
-          { id: `eq.${order.connection_id}` },
-          'id,slug,oo_username,oo_bank_accounts',
-        )
-      : Promise.resolve([]),
-  ])
+  const [productRows, eventTypeRows, advRows, connRows] = cache
+    ? [
+        (() => {
+          const hit = productCode ? cache.productsByCode.get(normalizeCode(productCode)) : undefined
+          return hit ? [hit] : []
+        })(),
+        (() => {
+          const hit = eventType ? cache.eventTypesByCode.get(normalizeCode(eventType.code)) : undefined
+          return hit ? [{ id: hit.id }] : []
+        })(),
+        order.advertiser_code ? cache.advertisersList : [],
+        (() => {
+          const hit = order.connection_id ? cache.connectionsById.get(order.connection_id) : undefined
+          return hit ? [hit] : []
+        })(),
+      ]
+    : await Promise.all([
+        productCode
+          ? context.db.selectRows<{ id: string; code: string; name: string; bank_accounts?: OrderOnlineBankAccount[] | null }>(
+              'products',
+              { code: `eq.${productCode}` },
+              'id,code,name,bank_accounts',
+            )
+          : Promise.resolve([]),
+        eventType
+          ? context.db.selectRows<{ id: string }>('event_types', { code: `eq.${normalizeCode(eventType.code)}` }, 'id')
+          : Promise.resolve([]),
+        order.advertiser_code
+          ? context.db.selectRows<{ id: string; code: string; name: string }>('advertisers', {}, 'id,code,name')
+          : Promise.resolve([]),
+        order.connection_id
+          ? context.db.selectRows<ConnectionProfileRow>(
+              'orderonline_connections',
+              { id: `eq.${order.connection_id}` },
+              'id,slug,oo_username,oo_bank_accounts',
+            )
+          : Promise.resolve([]),
+      ])
 
   const product = productRows[0] ?? null
   const eventTypeId = eventTypeRows[0]?.id ?? null
@@ -341,14 +489,18 @@ async function resolveOrderMeta(context: RouteContext, order: FollowUpOrderRow) 
   const effSessionRaw = effectiveSessionOf(order)
   const effCity = effectiveCityOf(order)
 
-  const schedule = await resolveOrderSchedule(context, {
-    productCode: product?.code ?? productCode,
-    batch: effBatch,
-    sessionCode: effSessionRaw,
-    eventKind: (eventType?.kind as EventKind | undefined) ?? null,
-    eventTypeCode: eventType?.code ?? null,
-    city: effCity,
-  })
+  const schedule = await resolveOrderSchedule(
+    context,
+    {
+      productCode: product?.code ?? productCode,
+      batch: effBatch,
+      sessionCode: effSessionRaw,
+      eventKind: (eventType?.kind as EventKind | undefined) ?? null,
+      eventTypeCode: eventType?.code ?? null,
+      city: effCity,
+    },
+    cache,
+  )
 
   return {
     isOts,
@@ -468,7 +620,7 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
     context.db.selectRows<DispatchRow>(
       'follow_up_dispatches',
       { order_id: `eq.${order.order_id}`, order: 'created_at.desc', limit: '30' },
-      'id,order_id,slot,device_id,phone,status,fonnte_message_id,error,sent_by_name,created_at',
+      'id,order_id,slot,device_id,provider,phone,status,fonnte_message_id,error,sent_by_name,created_at',
     ),
     resolveFollowUpDeviceForOrder(context, meta.productCode, order.advertiser_code),
   ])
@@ -528,6 +680,7 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
     dispatches: dispatches.map((d) => ({
       id: d.id,
       slot: d.slot,
+      provider: d.provider === 'woowa' ? 'woowa' : 'fonnte',
       status: d.status,
       fonnte_message_id: d.fonnte_message_id,
       error: d.error,
@@ -537,6 +690,7 @@ export async function getFollowUpContext(context: RouteContext): Promise<Respons
     fonnte_device: fonnteDevice
       ? {
           id: fonnteDevice.id,
+          provider: fonnteDevice.provider === 'woowa' ? 'woowa' : 'fonnte',
           label: fonnteDevice.label,
           scope_type: fonnteDevice.scope_type,
           device_number: fonnteDevice.device_number,
@@ -573,6 +727,7 @@ export async function buildRenderedFollowUpForOrder(
   order: FollowUpOrderRow,
   slot: number,
   customMessage?: string | null,
+  cache?: FollowUpRuntimeCache,
 ): Promise<
   | {
       ok: true
@@ -588,7 +743,7 @@ export async function buildRenderedFollowUpForOrder(
   if (!phoneWa) {
     return { ok: false, error: 'Nomor WhatsApp peserta tidak valid.' }
   }
-  const meta = await resolveOrderMeta(context, order)
+  const meta = await resolveOrderMeta(context, order, cache)
   const custom = (customMessage ?? '').trim()
   const appBase = context.url.origin.replace(/\/+$/, '')
   const templateValues = buildFollowUpTemplateValues(order, meta, appBase)
@@ -610,11 +765,13 @@ export async function buildRenderedFollowUpForOrder(
   if (!meta.product || !meta.eventTypeId) {
     return { ok: false, error: 'Produk atau jenis acara order belum terpetakan untuk template Follow-Up.' }
   }
-  const rawTemplates = await context.db.selectRows<TemplateRow>(
-    'follow_up_templates',
-    { product_id: `eq.${meta.product.id}`, event_type_id: `eq.${meta.eventTypeId}`, order: 'slot.asc' },
-    'slot,label,body,advertiser_id,updated_at,updated_by',
-  )
+  const rawTemplates = cache
+    ? (cache.templatesByProdEvent.get(`${meta.product.id}|${meta.eventTypeId}`) ?? [])
+    : await context.db.selectRows<TemplateRow>(
+        'follow_up_templates',
+        { product_id: `eq.${meta.product.id}`, event_type_id: `eq.${meta.eventTypeId}`, order: 'slot.asc' },
+        'slot,label,body,advertiser_id,updated_at,updated_by',
+      )
   const resolved = mergeTemplatesForAdvertiser(rawTemplates, meta.advertiserId).find((t) => t.slot === slot)
   if (!resolved) {
     return { ok: false, error: `Template ${formatFollowUpSlotLabel(slot)} belum diisi untuk produk ${meta.product.code}.` }
@@ -666,7 +823,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
     throw new ApiFailure(
       'INVALID_ARGUMENT',
       undefined,
-      'Belum ada nomor WA aktif di WA Gateway. Hubungkan Device Token Fonnte terlebih dahulu di menu WA Gateway -> Nomor WA (Fonnte).',
+      'Belum ada nomor WA aktif di WA Gateway. Hubungkan nomor WA terlebih dahulu di menu WA Gateway -> Nomor WA.',
     )
   }
 
@@ -703,7 +860,9 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
       `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda). Simpan ulang token di menu WA Gateway.`,
     )
   }
-  const sendRes = await sendWhatsAppMessage(context.env, token, phoneWa, message, {
+  const provider: WaGatewayProvider = device.provider === 'woowa' ? 'woowa' : 'fonnte'
+  const sendRes = await sendGatewayMessage(context.env, provider, token, phoneWa, message, {
+    customBaseUrl: device.provider_base_url,
     typing: true,
     duration: 2,
   })
@@ -717,6 +876,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
       order_id: orderId,
       slot,
       device_id: device.id,
+      provider,
       phone: phoneWa,
       message,
       status: sendRes.sent ? 'sent' : 'failed',
@@ -725,7 +885,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
       sent_by: actor.id,
       sent_by_name: actor.display_name,
     },
-    'id,order_id,slot,device_id,phone,status,fonnte_message_id,error,sent_by_name,created_at',
+    'id,order_id,slot,device_id,provider,phone,status,fonnte_message_id,error,sent_by_name,created_at',
   )
 
   let mark: Record<string, unknown> | null = null
@@ -744,6 +904,7 @@ export async function sendFollowUpViaFonnte(context: RouteContext): Promise<Resp
     mark,
     device: {
       id: device.id,
+      provider,
       label: device.label,
       device_number: device.device_number,
     },

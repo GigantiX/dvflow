@@ -4,7 +4,7 @@ import { formatDateTime } from '../../lib/format'
 import {
   deleteFollowUpDevice,
   fetchFollowUpDevices,
-  saveFollowUpDevice,
+  formatWaProviderLabel,
   testSendFollowUpDevice,
   verifyFollowUpDevice,
   type WaFuDeviceItem,
@@ -14,9 +14,10 @@ import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card, CardHeader } from '../../ui/Card'
 import { EmptyState, ErrorState, SkeletonRows } from '../../ui/Feedback'
-import { FieldLabel, Select, TextInput } from '../../ui/Field'
+import { TextInput } from '../../ui/Field'
 import { Modal } from '../../ui/Overlay'
 import { useToast } from '../../ui/Toast'
+import { WaDeviceFormModal, type DeviceSaveFeedback } from './WaDeviceFormModal'
 
 export function FonnteDevicePanel() {
   const toast = useToast()
@@ -25,14 +26,9 @@ export function FonnteDevicePanel() {
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
-  // Form koneksi device
+  // Modal tambah / edit device
+  const [formOpen, setFormOpen] = useState(false)
   const [editingDevice, setEditingDevice] = useState<WaFuDeviceItem | null>(null)
-  const [scopeType, setScopeType] = useState<'advertiser' | 'product' | 'global'>('advertiser')
-  const [advertiserCode, setAdvertiserCode] = useState('')
-  const [productCode, setProductCode] = useState('')
-  const [label, setLabel] = useState('')
-  const [token, setToken] = useState('')
-  const [saving, setSaving] = useState(false)
 
   // Aksi per device
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -48,18 +44,10 @@ export function FonnteDevicePanel() {
     setError(null)
     fetchFollowUpDevices()
       .then((res) => {
-        if (cancelled) return
-        setData(res)
-        if (res.locked_advertiser_code) {
-          setScopeType('advertiser')
-          setAdvertiserCode(res.locked_advertiser_code)
-        } else {
-          setAdvertiserCode((prev) => prev || res.advertisers[0]?.code || '')
-          setProductCode((prev) => prev || res.products[0]?.code || '')
-        }
+        if (!cancelled) setData(res)
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar device Fonnte.')
+        if (!cancelled) setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar nomor WA.')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -73,70 +61,61 @@ export function FonnteDevicePanel() {
     device: WaFuDeviceItem,
     check: { reachable: boolean; error: string | null; detail: string | null } | null | undefined,
   ): { message: string; tone: 'success' | 'danger' } {
+    const providerLabel = formatWaProviderLabel(device.provider)
     const idText = device.device_number ? `${device.label} (${device.device_number})` : device.label
     if (!check) {
-      return { message: `Nama nomor "${idText}" diperbarui.`, tone: 'success' }
+      return { message: `Pengaturan "${idText}" diperbarui.`, tone: 'success' }
     }
     if (!check.reachable) {
       return {
-        message: `Nomor "${idText}" tersimpan, tetapi Fonnte tak terjangkau (${check.detail ?? check.error ?? 'NETWORK'}).`,
+        message: `Nomor "${idText}" tersimpan, tetapi ${providerLabel} tak terjangkau (${check.detail ?? check.error ?? 'NETWORK'}).`,
         tone: 'danger',
       }
     }
     if (check.error === 'TOKEN_UNREADABLE') {
       return {
-        message: `Token "${idText}" tidak dapat dibaca (kunci enkripsi server berbeda). Simpan ulang Device Token.`,
+        message: `API Key/Token "${idText}" tidak dapat dibaca (kunci enkripsi server berbeda). Simpan ulang lewat Edit.`,
         tone: 'danger',
       }
     }
     if (check.error) {
+      const hint =
+        device.provider === 'woowa'
+          ? 'Pastikan API Key WooWA valid.'
+          : 'Pastikan memakai Device Token (bukan Account Token).'
       return {
-        message: `Nomor "${idText}" ditolak Fonnte: ${check.error}. Pastikan memakai Device Token (bukan Account Token).`,
+        message: `Nomor "${idText}" ditolak ${providerLabel}: ${check.error}. ${hint}`,
         tone: 'danger',
       }
     }
     if (device.device_status === 'connect') {
       return {
-        message: `Terhubung: ${idText}${device.device_package ? ` · Paket ${device.device_package}` : ''}.`,
+        message: `Terhubung (${providerLabel}): ${idText}${device.device_package ? ` · Paket ${device.device_package}` : ''}.`,
         tone: 'success',
       }
     }
+    const reconnectTarget = device.provider === 'woowa' ? 'app.woo-wa.com' : 'fonnte.com'
     return {
-      message: `TERPUTUS: ${idText} berstatus "${device.device_status ?? 'disconnect'}". Scan ulang QR di HP terkait lewat fonnte.com.`,
+      message: `TERPUTUS: ${idText} berstatus "${device.device_status ?? 'disconnect'}". Cek/scan ulang QR di ${reconnectTarget}.`,
       tone: 'danger',
     }
   }
 
-  async function handleSave() {
-    if (saving) return
-    if (!label.trim()) return toast.show('Nama nomor WA (punya siapa) wajib diisi.', 'danger')
-    if (scopeType === 'advertiser' && !advertiserCode) return toast.show('Pilih pengiklan terlebih dahulu.', 'danger')
-    if (scopeType === 'product' && !productCode) return toast.show('Pilih produk terlebih dahulu.', 'danger')
-    if (editingDevice === null && !token.trim()) {
-      return toast.show('Device Token Fonnte wajib diisi saat menambah nomor baru.', 'danger')
-    }
+  function openAddModal() {
+    setEditingDevice(null)
+    setFormOpen(true)
+  }
 
-    setSaving(true)
-    try {
-      const res = await saveFollowUpDevice({
-        scope_type: scopeType,
-        advertiser_code: scopeType === 'advertiser' ? advertiserCode : undefined,
-        product_code: scopeType === 'product' ? productCode : undefined,
-        label: label.trim(),
-        fonnte_token: token.trim() || undefined,
-        is_active: true,
-      })
-      const feedback = describeCheckToast(res.device, res.check)
-      toast.show(feedback.message, feedback.tone)
-      setEditingDevice(null)
-      setToken('')
-      setLabel('')
-      setReloadTick((t) => t + 1)
-    } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal menyimpan koneksi Fonnte.', 'danger')
-    } finally {
-      setSaving(false)
-    }
+  function openEditModal(device: WaFuDeviceItem) {
+    setEditingDevice(device)
+    setFormOpen(true)
+  }
+
+  function handleSaved(result: DeviceSaveFeedback) {
+    const feedback = describeCheckToast(result.device, result.check)
+    toast.show(feedback.message, feedback.tone)
+    setEditingDevice(null)
+    setReloadTick((t) => t + 1)
   }
 
   async function handleVerify(device: WaFuDeviceItem) {
@@ -196,7 +175,7 @@ export function FonnteDevicePanel() {
     try {
       const res = await testSendFollowUpDevice(testDevice.id, { phone: testPhone.trim() })
       if (res.sent) {
-        toast.show(`Pesan tes terkirim ke ${res.phone}.`, 'success')
+        toast.show(`Pesan tes (${formatWaProviderLabel(testDevice.provider)}) terkirim ke ${res.phone}.`, 'success')
         setTestDevice(null)
         setTestPhone('')
       } else {
@@ -214,30 +193,14 @@ export function FonnteDevicePanel() {
     setBusyId(deletingDevice.id)
     try {
       await deleteFollowUpDevice(deletingDevice.id)
-      toast.show(`Device "${deletingDevice.label}" dihapus.`, 'success')
+      toast.show(`Nomor WA "${deletingDevice.label}" dihapus.`, 'success')
       setDeletingDevice(null)
       setReloadTick((t) => t + 1)
     } catch (err: unknown) {
-      toast.show(err instanceof ApiError ? err.message : 'Gagal menghapus device.', 'danger')
+      toast.show(err instanceof ApiError ? err.message : 'Gagal menghapus nomor WA.', 'danger')
     } finally {
       setBusyId(null)
     }
-  }
-
-  function loadToEdit(device: WaFuDeviceItem) {
-    setEditingDevice(device)
-    setScopeType(device.scope_type)
-    if (device.advertiser_code) setAdvertiserCode(device.advertiser_code)
-    if (device.product_code) setProductCode(device.product_code)
-    setLabel(device.label)
-    setToken('')
-    toast.show(`Mengubah "${device.label}". Kosongkan token jika hanya mengubah nama nomor.`, 'success')
-  }
-
-  function cancelEdit() {
-    setEditingDevice(null)
-    setLabel('')
-    setToken('')
   }
 
   if (loading) {
@@ -251,7 +214,7 @@ export function FonnteDevicePanel() {
   if (error || !data) {
     return (
       <ErrorState
-        message={error ?? 'Gagal memuat koneksi Fonnte.'}
+        message={error ?? 'Gagal memuat daftar nomor WA.'}
         action={
           <Button variant="secondary" size="sm" onClick={() => setReloadTick((t) => t + 1)}>
             Coba lagi
@@ -260,15 +223,6 @@ export function FonnteDevicePanel() {
       />
     )
   }
-
-  const isLockedAdv = Boolean(data.locked_advertiser_code)
-  const scopeOptions = isLockedAdv
-    ? [{ value: 'advertiser', label: `Khusus Pengiklan (${data.locked_advertiser_code})` }]
-    : [
-        { value: 'advertiser', label: 'Per Pengiklan (Prioritas 1)' },
-        { value: 'product', label: 'Default Produk (Prioritas 2)' },
-        ...(data.can_manage_all ? [{ value: 'global', label: 'Fallback Global (Prioritas 3)' }] : []),
-      ]
 
   const problematicDevices = data.devices.filter(
     (d) => (d.device_status !== null && d.device_status !== 'connect') || Boolean(d.last_error),
@@ -291,135 +245,52 @@ export function FonnteDevicePanel() {
                 {d.device_number ? <span className="font-mono"> ({d.device_number})</span> : null}
                 {' — '}
                 {d.last_error === 'TOKEN_UNREADABLE'
-                  ? 'Kunci enkripsi server berbeda (simpan ulang token)'
+                  ? 'Kunci enkripsi server berbeda (simpan ulang key/token)'
                   : d.last_error
                     ? d.last_error
-                    : `Terputus (${d.device_status ?? 'disconnect'}) — scan ulang QR di HP tersebut`}
+                    : `Terputus (${d.device_status ?? 'disconnect'}) — cek ulang QR di ${d.provider === 'woowa' ? 'app.woo-wa.com' : 'fonnte.com'}`}
               </li>
             ))}
           </ul>
         </div>
       ) : null}
 
-      <Card className="flex flex-col gap-4">
-        <CardHeader
-          title={editingDevice ? `Edit Nomor WA — ${editingDevice.label}` : 'Tambah Nomor WA (Fonnte)'}
-          action={
-            editingDevice ? (
-              <Button variant="ghost" size="sm" onClick={cancelEdit}>
-                Batal Edit
-              </Button>
-            ) : undefined
-          }
-        />
-
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <TextInput
-            id="fu-dev-label"
-            label="Nama Nomor WA (Punya Siapa)"
-            value={label}
-            placeholder="mis. WA CS Dina — HP Kantor 1"
-            maxLength={100}
-            disabled={saving}
-            onChange={setLabel}
-          />
-
-          <TextInput
-            id="fu-dev-token"
-            label={editingDevice ? 'Ganti Device Token (opsional)' : 'Device Token Fonnte'}
-            type="password"
-            autoComplete="new-password"
-            value={token}
-            placeholder={editingDevice ? 'Kosongkan jika hanya ubah nama nomor' : 'Tempel Device Token dari fonnte.com'}
-            disabled={saving}
-            onChange={setToken}
-          />
-
-          <Select
-            id="fu-dev-scope"
-            label="Dipakai Untuk (Cakupan)"
-            value={scopeType}
-            disabled={saving || isLockedAdv}
-            options={scopeOptions}
-            onChange={(val) => setScopeType(val as 'advertiser' | 'product' | 'global')}
-          />
-
-          {scopeType === 'advertiser' ? (
-            isLockedAdv ? (
-              <div>
-                <FieldLabel htmlFor="fu-dev-adv-locked">Pengiklan</FieldLabel>
-                <div
-                  id="fu-dev-adv-locked"
-                  className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[13px] font-semibold text-ink"
-                >
-                  {data.locked_advertiser_code}
-                </div>
-              </div>
-            ) : (
-              <Select
-                id="fu-dev-adv"
-                label="Pengiklan"
-                value={advertiserCode}
-                placeholder="Pilih pengiklan"
-                disabled={saving}
-                options={data.advertisers.map((a) => ({ value: a.code, label: `${a.code} — ${a.name}` }))}
-                onChange={setAdvertiserCode}
-              />
-            )
-          ) : scopeType === 'product' ? (
-            <Select
-              id="fu-dev-prod"
-              label="Produk"
-              value={productCode}
-              placeholder="Pilih produk"
-              disabled={saving}
-              options={data.products.map((p) => ({ value: p.code, label: `${p.code} — ${p.name}` }))}
-              onChange={setProductCode}
-            />
-          ) : (
-            <div>
-              <FieldLabel htmlFor="fu-dev-global-info">Target</FieldLabel>
-              <div
-                id="fu-dev-global-info"
-                className="flex h-9 items-center rounded-sm border border-line bg-soft px-3 text-[12px] text-ink-soft"
-              >
-                Fallback semua produk &amp; pengiklan
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-ink-soft">
-            Prioritas otomatis kirim FU: <strong>Nomor Pengiklan</strong> → <strong>Nomor Produk</strong> →{' '}
-            <strong>Fallback Global</strong>. Status langsung dicek otomatis ke Fonnte saat disimpan.
-          </p>
-          <Button variant="primary" size="sm" loading={saving} onClick={() => void handleSave()}>
-            {editingDevice && token.trim() === '' ? 'Simpan Nama Nomor' : 'Simpan & Cek Koneksi'}
-          </Button>
-        </div>
-      </Card>
-
       <Card className="flex flex-col gap-3">
         <CardHeader
           title={`Daftar Nomor WA Pengirim (${data.devices.length})`}
           action={
-            data.devices.length > 0 ? (
-              <Button variant="secondary" size="sm" loading={checkingAll} disabled={busyId !== null} onClick={() => void handleVerifyAll()}>
-                Cek Semua
+            <div className="flex flex-wrap items-center gap-2">
+              {data.devices.length > 0 ? (
+                <Button variant="secondary" size="sm" loading={checkingAll} disabled={busyId !== null} onClick={() => void handleVerifyAll()}>
+                  Cek Semua
+                </Button>
+              ) : null}
+              <Button variant="primary" size="sm" onClick={openAddModal}>
+                + Tambah Nomor WA
               </Button>
-            ) : undefined
+            </div>
           }
         />
+
+        <p className="text-[11px] text-ink-soft">
+          Prioritas otomatis kirim FU: <strong>Nomor Pengiklan</strong> → <strong>Nomor Produk</strong> →{' '}
+          <strong>Fallback Global</strong>. Mendukung <strong>Fonnte</strong> maupun <strong>WooWA</strong> (bisa berbeda per produk/pengiklan).
+        </p>
 
         {data.devices.length === 0 ? (
           <EmptyState
             title="Belum ada Nomor WA terhubung di WA Gateway"
-            description="Isi Nama Nomor WA (punya siapa) dan tempel Device Token dari fonnte.com di formulir atas untuk mengaktifkan pengiriman Follow-Up."
+            description="Klik Tambah Nomor WA untuk menghubungkan perangkat Fonnte atau WooWA sebagai pengirim Follow-Up & Broadcast."
+            action={
+              <Button variant="primary" size="sm" onClick={openAddModal}>
+                + Tambah Nomor WA
+              </Button>
+            }
           />
         ) : (
           <div className="flex flex-col gap-2.5">
             {data.devices.map((dev) => {
+              const providerLabel = formatWaProviderLabel(dev.provider)
               const connected = dev.device_status === 'connect' && !dev.last_error
               const hasProblem = Boolean(dev.last_error) || (dev.device_status !== null && dev.device_status !== 'connect')
               const scopeLabel =
@@ -432,10 +303,12 @@ export function FonnteDevicePanel() {
               const statusBadge = connected
                 ? { tone: 'success' as const, label: 'Terhubung' }
                 : dev.last_error
-                  ? { tone: 'danger' as const, label: dev.last_error === 'TOKEN_UNREADABLE' ? 'Kunci Enkripsi Beda' : 'Token Bermasalah' }
+                  ? { tone: 'danger' as const, label: dev.last_error === 'TOKEN_UNREADABLE' ? 'Kunci Enkripsi Beda' : 'Koneksi Bermasalah' }
                   : dev.device_status
                     ? { tone: 'danger' as const, label: `TERPUTUS (${dev.device_status})` }
                     : { tone: 'warning' as const, label: 'Belum Dicek' }
+
+              const portalName = dev.provider === 'woowa' ? 'app.woo-wa.com' : 'fonnte.com'
 
               return (
                 <div
@@ -447,12 +320,13 @@ export function FonnteDevicePanel() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[14px] font-bold text-ink">{dev.label}</span>
+                      <Badge tone="neutral">{providerLabel}</Badge>
                       <Badge tone="primary">{scopeLabel}</Badge>
                       <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
                     </div>
                     <p className="mt-1 text-[12px] text-ink-soft">
                       Nomor WA: <strong className="font-mono text-ink">{dev.device_number ?? 'Belum terdeteksi'}</strong>
-                      {dev.device_name && dev.device_name !== dev.label ? ` • Fonnte: ${dev.device_name}` : ''}
+                      {dev.device_name && dev.device_name !== dev.label ? ` • ${providerLabel}: ${dev.device_name}` : ''}
                       {dev.device_package ? ` • Paket: ${dev.device_package}` : ''}
                       {dev.device_quota ? ` • Kuota: ${dev.device_quota}` : ''}
                       {dev.device_expired ? ` • Exp: ${dev.device_expired}` : ''}
@@ -460,10 +334,10 @@ export function FonnteDevicePanel() {
                     {hasProblem ? (
                       <p className="mt-1 text-[11px] font-medium text-danger">
                         {dev.last_error === 'TOKEN_UNREADABLE'
-                          ? `Token "${dev.label}" tidak dapat dibaca (kunci enkripsi server berbeda). Klik Edit untuk menyimpan ulang Device Token.`
+                          ? `API Key/Token "${dev.label}" tidak dapat dibaca (kunci enkripsi server berbeda). Klik Edit untuk menyimpan ulang.`
                           : dev.last_error
                             ? `Gagal koneksi pada "${dev.label}": ${dev.last_error}`
-                            : `WhatsApp "${dev.label}"${dev.device_number ? ` (${dev.device_number})` : ''} sedang terputus. Scan ulang QR di HP tersebut lewat fonnte.com lalu klik Cek Status.`}
+                            : `WhatsApp "${dev.label}"${dev.device_number ? ` (${dev.device_number})` : ''} sedang terputus. Cek ulang QR di ${portalName} lalu klik Cek Status.`}
                       </p>
                     ) : null}
                     {dev.last_checked_at ? (
@@ -485,7 +359,7 @@ export function FonnteDevicePanel() {
                     </Button>
                     {dev.can_edit ? (
                       <>
-                        <Button variant="ghost" size="sm" onClick={() => loadToEdit(dev)}>
+                        <Button variant="ghost" size="sm" onClick={() => openEditModal(dev)}>
                           Edit
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => setDeletingDevice(dev)}>
@@ -500,6 +374,17 @@ export function FonnteDevicePanel() {
           </div>
         )}
       </Card>
+
+      <WaDeviceFormModal
+        open={formOpen}
+        editingDevice={editingDevice}
+        data={data}
+        onClose={() => {
+          setFormOpen(false)
+          setEditingDevice(null)
+        }}
+        onSaved={handleSaved}
+      />
 
       {/* Modal Tes Kirim */}
       <Modal
@@ -519,7 +404,7 @@ export function FonnteDevicePanel() {
       >
         <div className="flex flex-col gap-3">
           <p className="text-[12px] text-ink-soft">
-            Masukkan nomor WhatsApp Anda untuk memastikan Device Token Fonnte ini bisa mengirim pesan dari Apps.
+            Masukkan nomor WhatsApp Anda untuk memastikan koneksi {formatWaProviderLabel(testDevice?.provider)} ini bisa mengirim pesan dari Apps.
           </p>
           <TextInput
             id="fu-dev-test-phone"
@@ -535,7 +420,7 @@ export function FonnteDevicePanel() {
       {/* Modal Hapus Device */}
       <Modal
         open={deletingDevice !== null}
-        title="Hapus Koneksi Fonnte?"
+        title="Hapus Nomor WA?"
         onClose={() => setDeletingDevice(null)}
         footer={
           <>
@@ -543,13 +428,14 @@ export function FonnteDevicePanel() {
               Batal
             </Button>
             <Button variant="danger" size="sm" disabled={busyId !== null} onClick={() => void confirmDelete()}>
-              {busyId ? 'Menghapus…' : 'Hapus Device'}
+              {busyId ? 'Menghapus…' : 'Hapus Nomor'}
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-ink-soft">
-          Koneksi <strong className="text-ink">{deletingDevice?.label}</strong> akan dihapus dari Apps (perangkat di fonnte.com tidak terhapus).
+          Koneksi <strong className="text-ink">{deletingDevice?.label}</strong> akan dihapus dari Apps (perangkat di{' '}
+          {deletingDevice?.provider === 'woowa' ? 'WooWA' : 'Fonnte'} tidak terhapus).
         </p>
       </Modal>
     </div>

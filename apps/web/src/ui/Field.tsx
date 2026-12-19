@@ -1,4 +1,4 @@
-import type { ChangeEvent, ReactNode } from 'react'
+import type { ChangeEvent, ReactNode, Ref } from 'react'
 import { cn } from './cn'
 
 /**
@@ -131,6 +131,8 @@ export type TextareaProps = {
   label?: string
   value: string
   onChange: (value: string) => void
+  textareaRef?: Ref<HTMLTextAreaElement>
+  onSelectionChange?: (el: HTMLTextAreaElement) => void
   placeholder?: string
   disabled?: boolean
   rows?: number
@@ -144,6 +146,8 @@ export function Textarea({
   label,
   value,
   onChange,
+  textareaRef,
+  onSelectionChange,
   placeholder,
   disabled = false,
   rows = 6,
@@ -154,6 +158,7 @@ export function Textarea({
     <div className="min-w-0 max-w-full">
       {label === undefined ? null : <FieldLabel htmlFor={id}>{label}</FieldLabel>}
       <textarea
+        ref={textareaRef}
         id={id}
         value={value}
         rows={rows}
@@ -162,7 +167,14 @@ export function Textarea({
         maxLength={maxLength}
         aria-invalid={error !== null}
         aria-describedby={error === null ? undefined : `${id}-error`}
-        onChange={(event: ChangeEvent<HTMLTextAreaElement>) => onChange(event.target.value)}
+        onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+          onChange(event.target.value)
+          onSelectionChange?.(event.currentTarget)
+        }}
+        onSelect={(event) => onSelectionChange?.(event.currentTarget)}
+        onKeyUp={(event) => onSelectionChange?.(event.currentTarget)}
+        onClick={(event) => onSelectionChange?.(event.currentTarget)}
+        onFocus={(event) => onSelectionChange?.(event.currentTarget)}
         className={cn(
           'w-full min-w-0 max-w-full rounded-sm border bg-card px-3 py-2 text-[13px] text-ink placeholder:text-ink-muted',
           'focus:border-primary focus:outline-none disabled:bg-soft disabled:text-ink-muted',

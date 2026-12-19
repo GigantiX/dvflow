@@ -15,6 +15,7 @@
 | **Kontrak route API, error code, response shape** | `packages/api/src/routes.ts` | `docs/03-WORKER-API-CONTRACT.md` |
 | **Auth, JWT, RBAC, permission, security boundary** | `AGENTS.md §2` + `docs/DECISIONS-LOCKED.md §1` | `docs/04-RBAC-AUTH-AND-SECURITY.md`, `docs/Fitur-2.0/08-AUDIT-ROLE-PERMISSION-DAN-KONFIGURASI-PRODUK.md` |
 | **Payload webhook OrderOnline & Meta CSV** | `AMENDMENTS-INDEX.md` (`VA-1`, `A16`, `A35`) | `docs/Reference-Webhook-*`, `docs/Reference-Meta-Conversion-Audience-Format.md` |
+| **Referensi API & Webhook WooWA (`api.woo-wa.com`)** | `docs/Reference-WooWA-API-Documentation.md` | `https://api.woo-wa.com/collection.json` |
 | **Desain UI, warna, komponen, modal vs drawer** | `apps/web/src/ui/index.ts` | `docs/UI-UX-Design-Guideline-OrderOnline-App.md` |
 | **Edge cases & acceptance tests** | `docs/APP-MAP.md` (kolom Test Target & §2.5 Blast Radius) | `docs/05-EDGE-CASES-AND-ACCEPTANCE-TESTS.md` |
 | **Deploy, env vars, & migrasi produksi** | `.serena/memories/testing_and_deploy.md` | `docs/06-DEPLOYMENT-ENV-AND-BUILD-RUNBOOK.md`, `docs/Fitur-2.0/09-RUNBOOK-MIGRASI-PRODUKSI.md` |

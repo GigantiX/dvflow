@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FOLLOW_UP_TEMPLATE_MAX_LENGTH,
   buildFollowUpSampleValues,
@@ -22,6 +22,7 @@ import { ErrorState, SkeletonRows } from '../../ui/Feedback'
 import { FieldLabel, Select, Textarea, TextInput } from '../../ui/Field'
 import { useToast } from '../../ui/Toast'
 import { FollowUpPlaceholderPicker } from './FollowUpPlaceholderPicker'
+import { computeInsertAtCursor } from './insertAtCursor'
 import { cn } from '../../ui/cn'
 
 const PAYMENT_OPTIONS: Array<{ value: BroadcastPaymentStatus; label: string; hint: string }> = [
@@ -69,6 +70,8 @@ export function BroadcastPanel({
   const [busy, setBusy] = useState(false)
   const [dryRunResult, setDryRunResult] = useState<BroadcastDryRunResult | null>(null)
   const [lastSubmitted, setLastSubmitted] = useState<BroadcastCommitResult | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const cursorRef = useRef<{ start: number; end: number } | null>(null)
 
   useEffect(() => {
     if (productCode !== '') setSelectedProduct(productCode)
@@ -189,12 +192,37 @@ export function BroadcastPanel({
     })
   }
 
-  function appendPlaceholder(name: string) {
+  function insertPlaceholder(name: string) {
     invalidatePreview()
+    const el = textareaRef.current
+    const liveSel =
+      el && typeof document !== 'undefined' && document.activeElement === el
+        ? { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 }
+        : cursorRef.current
+
+    let targetCaret: number | null = null
     setMessage((current) => {
-      const sep = current !== '' && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : ''
-      return `${current}${sep}{{${name}}}`
+      const { nextValue, nextCaret } = computeInsertAtCursor(
+        current,
+        `{{${name}}}`,
+        liveSel,
+        FOLLOW_UP_TEMPLATE_MAX_LENGTH,
+      )
+      targetCaret = nextCaret
+      return nextValue
     })
+
+    if (targetCaret !== null) {
+      const caret = targetCaret
+      cursorRef.current = { start: caret, end: caret }
+      if (el && typeof window !== 'undefined') {
+        const schedule = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame : (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0)
+        schedule(() => {
+          el.focus()
+          el.setSelectionRange(caret, caret)
+        })
+      }
+    }
   }
 
   async function submitBroadcast(dryRun: boolean) {
@@ -554,6 +582,10 @@ export function BroadcastPanel({
               value={message}
               placeholder="Halo {{nama}}, kami menginformasikan bahwa..."
               disabled={busy}
+              textareaRef={textareaRef}
+              onSelectionChange={(el) => {
+                cursorRef.current = { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 }
+              }}
               onChange={(val) => {
                 invalidatePreview()
                 setMessage(val)
@@ -565,7 +597,7 @@ export function BroadcastPanel({
                 {message.length} / {FOLLOW_UP_TEMPLATE_MAX_LENGTH}
               </span>
             </div>
-            <FollowUpPlaceholderPicker onPick={appendPlaceholder} disabled={busy} tone="pill" />
+            <FollowUpPlaceholderPicker onPick={insertPlaceholder} disabled={busy} tone="pill" />
           </div>
 
           <div className="flex flex-col gap-1.5">

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FOLLOW_UP_AUTO_SLOTS,
   FOLLOW_UP_DEFAULT_SEND_TIME,
   FOLLOW_UP_SCHEDULED_SLOTS,
   FOLLOW_UP_SLOTS,
+  FOLLOW_UP_TEMPLATE_MAX_LENGTH,
   buildFollowUpSampleValues,
   formatFollowUpBankAccounts,
   formatFollowUpSlotLabel,
@@ -41,6 +42,7 @@ import { FollowUpPlaceholderPicker } from './FollowUpPlaceholderPicker'
 import { FollowUpQueuePanel } from './FollowUpQueuePanel'
 import { ProductBankAccountsCard } from './ProductBankAccountsCard'
 import { defaultRuleDraftForSlot, FollowUpSlotCard, type FollowUpRuleDraft } from './FollowUpSlotCard'
+import { computeInsertAtCursor } from './insertAtCursor'
 
 /**
  * Halaman Template Follow Up (6 slot F1–F6) & Koneksi Fonnte.
@@ -111,6 +113,8 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   const [masterEnabled, setMasterEnabled] = useState(false)
   const [togglingMaster, setTogglingMaster] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const textareaRefs = useRef<Partial<Record<FollowUpSlot, HTMLTextAreaElement | null>>>({})
+  const cursorBySlotRef = useRef<Partial<Record<FollowUpSlot, { start: number; end: number }>>>({})
 
   useEffect(() => {
     if (scopedProductCode !== '') setProductCode(scopedProductCode)
@@ -299,13 +303,42 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     toast.show(`${copied} slot disalin dari Default Produk. Silakan sesuaikan lalu klik Simpan Template.`, 'success')
   }
 
-  function appendPlaceholder(name: string) {
-    const key = String(previewSlot)
+  function insertPlaceholder(name: string) {
+    const slot = previewSlot as FollowUpSlot
+    const key = String(slot)
+    const el = textareaRefs.current[slot] ?? null
+    const liveSel =
+      el && typeof document !== 'undefined' && document.activeElement === el
+        ? { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 }
+        : (cursorBySlotRef.current[slot] ?? null)
+
+    let targetCaret: number | null = null
     setSlots((current) => {
       const existing = current[key] ?? ''
-      const sep = existing !== '' && !existing.endsWith(' ') && !existing.endsWith('\n') ? ' ' : ''
-      return { ...current, [key]: `${existing}${sep}{{${name}}}` }
+      const { nextValue, nextCaret } = computeInsertAtCursor(
+        existing,
+        `{{${name}}}`,
+        liveSel,
+        FOLLOW_UP_TEMPLATE_MAX_LENGTH,
+      )
+      targetCaret = nextCaret
+      return { ...current, [key]: nextValue }
     })
+
+    if (targetCaret !== null) {
+      const caret = targetCaret
+      cursorBySlotRef.current[slot] = { start: caret, end: caret }
+      if (el && typeof window !== 'undefined') {
+        const schedule =
+          typeof window.requestAnimationFrame === 'function'
+            ? window.requestAnimationFrame
+            : (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0)
+        schedule(() => {
+          el.focus()
+          el.setSelectionRange(caret, caret)
+        })
+      }
+    }
   }
 
   function updateRuleDraft(slot: FollowUpSlot, patch: Partial<FollowUpRuleDraft>) {
@@ -406,7 +439,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
               : 'border border-line bg-card text-ink-soft hover:text-ink'
           }`}
         >
-          Nomor WA (Fonnte)
+          Nomor WA
         </button>
         <button
           type="button"
@@ -570,6 +603,12 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                           rule={ruleDrafts[slot]}
                           isPreview={previewSlot === slot}
                           disabled={saving}
+                          textareaRef={(el) => {
+                            textareaRefs.current[slot] = el
+                          }}
+                          onCursorChange={(start, end) => {
+                            cursorBySlotRef.current[slot] = { start, end }
+                          }}
                           onFocus={() => setPreviewSlot(slot)}
                           onChangeBody={(value) => setSlots((current) => ({ ...current, [String(slot)]: value }))}
                           onChangeRule={(patch) => updateRuleDraft(slot, patch)}
@@ -599,7 +638,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
                     Klik Placeholder untuk Sisipkan ke {formatFollowUpSlotLabel(previewSlot)}
                   </p>
-                  <FollowUpPlaceholderPicker onPick={appendPlaceholder} disabled={saving} />
+                  <FollowUpPlaceholderPicker onPick={insertPlaceholder} disabled={saving} />
                   <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
                     <strong>{'{{sesi}}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
                     <strong>{'{{tanggal}}'}</strong>, <strong>{'{{jam}}'}</strong>, <strong>{'{{lokasi}}'}</strong>, dan{' '}

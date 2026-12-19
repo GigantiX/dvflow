@@ -183,7 +183,7 @@ describe('Follow Up Manual (A76)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Paid' }))
     expect(screen.getByText(/Reminder batch 60 sesi Sesi - 1\./)).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Kirim via Fonnte' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kirim via WA Gateway' }))
     await waitFor(() => {
       expect(vi.mocked(authorizedRequest)).toHaveBeenCalledWith(
         '/api/orders/MTIX-283818331/follow-up/send',
@@ -650,13 +650,19 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     render(<FollowUpTemplatePage />)
     expect(await screen.findByText('WA Gateway')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Nomor WA (Fonnte)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Nomor WA' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('WA CS Dina — HP Kantor 1')
     expect(alert.textContent).toContain('6281234567899')
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Tambah Nomor WA' }))
     expect((screen.getByLabelText('Device Token Fonnte') as HTMLInputElement).type).toBe('password')
     expect(screen.getByLabelText('Nama Nomor WA (Punya Siapa)')).toBeDefined()
+
+    fireEvent.change(screen.getByLabelText('Provider WA Gateway'), { target: { value: 'woowa' } })
+    expect((screen.getByLabelText('API Key WooWA') as HTMLInputElement).type).toBe('password')
+    expect(screen.getByLabelText('Base URL Server WooWA (opsional)')).toBeDefined()
   })
 
   it('WA Gateway -> tab Broadcast Manual mengikuti Product Scope, mendukung banyak batch, sesi/semua sesi, paid/unpaid/both, dry-run & enqueue', async () => {
@@ -938,5 +944,39 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     // Badge & Live Preview langsung berganti ke rekening produk BSI
     expect(await screen.findByText('1 Rekening Produk')).toBeDefined()
     expect(await screen.findByText(/Transfer ke:\s*BSI — 777888999 a\.n\. PT MTIX Khusus/)).toBeDefined()
+  })
+
+  it('menyisipkan placeholder {{var}} tepat di posisi kursor di tengah teks pada Template FU', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([
+      { code: 'MTIX', name: 'Master Tiktok Indonesia', active: true },
+    ])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          templates: [
+            { slot: 1, event_type_id: 'et-ws', body: 'Halo  acara dimulai.', updated_at: '2026-12-18T00:00:00Z' },
+          ],
+          default_templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return { products: [], sessions: [], batches: [], summary_by_product: [], auto_rules: [], items: [] }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    const welcomeArea = (await screen.findByLabelText('Welcome')) as HTMLTextAreaElement
+    await waitFor(() => expect(welcomeArea.value).toBe('Halo  acara dimulai.'))
+
+    fireEvent.focus(welcomeArea)
+    welcomeArea.setSelectionRange(5, 5)
+    fireEvent.select(welcomeArea)
+
+    fireEvent.click(screen.getByRole('button', { name: '{{nama}}' }))
+    await waitFor(() => expect(welcomeArea.value).toBe('Halo {{nama}} acara dimulai.'))
   })
 })

@@ -30,9 +30,16 @@ export type FollowUpOrderInfo = {
   is_ots: boolean
 }
 
+export type WaGatewayProvider = 'fonnte' | 'woowa'
+
+export function formatWaProviderLabel(provider?: string | null): string {
+  return provider === 'woowa' ? 'WooWA' : 'Fonnte'
+}
+
 export type FollowUpDispatchItem = {
   id: string
   slot: number
+  provider?: WaGatewayProvider
   status: 'sent' | 'failed'
   fonnte_message_id: string | null
   error: string | null
@@ -42,6 +49,7 @@ export type FollowUpDispatchItem = {
 
 export type FollowUpContextDevice = {
   id: string
+  provider?: WaGatewayProvider
   label: string
   scope_type: 'global' | 'product' | 'advertiser'
   device_number: string | null
@@ -110,6 +118,8 @@ export type FollowUpTemplateMatrix = {
 
 export type WaFuDeviceItem = {
   id: string
+  provider?: WaGatewayProvider
+  provider_base_url?: string | null
   scope_type: 'global' | 'product' | 'advertiser'
   advertiser_id: string | null
   advertiser_code: string | null
@@ -160,7 +170,7 @@ export function sendFollowUpViaFonnte(
   error: string | null
   dispatch: FollowUpDispatchItem
   mark: FollowUpMark | null
-  device: { id: string; label: string; device_number: string | null }
+  device: { id: string; provider?: WaGatewayProvider; label: string; device_number: string | null }
 }> {
   return authorizedRequest(`/api/orders/${encodeURIComponent(orderId)}/follow-up/send`, {
     method: 'POST',
@@ -212,10 +222,14 @@ export function fetchFollowUpDevices(): Promise<WaFuDevicesResponse> {
 }
 
 export function saveFollowUpDevice(payload: {
+  provider?: WaGatewayProvider
+  provider_base_url?: string | null
   scope_type: 'global' | 'product' | 'advertiser'
   advertiser_code?: string
   product_code?: string
   label: string
+  device_number?: string | null
+  api_token?: string
   fonnte_token?: string
   is_active?: boolean
 }): Promise<{

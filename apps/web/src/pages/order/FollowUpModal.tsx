@@ -14,6 +14,7 @@ import { formatDateTime, formatText } from '../../lib/format'
 import {
   enqueueSingleFollowUp,
   fetchFollowUpContext,
+  formatWaProviderLabel,
   markFollowUpSlot,
   sendFollowUpViaFonnte,
   type FollowUpContext,
@@ -175,14 +176,15 @@ export function FollowUpModal({
           dispatches: [res.dispatch, ...(current.dispatches ?? [])],
         }
       })
+      const providerName = formatWaProviderLabel(res.device.provider ?? fonnteDevice?.provider)
       if (res.sent && res.mark) {
         onMarked?.(res.mark.slot)
-        toast.show(`F${selected} berhasil dikirim via Fonnte (${res.device.label}).`, 'success')
+        toast.show(`F${selected} berhasil dikirim via ${providerName} (${res.device.label}).`, 'success')
       } else {
-        toast.show(`Gagal kirim via Fonnte: ${res.error ?? 'error tidak diketahui'}`, 'danger')
+        toast.show(`Gagal kirim via ${providerName}: ${res.error ?? 'error tidak diketahui'}`, 'danger')
       }
     } catch (failure) {
-      toast.show(failure instanceof ApiError ? failure.message : 'Gagal mengirim pesan via Fonnte.', 'danger')
+      toast.show(failure instanceof ApiError ? failure.message : 'Gagal mengirim pesan via WA Gateway.', 'danger')
     } finally {
       setSendingFonnte(false)
     }
@@ -257,7 +259,7 @@ export function FollowUpModal({
                 disabled={!canSend || sendingManual || queueing}
                 onClick={() => void sendFonnte()}
               >
-                Kirim via Fonnte
+                Kirim via WA Gateway
               </Button>
             </>
           ) : (
@@ -301,6 +303,7 @@ export function FollowUpModal({
               <p className="mt-1 flex flex-wrap items-center gap-1.5">
                 <span>Pengirim WA Gateway:</span>
                 <Badge tone={fonnteDevice.device_status === 'connect' ? 'success' : fonnteDevice.device_status ? 'danger' : 'warning'}>
+                  {fonnteDevice.provider ? `${formatWaProviderLabel(fonnteDevice.provider)} · ` : ''}
                   {fonnteDevice.label}
                   {fonnteDevice.device_number ? ` (${fonnteDevice.device_number})` : ''}
                   {fonnteDevice.device_status && fonnteDevice.device_status !== 'connect' ? ' — Terputus' : ''}

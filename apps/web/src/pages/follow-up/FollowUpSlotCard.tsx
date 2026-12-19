@@ -43,6 +43,8 @@ export function FollowUpSlotCard({
   rule,
   isPreview,
   disabled,
+  textareaRef,
+  onCursorChange,
   onFocus,
   onChangeBody,
   onChangeRule,
@@ -52,6 +54,8 @@ export function FollowUpSlotCard({
   rule: FollowUpRuleDraft
   isPreview: boolean
   disabled?: boolean
+  textareaRef?: (el: HTMLTextAreaElement | null) => void
+  onCursorChange?: (start: number, end: number) => void
   onFocus: () => void
   onChangeBody: (value: string) => void
   onChangeRule: (patch: Partial<FollowUpRuleDraft>) => void
@@ -184,13 +188,21 @@ export function FollowUpSlotCard({
 
       {/* Baris 3: Isi Pesan (tanpa label ulang) */}
       <textarea
+        ref={textareaRef}
         id={textareaId}
         value={body}
         rows={4}
         maxLength={FOLLOW_UP_TEMPLATE_MAX_LENGTH}
         disabled={disabled}
         placeholder={`Tulis isi pesan ${meta.label}…`}
-        onChange={(e) => onChangeBody(e.target.value)}
+        onChange={(e) => {
+          onChangeBody(e.target.value)
+          onCursorChange?.(e.currentTarget.selectionStart ?? e.target.value.length, e.currentTarget.selectionEnd ?? e.target.value.length)
+        }}
+        onSelect={(e) => onCursorChange?.(e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0)}
+        onKeyUp={(e) => onCursorChange?.(e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0)}
+        onClick={(e) => onCursorChange?.(e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0)}
+        onFocus={(e) => onCursorChange?.(e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0)}
         className="w-full rounded-sm border border-line bg-card px-2.5 py-2 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-muted focus:border-primary disabled:cursor-not-allowed disabled:bg-soft"
       />
     </div>

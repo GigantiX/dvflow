@@ -14,12 +14,14 @@ import { ApiFailure } from '../http/errors'
 import { ok, readJsonObject, readString } from '../http/response'
 import { allowsOrder, assertOrderAccess, assertProductAccess, productAccess, requirePermission } from '../permissions'
 import type { RouteContext } from '../router'
-import { sendWhatsAppMessage } from '../wa-bot/fonnte'
-import { formatDeviceIdentity, resolveFollowUpDeviceForOrder } from './device-handlers'
+import { sendGatewayMessage, type WaGatewayProvider } from '../wa-bot/gateway'
+import { formatDeviceIdentity, resolveFollowUpDeviceFromList, type WaFuDeviceRow } from './device-handlers'
 import {
   FOLLOW_UP_ORDER_SELECT,
   buildRenderedFollowUpForOrder,
+  loadFollowUpRuntimeCache,
   type FollowUpOrderRow,
+  type FollowUpRuntimeCache,
 } from './handlers'
 import { getFollowUpMasterEnabled, setFollowUpMasterToggle } from './master-toggle'
 
@@ -29,7 +31,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const DEFAULT_MIN_DELAY_SEC = 15
 const DEFAULT_MAX_DELAY_SEC = 25
 const MAX_RUN_WINDOW_MS = 42_000
-const MAX_JOBS_PER_RUN = 12
+const MAX_ROUNDS_PER_RUN = 3
 const MAX_RETRY_ATTEMPTS = 3
 
 type QueueSettingsRow = {
@@ -664,7 +666,7 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
     throw new ApiFailure('RESOURCE_NOT_FOUND')
   }
 
-  // Master Switch: bila OFF (default), berhenti cepat tanpa memanggil Fonnte atau mengklaim antrean.
+  // Master Switch: bila OFF (default), berhenti cepat tanpa memanggil gateway atau mengklaim antrean.
   const masterEnabled = await getFollowUpMasterEnabled(context.db)
   if (!masterEnabled) {
     return ok({ processed: 0, sent: 0, failed: 0, cancelled: 0, master_enabled: false })
@@ -675,8 +677,13 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
   const skipRealSleep = context.env.WA_SEND_DELAY_MS === '0'
   const runStats = { processed: 0, sent: 0, failed: 0, cancelled: 0 }
 
-  for (let round = 0; round < MAX_JOBS_PER_RUN; round += 1) {
+  let runtimeCache: FollowUpRuntimeCache | null = null
+  const decryptedTokens = new Map<string, string>()
+  const deviceNextAllowedMs = new Map<string, number>()
+
+  for (let round = 0; round < MAX_ROUNDS_PER_RUN; round += 1) {
     const nowDate = skipRealSleep ? context.now : new Date()
+    const nowMs = nowDate.getTime()
     const nowIso = nowDate.toISOString()
     if (!skipRealSleep && Date.now() - startedAtMs >= MAX_RUN_WINDOW_MS) break
 
@@ -696,225 +703,324 @@ export async function runFollowUpQueue(context: RouteContext): Promise<Response>
     const dueProducts = [...new Set(queuedRows.filter((q) => q.scheduled_at <= nowIso).map((q) => normalizeCode(q.product_code)))]
     if (dueProducts.length === 0) break
 
+    if (runtimeCache === null) {
+      runtimeCache = await loadFollowUpRuntimeCache(context.db)
+      for (const dev of runtimeCache.activeDevices) {
+        if (dev.next_allowed_at) {
+          const ts = Date.parse(dev.next_allowed_at)
+          if (Number.isFinite(ts)) deviceNextAllowedMs.set(dev.id, ts)
+        }
+      }
+    }
+    const cache = runtimeCache
+
     const settingsByProd = new Map<string, QueueSettingsRow>()
     for (const s of settingsRows) settingsByProd.set(normalizeCode(s.product_code), s)
 
-    let didWorkThisRound = false
     let earliestNextMs: number | null = null
-
-    for (const prodCode of dueProducts) {
-      if (!skipRealSleep && Date.now() - startedAtMs >= MAX_RUN_WINDOW_MS) break
-      const cfg = settingsByProd.get(prodCode)
-      if (cfg?.is_paused) continue
-      if (cfg?.next_allowed_at && cfg.next_allowed_at > nowIso) {
-        const ts = Date.parse(cfg.next_allowed_at)
-        if (Number.isFinite(ts) && (earliestNextMs === null || ts < earliestNextMs)) {
-          earliestNextMs = ts
-        }
-        continue
-      }
-
-      const claimed = await context.db.rpc<QueueItemRow[]>('claim_next_follow_up_job', {
-        p_product_code: prodCode,
-        p_now: nowIso,
-      })
-      const job = Array.isArray(claimed) ? claimed[0] : undefined
-      if (!job) continue
-
-      didWorkThisRound = true
-      runStats.processed += 1
-
-      const order = (
-        await context.db.selectRows<OrderRow>('orders', { order_id: `eq.${job.order_id}` }, ORDER_SELECT)
-      )[0]
-      if (!order) {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          { status: 'cancelled', last_error: 'Order tidak ditemukan.', updated_at: nowIso },
-        )
-        runStats.cancelled += 1
-        continue
-      }
-
-      // Re-check status order terbaru sebelum kirim (mis. Pending yang keburu Paid/Cancelled).
-      if (job.expected_order_status && order.app_status && order.app_status !== job.expected_order_status) {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'cancelled',
-            last_error: `Status order sudah berubah menjadi ${order.app_status}.`,
-            updated_at: nowIso,
-          },
-        )
-        runStats.cancelled += 1
-        continue
-      }
-
-      const rendered = await buildRenderedFollowUpForOrder(context, order, job.slot, job.custom_message)
-      if (!rendered.ok) {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          { status: 'failed', last_error: rendered.error, updated_at: nowIso },
-        )
-        runStats.failed += 1
-        continue
-      }
-
-      const device = await resolveFollowUpDeviceForOrder(context, rendered.productCode, rendered.advertiserCode)
-      if (!device) {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'failed',
-            last_error: 'Belum ada nomor WA aktif di WA Gateway untuk pengiklan/produk ini.',
-            updated_at: nowIso,
-          },
-        )
-        runStats.failed += 1
-        continue
-      }
-
-      let token: string
-      try {
-        token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
-      } catch {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'failed',
-            device_id: device.id,
-            last_error: `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda).`,
-            updated_at: nowIso,
-          },
-        )
-        runStats.failed += 1
-        continue
-      }
-      const sendRes = await sendWhatsAppMessage(context.env, token, rendered.phoneWa, rendered.message, {
-        typing: true,
-        duration: 2,
-      })
-      const sendError = sendRes.sent ? null : `${sendRes.error} [Nomor: ${formatDeviceIdentity(device)}]`
-
-      const finishedDate = skipRealSleep ? context.now : new Date()
-      const finishedIso = finishedDate.toISOString()
-
-      await context.db.insertRow(
-        'follow_up_dispatches',
-        {
-          order_id: job.order_id,
-          slot: job.slot,
-          device_id: device.id,
-          phone: rendered.phoneWa,
-          message: rendered.message,
-          status: sendRes.sent ? 'sent' : 'failed',
-          fonnte_message_id: sendRes.sent ? sendRes.messageId : null,
-          error: sendError,
-          sent_by: job.created_by,
-          sent_by_name: job.created_by_name ?? 'Antrean FU',
-        },
-        'id',
-      )
-
-      // Hitung jeda manusiawi acak (default 15-25 detik) untuk pesan berikutnya di produk ini.
-      const minSec = cfg?.min_delay_seconds ?? DEFAULT_MIN_DELAY_SEC
-      const maxSec = cfg?.max_delay_seconds ?? DEFAULT_MAX_DELAY_SEC
-      const delaySec = randomDelaySeconds(minSec, maxSec)
-      const nextAllowedIso = new Date(finishedDate.getTime() + delaySec * 1000).toISOString()
-
-      if (cfg) {
-        await context.db.updateRows(
-          'follow_up_queue_settings',
-          { product_code: `eq.${prodCode}` },
-          { next_allowed_at: nextAllowedIso, updated_at: finishedIso },
-        )
-      } else {
-        await context.db.insertRow(
-          'follow_up_queue_settings',
-          {
-            product_code: prodCode,
-            min_delay_seconds: DEFAULT_MIN_DELAY_SEC,
-            max_delay_seconds: DEFAULT_MAX_DELAY_SEC,
-            is_paused: false,
-            next_allowed_at: nextAllowedIso,
-            updated_at: finishedIso,
-          },
-          'product_code',
-        )
-      }
-
-      if (sendRes.sent) {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'sent',
-            sent_at: finishedIso,
-            device_id: device.id,
-            fonnte_message_id: sendRes.messageId,
-            last_error: null,
-            updated_at: finishedIso,
-          },
-        )
-        // Tandai bubble hijau di order_follow_up_marks khusus slot F1-F6 (Broadcast slot=0 tidak menyentuh tanda FU).
-        if (job.slot > 0) {
-          await context.db.deleteRows('order_follow_up_marks', { order_id: `eq.${job.order_id}`, slot: `eq.${job.slot}` })
-          await context.db.insertRow(
-            'order_follow_up_marks',
-            {
-              order_id: job.order_id,
-              slot: job.slot,
-              used_at: finishedIso,
-              used_by: job.created_by,
-              used_by_name: job.created_by_name ?? 'Antrean FU',
-            },
-            'order_id',
-          )
-        }
-        runStats.sent += 1
-      } else if (job.attempts < MAX_RETRY_ATTEMPTS) {
-        const retryAtIso = new Date(finishedDate.getTime() + 5 * 60 * 1000).toISOString()
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'queued',
-            device_id: device.id,
-            last_error: sendError,
-            scheduled_at: retryAtIso,
-            updated_at: finishedIso,
-          },
-        )
-        runStats.failed += 1
-      } else {
-        await context.db.updateRows(
-          'follow_up_queue',
-          { id: `eq.${job.id}` },
-          {
-            status: 'failed',
-            device_id: device.id,
-            last_error: sendError,
-            updated_at: finishedIso,
-          },
-        )
-        runStats.failed += 1
+    const trackNextWait = (ts: number) => {
+      if (Number.isFinite(ts) && ts > nowMs && (earliestNextMs === null || ts < earliestNextMs)) {
+        earliestNextMs = ts
       }
     }
 
-    if (skipRealSleep) break
+    const readyProducts: string[] = []
+    for (const prodCode of dueProducts) {
+      const cfg = settingsByProd.get(prodCode)
+      if (cfg?.is_paused) continue
+      if (cfg?.next_allowed_at && cfg.next_allowed_at > nowIso) {
+        trackNextWait(Date.parse(cfg.next_allowed_at))
+        continue
+      }
+      readyProducts.push(prodCode)
+    }
 
-    if (!didWorkThisRound) {
-      if (earliestNextMs === null) break
+    if (readyProducts.length === 0) {
+      if (skipRealSleep || earliestNextMs === null) break
       const waitMs = earliestNextMs - Date.now()
       const remainingMs = MAX_RUN_WINDOW_MS - (Date.now() - startedAtMs)
       if (waitMs <= 0 || waitMs + 2500 > remainingMs) break
       await sleep(waitMs + 150)
+      continue
     }
+
+    // Tahap A: Klaim + render + resolusi device secara paralel lintas produk.
+    type ReadyDispatch = {
+      prodCode: string
+      cfg: QueueSettingsRow | undefined
+      job: QueueItemRow
+      phoneWa: string
+      message: string
+      device: WaFuDeviceRow
+    }
+
+    const claimedResults = await Promise.all(
+      readyProducts.map(async (prodCode): Promise<ReadyDispatch | null> => {
+        const claimed = await context.db.rpc<QueueItemRow[]>('claim_next_follow_up_job', {
+          p_product_code: prodCode,
+          p_now: nowIso,
+        })
+        const job = Array.isArray(claimed) ? claimed[0] : undefined
+        if (!job) return null
+
+        runStats.processed += 1
+
+        const order = (
+          await context.db.selectRows<OrderRow>('orders', { order_id: `eq.${job.order_id}` }, ORDER_SELECT)
+        )[0]
+        if (!order) {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            { status: 'cancelled', last_error: 'Order tidak ditemukan.', updated_at: nowIso },
+          )
+          runStats.cancelled += 1
+          return null
+        }
+
+        // Re-check status order terbaru sebelum kirim (mis. Pending yang keburu Paid/Cancelled).
+        if (job.expected_order_status && order.app_status && order.app_status !== job.expected_order_status) {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            {
+              status: 'cancelled',
+              last_error: `Status order sudah berubah menjadi ${order.app_status}.`,
+              updated_at: nowIso,
+            },
+          )
+          runStats.cancelled += 1
+          return null
+        }
+
+        const rendered = await buildRenderedFollowUpForOrder(context, order, job.slot, job.custom_message, cache)
+        if (!rendered.ok) {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            { status: 'failed', last_error: rendered.error, updated_at: nowIso },
+          )
+          runStats.failed += 1
+          return null
+        }
+
+        const device = resolveFollowUpDeviceFromList(
+          cache.activeDevices,
+          cache.config.advertisers,
+          cache.config.products,
+          rendered.productCode,
+          rendered.advertiserCode,
+        )
+        if (!device) {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            {
+              status: 'failed',
+              last_error: 'Belum ada nomor WA aktif di WA Gateway untuk pengiklan/produk ini.',
+              updated_at: nowIso,
+            },
+          )
+          runStats.failed += 1
+          return null
+        }
+
+        return {
+          prodCode,
+          cfg: settingsByProd.get(prodCode),
+          job,
+          phoneWa: rendered.phoneWa,
+          message: rendered.message,
+          device,
+        }
+      }),
+    )
+
+    // Tahap B: Jaga agar 1 nomor WA fisik hanya menembak 1 pesan per ronde & hormati cooldown device.
+    const claimedDevicesThisRound = new Set<string>()
+    const toDispatch: ReadyDispatch[] = []
+
+    for (const item of claimedResults) {
+      if (!item) continue
+      const devCooldown = deviceNextAllowedMs.get(item.device.id) ?? 0
+      if (claimedDevicesThisRound.has(item.device.id) || devCooldown > nowMs) {
+        const deferToMs = Math.max(nowMs + 5_000, devCooldown)
+        trackNextWait(deferToMs)
+        await context.db.updateRows(
+          'follow_up_queue',
+          { id: `eq.${item.job.id}` },
+          {
+            status: 'queued',
+            claimed_at: null,
+            attempts: Math.max(0, item.job.attempts - 1),
+            scheduled_at: new Date(deferToMs).toISOString(),
+            updated_at: nowIso,
+          },
+        )
+        runStats.processed = Math.max(0, runStats.processed - 1)
+        continue
+      }
+      claimedDevicesThisRound.add(item.device.id)
+      toDispatch.push(item)
+    }
+
+    if (toDispatch.length === 0) {
+      if (skipRealSleep || earliestNextMs === null) break
+      const waitMs = earliestNextMs - Date.now()
+      const remainingMs = MAX_RUN_WINDOW_MS - (Date.now() - startedAtMs)
+      if (waitMs <= 0 || waitMs + 2500 > remainingMs) break
+      await sleep(waitMs + 150)
+      continue
+    }
+
+    // Tahap C: Kirim paralel ke seluruh WA Gateway dengan device berbeda secara bersamaan.
+    await Promise.allSettled(
+      toDispatch.map(async ({ prodCode, cfg, job, phoneWa, message, device }) => {
+        let token = decryptedTokens.get(device.id)
+        if (token === undefined) {
+          try {
+            token = await decrypt(device.fonnte_token_encrypted, context.env.INTEGRATION_ENCRYPTION_KEY)
+            decryptedTokens.set(device.id, token)
+          } catch {
+            await context.db.updateRows(
+              'follow_up_queue',
+              { id: `eq.${job.id}` },
+              {
+                status: 'failed',
+                device_id: device.id,
+                last_error: `Token nomor "${formatDeviceIdentity(device)}" tidak dapat dibaca (kunci enkripsi server berbeda).`,
+                updated_at: nowIso,
+              },
+            )
+            runStats.failed += 1
+            return
+          }
+        }
+
+        const provider: WaGatewayProvider = device.provider === 'woowa' ? 'woowa' : 'fonnte'
+        const sendRes = await sendGatewayMessage(context.env, provider, token, phoneWa, message, {
+          customBaseUrl: device.provider_base_url,
+          typing: true,
+          duration: 2,
+        })
+        const sendError = sendRes.sent ? null : `${sendRes.error} [Nomor: ${formatDeviceIdentity(device)}]`
+
+        const finishedDate = skipRealSleep ? context.now : new Date()
+        const finishedIso = finishedDate.toISOString()
+
+        await context.db.insertRow(
+          'follow_up_dispatches',
+          {
+            order_id: job.order_id,
+            slot: job.slot,
+            device_id: device.id,
+            provider,
+            phone: phoneWa,
+            message,
+            status: sendRes.sent ? 'sent' : 'failed',
+            fonnte_message_id: sendRes.sent ? sendRes.messageId : null,
+            error: sendError,
+            sent_by: job.created_by,
+            sent_by_name: job.created_by_name ?? 'Antrean FU',
+          },
+          'id',
+        )
+
+        // Hitung jeda manusiawi acak (default 15-25 detik) untuk produk & nomor WA ini.
+        const minSec = cfg?.min_delay_seconds ?? DEFAULT_MIN_DELAY_SEC
+        const maxSec = cfg?.max_delay_seconds ?? DEFAULT_MAX_DELAY_SEC
+        const delaySec = randomDelaySeconds(minSec, maxSec)
+        const nextAllowedMs = finishedDate.getTime() + delaySec * 1000
+        const nextAllowedIso = new Date(nextAllowedMs).toISOString()
+        deviceNextAllowedMs.set(device.id, nextAllowedMs)
+        trackNextWait(nextAllowedMs)
+
+        await Promise.all([
+          cfg
+            ? context.db.updateRows(
+                'follow_up_queue_settings',
+                { product_code: `eq.${prodCode}` },
+                { next_allowed_at: nextAllowedIso, updated_at: finishedIso },
+              )
+            : context.db.insertRow(
+                'follow_up_queue_settings',
+                {
+                  product_code: prodCode,
+                  min_delay_seconds: DEFAULT_MIN_DELAY_SEC,
+                  max_delay_seconds: DEFAULT_MAX_DELAY_SEC,
+                  is_paused: false,
+                  next_allowed_at: nextAllowedIso,
+                  updated_at: finishedIso,
+                },
+                'product_code',
+              ),
+          context.db.updateRows(
+            'wa_fu_devices',
+            { id: `eq.${device.id}` },
+            { next_allowed_at: nextAllowedIso, updated_at: finishedIso },
+          ),
+        ])
+
+        if (sendRes.sent) {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            {
+              status: 'sent',
+              sent_at: finishedIso,
+              device_id: device.id,
+              fonnte_message_id: sendRes.messageId,
+              last_error: null,
+              updated_at: finishedIso,
+            },
+          )
+          // Tandai bubble hijau di order_follow_up_marks khusus slot F1-F6 (Broadcast slot=0 tidak menyentuh tanda FU).
+          if (job.slot > 0) {
+            await context.db.deleteRows('order_follow_up_marks', { order_id: `eq.${job.order_id}`, slot: `eq.${job.slot}` })
+            await context.db.insertRow(
+              'order_follow_up_marks',
+              {
+                order_id: job.order_id,
+                slot: job.slot,
+                used_at: finishedIso,
+                used_by: job.created_by,
+                used_by_name: job.created_by_name ?? 'Antrean FU',
+              },
+              'order_id',
+            )
+          }
+          runStats.sent += 1
+        } else if (job.attempts < MAX_RETRY_ATTEMPTS) {
+          const retryAtIso = new Date(finishedDate.getTime() + 5 * 60 * 1000).toISOString()
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            {
+              status: 'queued',
+              device_id: device.id,
+              last_error: sendError,
+              scheduled_at: retryAtIso,
+              updated_at: finishedIso,
+            },
+          )
+          runStats.failed += 1
+        } else {
+          await context.db.updateRows(
+            'follow_up_queue',
+            { id: `eq.${job.id}` },
+            {
+              status: 'failed',
+              device_id: device.id,
+              last_error: sendError,
+              updated_at: finishedIso,
+            },
+          )
+          runStats.failed += 1
+        }
+      }),
+    )
+
+    if (skipRealSleep) break
   }
 
   return ok(runStats)

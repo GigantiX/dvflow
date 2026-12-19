@@ -27,6 +27,7 @@ export function FollowUpPlaceholderPicker({
                 key={name}
                 type="button"
                 disabled={disabled}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onPick(name)}
                 className={cn(
                   tone === 'pill'
