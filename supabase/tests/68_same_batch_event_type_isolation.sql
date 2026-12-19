@@ -5,7 +5,7 @@ begin;
 set local search_path = public, extensions, pg_catalog;
 select no_plan();
 
-select ok(public.schema_version() >= 125, 'schema_version mencakup 125');
+select ok(public.schema_version() >= 126, 'schema_version mencakup 126');
 
 insert into public.products(id, name, code, active) values
   ('e5000000-0000-0000-0000-000000000001', 'Produk Batch Kembar', 'SBMX', true);
@@ -32,7 +32,7 @@ select throws_ok($$insert into public.ad_calendar(advertiser_id, product_code, b
   values ('e5000000-0000-0000-0000-000000000002', 'SBMX', '5', 'Seminar Offline', '2026-10-11')$$,
   '23505', null, 'duplikat pada batch + event_type yang sama tetap ditolak');
 
--- 2) Orders & Report Spend terpisah untuk Batch 5 Seminar vs Webinar.
+-- 2) Orders & Report Spend terpisah untuk Batch 5 (order+report) dan Batch 7 (Seminar order, Webinar report-only).
 insert into public.orders(
   order_id, product_code, product_name, advertiser_code, advertiser_name, batch, session, city,
   product_raw, product_parse_status, event_type, app_status, gross_amount, quantity, source_created_at, source
@@ -40,18 +40,24 @@ insert into public.orders(
   ('sbmx-sem-1', 'SBMX', 'Produk Batch Kembar', '95', 'Pengiklan Kembar', '5', 'S1', 'Jakarta',
    'r', 'valid', 'Seminar Offline', 'Paid', 300000, 3, ('2026-10-08 09:00:00'::timestamp at time zone 'Asia/Jakarta'), 'orderonline'),
   ('sbmx-web-1', 'SBMX', 'Produk Batch Kembar', '95', 'Pengiklan Kembar', '5', 'S1', 'Jakarta',
-   'r', 'valid', 'Webinar Online', 'Paid', 100000, 1, ('2026-10-15 09:00:00'::timestamp at time zone 'Asia/Jakarta'), 'orderonline');
+   'r', 'valid', 'Webinar Online', 'Paid', 100000, 1, ('2026-10-15 09:00:00'::timestamp at time zone 'Asia/Jakarta'), 'orderonline'),
+  ('sbmx-sem-7', 'SBMX', 'Produk Batch Kembar', '95', 'Pengiklan Kembar', '7', 'S1', 'Jakarta',
+   'r', 'valid', 'Seminar Offline', 'Paid', 100000, 1, ('2026-10-05 09:00:00'::timestamp at time zone 'Asia/Jakarta'), 'orderonline');
 
 insert into public.ad_spend_reports(advertiser_id, product_id, batch, event_type, date_from, date_to, spend, tax_percent) values
   ('e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '5', 'Seminar Offline', '2026-10-07', '2026-10-09', 100000, 0),
-  ('e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '5', 'Webinar Online', '2026-10-11', '2026-10-16', 50000, 0);
+  ('e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '5', 'Webinar Online', '2026-10-11', '2026-10-16', 50000, 0),
+  ('e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '7', 'Webinar Online', '2026-10-09', '2026-10-10', 25000, 0);
 
 select is((select publish_date::text from public.ad_calendar_publish_date(
     'e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '5', 'Seminar Offline')),
   '2026-10-08', 'tanggal tayang Seminar Batch 5 dari order Seminar');
 select is((select publish_date::text from public.ad_calendar_publish_date(
     'e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '5', 'Webinar Online')),
-  '2026-10-11', 'tanggal tayang Webinar Batch 5 dari report Webinar, tidak tercemar order Seminar');
+  '2026-10-15', 'tanggal tayang Webinar Batch 5 dari order Webinar, tidak tercemar order Seminar');
+select is((select publish_date::text from public.ad_calendar_publish_date(
+    'e5000000-0000-0000-0000-000000000002', 'e5000000-0000-0000-0000-000000000001', '7', 'Webinar Online')),
+  '2026-10-09', 'tanggal tayang Webinar Batch 7 (tanpa order Webinar) dari report Webinar, tidak memakai order Seminar Batch 7');
 
 create temp table sbmx_page on commit drop as
   select public.ad_calendar_page('e5000000-0000-0000-0000-0000000000c1', '2026-10-01', '2026-10-31') as v;
@@ -60,10 +66,10 @@ select is((select x->>'publish_date' from sbmx_page, jsonb_array_elements(v->'ro
   where x->>'product_code' = 'SBMX' and x->>'event_type' = 'Seminar Offline'), '2026-10-08',
   'ad_calendar_page: Seminar Batch 5 tayang 2026-10-08');
 select is((select x->>'publish_date' from sbmx_page, jsonb_array_elements(v->'rows') x
-  where x->>'product_code' = 'SBMX' and x->>'event_type' = 'Webinar Online'), '2026-10-11',
-  'ad_calendar_page: Webinar Batch 5 tayang 2026-10-11');
+  where x->>'product_code' = 'SBMX' and x->>'event_type' = 'Webinar Online'), '2026-10-15',
+  'ad_calendar_page: Webinar Batch 5 tayang 2026-10-15');
 
--- 3) ai_confirm_draft: simpan event_type Seminar + Webinar untuk batch sama secara terpisah.
+-- 3) ai_confirm_draft: konfirmasi berurutan per grup WA untuk Batch 6 Seminar dan Webinar.
 insert into public.ai_drafts (
   id, wa_group_id, command, product_id, product_code, raw_text, payload, code, expires_at
 ) values (
@@ -76,7 +82,13 @@ insert into public.ai_drafts (
       jsonb_build_object('category', 'Seminar', 'event_date', to_char(current_date + 30, 'YYYY-MM-DD'),
         'start_time', '09:00', 'city', 'Jakarta', 'location', 'Hotel B', 'valid', true))),
   'SBM1', now() + interval '1 hour'
-), (
+);
+
+select public.ai_confirm_draft('00000000-0000-4000-8000-0000000000a1', 'e5000000-0000-0000-0000-000000000010', 'sbmx@g.us', null);
+
+insert into public.ai_drafts (
+  id, wa_group_id, command, product_id, product_code, raw_text, payload, code, expires_at
+) values (
   'e5000000-0000-0000-0000-000000000011', 'sbmx@g.us', 'add',
   'e5000000-0000-0000-0000-000000000001', 'SBMX', '/add webinar batch 6 untuk 95',
   jsonb_build_object(
@@ -88,7 +100,6 @@ insert into public.ai_drafts (
   'SBM2', now() + interval '1 hour'
 );
 
-select public.ai_confirm_draft('00000000-0000-4000-8000-0000000000a1', 'e5000000-0000-0000-0000-000000000010', 'sbmx@g.us', null);
 select public.ai_confirm_draft('00000000-0000-4000-8000-0000000000a1', 'e5000000-0000-0000-0000-000000000011', 'sbmx@g.us', null);
 
 select is((select count(*)::int from public.ad_calendar where product_code = 'SBMX' and batch = '6'), 2,
@@ -113,7 +124,7 @@ select is((select jsonb_array_length(v->'batches') from sbmx_perf_all), 2,
   'performance detail tanpa filter event_type memecah Batch 5 menjadi 2 baris per event_type');
 
 create temp table sbmx_bd on commit drop as
-  select public.advertiser_breakdown('95', 'SBMX', null, 200, 2, 5, null) as v;
+  select public.advertiser_breakdown('95', 'SBMX', '5', 200, 2, 5, null) as v;
 select is((select jsonb_array_length(v->'batches') from sbmx_bd), 2,
   'advertiser_breakdown memecah Batch 5 Seminar dan Webinar');
 select is((select (x->>'spend')::numeric from sbmx_bd, jsonb_array_elements(v->'batches') x
@@ -125,7 +136,7 @@ select is((select (x->>'spend')::numeric from sbmx_bd, jsonb_array_elements(v->'
 
 create temp table sbmx_recent on commit drop as
   select public.recent_batches('SBMX', '95', 5, null) as v;
-select is((select jsonb_array_length(v->'batches') from sbmx_recent), 2,
+select is((select count(*)::int from sbmx_recent, jsonb_array_elements(v->'batches') x where x->>'batch' = '5'), 2,
   'recent_batches memisahkan Batch 5 Seminar dan Webinar');
 
 reset role;

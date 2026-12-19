@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 121 (`0001_extensions.sql` .. `20261219030000_same_batch_event_type_isolation.sql`)
-- **`public.schema_version()` tertinggi:** **125** (`20261219030000_same_batch_event_type_isolation.sql`)
+- **Total file migrasi:** 122 (`0001_extensions.sql` .. `20261219040000_same_batch_legacy_event_type_compat.sql`)
+- **`public.schema_version()` tertinggi:** **126** (`20261219040000_same_batch_legacy_event_type_compat.sql`)
 - **Tabel aktif:** 55 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -96,12 +96,12 @@
 | `admin_create_user` | `20261121150000_product_assignment_sync.sql` | L125-L253 | 6x | `(p_actor_user_id uuid, p_username text, p_display_name text, p_initial_password text, p...)` |
 | `admin_delete_user` | `0060_team_delete_policy.sql` | L24-L42 | 3x | `(p_actor uuid, p_target uuid)` |
 | `admin_update_user` | `20261121150000_product_assignment_sync.sql` | L258-L372 | 5x | `(p_actor_user_id uuid, p_target_user_id uuid, p_display_name text, p_role text, p_activ...)` |
-| `advertiser_breakdown` | `20261219030000_same_batch_event_type_isolation.sql` | L1289-L1566 | 3x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
-| `advertiser_performance` | `20261219030000_same_batch_event_type_isolation.sql` | L641-L1281 | 5x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
+| `advertiser_breakdown` | `20261219040000_same_batch_legacy_event_type_compat.sql` | L989-L1286 | 4x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
+| `advertiser_performance` | `20261219040000_same_batch_legacy_event_type_compat.sql` | L298-L983 | 6x | `(p_advertiser_code text default null, p_product_code text default null, p_batch text de...)` |
 | `advertiser_performance_year` | `20261120100000_performance_kpi_dan_snapshot.sql` | L252-L455 | 1x | `(p_advertiser_code text, p_product_code text default null)` |
 | `advertiser_status_list` | `0059_status_pages.sql` | L128-L171 | 1x | `()` |
 | `ai_cancel_draft` | `20261119140000_citta_ai_grup.sql` | L391-L420 | 1x | `(p_draft_id uuid, p_group_id text)` |
-| `ai_confirm_draft` | `20261219030000_same_batch_event_type_isolation.sql` | L355-L633 | 3x | `(p_actor uuid, p_draft_id uuid, p_group_id text, p_selection integer[] default null)` |
+| `ai_confirm_draft` | `20261219040000_same_batch_legacy_event_type_compat.sql` | L14-L292 | 4x | `(p_actor uuid, p_draft_id uuid, p_group_id text, p_selection integer[] default null)` |
 | `ai_retention` | `20261119140000_citta_ai_grup.sql` | L426-L439 | 1x | `()` |
 | `app_role` | `0027_permission_enforcement.sql` | L2-L4 | 2x | `()` |
 | `batch_remap_orders` | `0029_post_audit_fixes.sql` | L77-L152 | 3x | `(p_order_ids text[], p_canonical_target text, p_parsed jsonb, p_save_alias boolean defa...)` |
@@ -179,7 +179,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261219030000_same_batch_event_type_isolation.sql` | L4-L5 | 93x | `()` |
+| `schema_version` | `20261219040000_same_batch_legacy_event_type_compat.sql` | L8-L9 | 94x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |
