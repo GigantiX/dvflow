@@ -112,6 +112,8 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   const [saving, setSaving] = useState(false)
   const [masterEnabled, setMasterEnabled] = useState(false)
   const [togglingMaster, setTogglingMaster] = useState(false)
+  const [overrideEnabled, setOverrideEnabled] = useState(false)
+  const [togglingOverride, setTogglingOverride] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const textareaRefs = useRef<Partial<Record<FollowUpSlot, HTMLTextAreaElement | null>>>({})
   const cursorBySlotRef = useRef<Partial<Record<FollowUpSlot, { start: number; end: number }>>>({})
@@ -207,12 +209,26 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
   const selectedEventType = matrix?.event_types.find((item) => item.code === eventTypeCode) ?? null
   const lockedAdvCode = matrix?.locked_advertiser_code ?? null
   const activeAdvCode = lockedAdvCode ?? advertiserCode
+  const isAdvScope = activeAdvCode !== ''
+  const hasSavedCustomSlots = Boolean(
+    isAdvScope &&
+      matrix &&
+      selectedEventType &&
+      matrix.templates.some((row) => row.event_type_id === selectedEventType.id && row.body.trim() !== ''),
+  )
+  const isTemplateReadOnly = isAdvScope && !overrideEnabled
 
   useEffect(() => {
     if (matrix === null || selectedEventType === null) return
+    const advCustom =
+      isAdvScope &&
+      matrix.templates.some((row) => row.event_type_id === selectedEventType.id && row.body.trim() !== '')
+    setOverrideEnabled(advCustom)
+
+    const sourceRows = !isAdvScope || advCustom ? matrix.templates : (matrix.default_templates ?? [])
     const nextSlots = makeEmptySlotMap()
     const nextLabels = makeEmptySlotMap()
-    for (const row of matrix.templates) {
+    for (const row of sourceRows) {
       if (row.event_type_id === selectedEventType.id) {
         nextSlots[String(row.slot)] = row.body
         nextLabels[String(row.slot)] = row.label ?? ''
@@ -221,7 +237,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     setSlots(nextSlots)
     setLabels(nextLabels)
     setPreviewSlot(1)
-  }, [matrix, selectedEventType?.id])
+  }, [matrix, selectedEventType?.id, isAdvScope])
 
   const lastUpdated = useMemo(() => {
     if (matrix === null || selectedEventType === null) return null
@@ -369,6 +385,62 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     }
   }
 
+  async function handleToggleOverride(): Promise<void> {
+    if (!isAdvScope || togglingOverride || saving || selectedEventType === null) return
+    if (!overrideEnabled) {
+      setOverrideEnabled(true)
+      const allEmpty = FOLLOW_UP_SLOTS.every((s) => (slots[String(s)] ?? '').trim() === '')
+      if (allEmpty && matrix?.default_templates) {
+        const nextSlots = makeEmptySlotMap()
+        const nextLabels = makeEmptySlotMap()
+        for (const row of matrix.default_templates) {
+          if (row.event_type_id === selectedEventType.id) {
+            nextSlots[String(row.slot)] = row.body
+            nextLabels[String(row.slot)] = row.label ?? ''
+          }
+        }
+        setSlots(nextSlots)
+        setLabels(nextLabels)
+      }
+      toast.show(`Override aktif: edit teks di bawah lalu klik Simpan Template untuk pengiklan ${activeAdvCode}.`, 'success')
+      return
+    }
+
+    // Matikan override: jika sudah pernah tersimpan di DB, hapus custom slots agar kembali ke Default Produk.
+    if (hasSavedCustomSlots) {
+      setTogglingOverride(true)
+      try {
+        await saveFollowUpTemplates({
+          productCode,
+          eventTypeCode,
+          advertiserCode: activeAdvCode,
+          slots: makeEmptySlotMap(),
+          labels: {},
+        })
+        const refreshed = await fetchFollowUpTemplates(productCode, advertiserCode || undefined)
+        setMatrix(refreshed)
+        toast.show(`Override dimatikan — pengiklan ${activeAdvCode} kembali memakai Teks Follow Up Default Produk.`, 'success')
+      } catch (failure) {
+        toast.show(failure instanceof ApiError ? failure.message : 'Gagal menonaktifkan override.', 'danger')
+      } finally {
+        setTogglingOverride(false)
+      }
+      return
+    }
+
+    setOverrideEnabled(false)
+    const nextSlots = makeEmptySlotMap()
+    const nextLabels = makeEmptySlotMap()
+    for (const row of matrix?.default_templates ?? []) {
+      if (row.event_type_id === selectedEventType.id) {
+        nextSlots[String(row.slot)] = row.body
+        nextLabels[String(row.slot)] = row.label ?? ''
+      }
+    }
+    setSlots(nextSlots)
+    setLabels(nextLabels)
+  }
+
   async function save(): Promise<void> {
     if (productCode === '' || eventTypeCode === '') return
     setSaving(true)
@@ -466,7 +538,10 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
       </div>
 
       {activeTab === 'fonnte' ? (
-        <FonnteDevicePanel />
+        <FonnteDevicePanel
+          scopedProductCode={isProductLocked ? scopedProductCode : ''}
+          isProductLocked={isProductLocked}
+        />
       ) : activeTab === 'broadcast' ? (
         <BroadcastPanel
           productCode={productCode}
@@ -567,12 +642,16 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                       Template · {selectedEventType?.name ?? '-'}
                     </h2>
                     {activeAdvCode ? (
-                      <Badge tone="primary">Khusus Pengiklan {activeAdvCode}</Badge>
+                      overrideEnabled ? (
+                        <Badge tone="primary">Override Pengiklan {activeAdvCode}</Badge>
+                      ) : (
+                        <Badge tone="neutral">Pakai Default Produk</Badge>
+                      )
                     ) : (
                       <Badge tone="neutral">Default Produk</Badge>
                     )}
                   </div>
-                  {activeAdvCode && hasDefaultForEvent ? (
+                  {activeAdvCode && overrideEnabled && hasDefaultForEvent ? (
                     <Button variant="secondary" size="sm" onClick={copyFromDefaultProduct}>
                       Salin dari Default Produk
                     </Button>
@@ -580,10 +659,37 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                 </div>
 
                 {activeAdvCode ? (
-                  <p className="mb-3 rounded-md border border-line bg-soft/40 px-3 py-2 text-[12px] text-ink-soft">
-                    Slot yang diisi di sini dipakai khusus untuk order milik pengiklan <strong>{activeAdvCode}</strong>.
-                    Slot yang dibiarkan kosong otomatis memakai template <strong>Default Produk</strong>.
-                  </p>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-soft/40 px-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12px] font-semibold text-ink">
+                        Override Teks Follow Up Default
+                      </p>
+                      <p className="text-[11px] text-ink-soft">
+                        {overrideEnabled
+                          ? `Aktif: order milik pengiklan ${activeAdvCode} memakai teks custom di bawah ini (menggantikan Default Produk).`
+                          : `Nonaktif: order milik pengiklan ${activeAdvCode} otomatis memakai teks Default Produk (hanya lihat).`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={overrideEnabled}
+                      aria-label="Override Teks Follow Up Default"
+                      disabled={togglingOverride || saving}
+                      onClick={() => void handleToggleOverride()}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                        overrideEnabled
+                          ? 'border-primary/40 bg-primary-soft text-primary'
+                          : 'border-line bg-card text-ink-soft hover:text-ink'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-2 w-2 rounded-full ${overrideEnabled ? 'bg-primary' : 'bg-ink-muted/50'}`}
+                      />
+                      {togglingOverride ? 'Menyimpan…' : overrideEnabled ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                  </div>
                 ) : null}
 
                 <div className="flex flex-col gap-5">
@@ -602,7 +708,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                           body={slots[String(slot)] ?? ''}
                           rule={ruleDrafts[slot]}
                           isPreview={previewSlot === slot}
-                          disabled={saving}
+                          disabled={saving || isTemplateReadOnly}
                           textareaRef={(el) => {
                             textareaRefs.current[slot] = el
                           }}
@@ -617,9 +723,11 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                     </div>
                   ))}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Button variant="primary" loading={saving} onClick={() => void save()}>
-                      Simpan Template
-                    </Button>
+                    {!isTemplateReadOnly ? (
+                      <Button variant="primary" loading={saving} onClick={() => void save()}>
+                        Simpan Template
+                      </Button>
+                    ) : null}
                     {lastUpdated === null ? null : (
                       <span className="text-[11px] text-ink-soft">Terakhir diubah {formatDateTime(lastUpdated)}</span>
                     )}
@@ -638,7 +746,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
                     Klik Placeholder untuk Sisipkan ke {formatFollowUpSlotLabel(previewSlot)}
                   </p>
-                  <FollowUpPlaceholderPicker onPick={insertPlaceholder} disabled={saving} />
+                  <FollowUpPlaceholderPicker onPick={insertPlaceholder} disabled={saving || isTemplateReadOnly} />
                   <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
                     <strong>{'{{sesi}}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
                     <strong>{'{{tanggal}}'}</strong>, <strong>{'{{jam}}'}</strong>, <strong>{'{{lokasi}}'}</strong>, dan{' '}

@@ -19,7 +19,13 @@ import { Modal } from '../../ui/Overlay'
 import { useToast } from '../../ui/Toast'
 import { WaDeviceFormModal, type DeviceSaveFeedback } from './WaDeviceFormModal'
 
-export function FonnteDevicePanel() {
+export function FonnteDevicePanel({
+  scopedProductCode = '',
+  isProductLocked = false,
+}: {
+  scopedProductCode?: string
+  isProductLocked?: boolean
+}) {
   const toast = useToast()
   const [data, setData] = useState<WaFuDevicesResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -224,7 +230,15 @@ export function FonnteDevicePanel() {
     )
   }
 
-  const problematicDevices = data.devices.filter(
+  const lockToScope = isProductLocked && scopedProductCode.trim() !== ''
+  const visibleDevices = lockToScope
+    ? data.devices.filter(
+        (d) => d.scope_type === 'product' && d.product_code?.toUpperCase() === scopedProductCode.toUpperCase(),
+      )
+    : data.devices
+  const canAddProductDevice = !data.locked_advertiser_code
+
+  const problematicDevices = visibleDevices.filter(
     (d) => (d.device_status !== null && d.device_status !== 'connect') || Boolean(d.last_error),
   )
 
@@ -257,39 +271,54 @@ export function FonnteDevicePanel() {
 
       <Card className="flex flex-col gap-3">
         <CardHeader
-          title={`Daftar Nomor WA Pengirim (${data.devices.length})`}
+          title={
+            lockToScope
+              ? `Nomor WA Pengirim — ${scopedProductCode} (${visibleDevices.length})`
+              : `Daftar Nomor WA Pengirim (${visibleDevices.length})`
+          }
           action={
             <div className="flex flex-wrap items-center gap-2">
-              {data.devices.length > 0 ? (
+              {visibleDevices.length > 0 ? (
                 <Button variant="secondary" size="sm" loading={checkingAll} disabled={busyId !== null} onClick={() => void handleVerifyAll()}>
                   Cek Semua
                 </Button>
               ) : null}
-              <Button variant="primary" size="sm" onClick={openAddModal}>
-                + Tambah Nomor WA
-              </Button>
+              {canAddProductDevice ? (
+                <Button variant="primary" size="sm" onClick={openAddModal}>
+                  + Tambah Nomor WA
+                </Button>
+              ) : null}
             </div>
           }
         />
 
         <p className="text-[11px] text-ink-soft">
-          Prioritas otomatis kirim FU: <strong>Nomor Pengiklan</strong> → <strong>Nomor Produk</strong> →{' '}
-          <strong>Fallback Global</strong>. Mendukung <strong>Fonnte</strong> maupun <strong>WooWA</strong> (bisa berbeda per produk/pengiklan).
+          Setiap produk memakai nomor WA pengirimnya masing-masing (<strong>Fonnte</strong> atau <strong>WooWA</strong>).
         </p>
 
-        {data.devices.length === 0 ? (
+        {visibleDevices.length === 0 ? (
           <EmptyState
-            title="Belum ada Nomor WA terhubung di WA Gateway"
-            description="Klik Tambah Nomor WA untuk menghubungkan perangkat Fonnte atau WooWA sebagai pengirim Follow-Up & Broadcast."
+            title={
+              lockToScope
+                ? `Belum ada Nomor WA untuk produk ${scopedProductCode}`
+                : 'Belum ada Nomor WA terhubung di WA Gateway'
+            }
+            description={
+              canAddProductDevice
+                ? 'Klik + Tambah Nomor WA untuk menghubungkan perangkat Fonnte atau WooWA sebagai pengirim Follow-Up & Broadcast produk ini.'
+                : 'Hubungi Admin/Manajer produk untuk menambahkan nomor WA pengirim produk ini.'
+            }
             action={
-              <Button variant="primary" size="sm" onClick={openAddModal}>
-                + Tambah Nomor WA
-              </Button>
+              canAddProductDevice ? (
+                <Button variant="primary" size="sm" onClick={openAddModal}>
+                  + Tambah Nomor WA
+                </Button>
+              ) : undefined
             }
           />
         ) : (
           <div className="flex flex-col gap-2.5">
-            {data.devices.map((dev) => {
+            {visibleDevices.map((dev) => {
               const providerLabel = formatWaProviderLabel(dev.provider)
               const connected = dev.device_status === 'connect' && !dev.last_error
               const hasProblem = Boolean(dev.last_error) || (dev.device_status !== null && dev.device_status !== 'connect')
@@ -379,6 +408,8 @@ export function FonnteDevicePanel() {
         open={formOpen}
         editingDevice={editingDevice}
         data={data}
+        scopedProductCode={scopedProductCode}
+        isProductLocked={isProductLocked}
         onClose={() => {
           setFormOpen(false)
           setEditingDevice(null)

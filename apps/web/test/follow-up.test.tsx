@@ -662,7 +662,8 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     fireEvent.change(screen.getByLabelText('Provider WA Gateway'), { target: { value: 'woowa' } })
     expect((screen.getByLabelText('API Key WooWA') as HTMLInputElement).type).toBe('password')
-    expect(screen.getByLabelText('Base URL Server WooWA (opsional)')).toBeDefined()
+    expect(screen.queryByLabelText('Base URL Server WooWA (opsional)')).toBeNull()
+    expect(screen.queryByLabelText('Dipakai Untuk (Cakupan)')).toBeNull()
   })
 
   it('WA Gateway -> tab Broadcast Manual mengikuti Product Scope, mendukung banyak batch, sesi/semua sesi, paid/unpaid/both, dry-run & enqueue', async () => {
@@ -978,5 +979,155 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '{{nama}}' }))
     await waitFor(() => expect(welcomeArea.value).toBe('Halo {{nama}} acara dimulai.'))
+  })
+
+  it('WA Gateway -> tab Nomor WA mengunci Produk sesuai Global Product Scope dan tetap tampil tanpa cakupan', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([
+      { code: 'MTIX', name: 'Master Tiktok Indonesia', active: true },
+      { code: 'AIRV', name: 'AI Revolusioner', active: true },
+    ])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'AIRV', name: 'AI Revolusioner' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          templates: [],
+          default_templates: [],
+        }
+      }
+      if (path === '/api/follow-up/devices') {
+        return {
+          devices: [
+            {
+              id: 'dev-airv',
+              provider: 'woowa',
+              scope_type: 'product',
+              advertiser_id: null,
+              advertiser_code: null,
+              advertiser_name: null,
+              product_id: 'p-airv',
+              product_code: 'AIRV',
+              product_name: 'AI Revolusioner',
+              label: 'Tiktok AIRV',
+              has_token: true,
+              device_number: '6281234567890',
+              device_name: null,
+              device_status: 'connect',
+              device_quota: null,
+              device_package: null,
+              device_expired: null,
+              last_error: null,
+              last_checked_at: null,
+              is_active: true,
+              updated_at: '2026-12-19T00:00:00.000Z',
+              can_edit: true,
+            },
+            {
+              id: 'dev-mtix',
+              provider: 'fonnte',
+              scope_type: 'product',
+              advertiser_id: null,
+              advertiser_code: null,
+              advertiser_name: null,
+              product_id: 'p-mtix',
+              product_code: 'MTIX',
+              product_name: 'Master Tiktok Indonesia',
+              label: 'MTIX CS',
+              has_token: true,
+              device_number: '628999999999',
+              device_name: null,
+              device_status: 'connect',
+              device_quota: null,
+              device_package: null,
+              device_expired: null,
+              last_error: null,
+              last_checked_at: null,
+              is_active: true,
+              updated_at: '2026-12-19T00:00:00.000Z',
+              can_edit: true,
+            },
+          ],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          products: [
+            { id: 'p-airv', code: 'AIRV', name: 'AI Revolusioner' },
+            { id: 'p-mtix', code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          ],
+          locked_advertiser_code: null,
+          can_manage_all: true,
+        }
+      }
+      return {}
+    })
+
+    const scope: ProductScope = {
+      code: 'AIRV',
+      chosen: true,
+      chosenAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+      options: [{ value: 'AIRV', label: 'AIRV — AI Revolusioner', name: 'AI Revolusioner' }],
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+      choose: vi.fn(),
+      selectedLabel: 'AIRV — AI Revolusioner',
+      pickerOpen: false,
+      openPicker: vi.fn(),
+      closePicker: vi.fn(),
+      configBypass: false,
+      openConfigBypass: vi.fn(),
+    }
+
+    render(
+      <ProductScopeContext.Provider value={scope}>
+        <FollowUpTemplatePage />
+      </ProductScopeContext.Provider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Nomor WA' }))
+    expect(await screen.findByText('Tiktok AIRV')).toBeDefined()
+    expect(screen.queryByText('MTIX CS')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Tambah Nomor WA' }))
+    expect(screen.getByText('AIRV — AI Revolusioner')).toBeDefined()
+    expect(screen.queryByLabelText('Produk')).toBeNull()
+  })
+
+  it('menampilkan switch Override Teks Follow Up Default untuk pengiklan (read-only Default Produk saat OFF)', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path, options) => {
+      if (path === '/api/follow-up-templates' && options?.method === 'PUT') return { saved: true }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [{ id: 'adv-1', code: '01', name: 'Zul' }],
+          locked_advertiser_code: '01',
+          templates: [],
+          default_templates: [
+            { slot: 1, event_type_id: 'et-ws', body: 'Teks Default Produk {{nama}}', updated_at: '2026-12-19T00:00:00Z' },
+          ],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return { products: [], sessions: [], batches: [], summary_by_product: [], auto_rules: [], items: [] }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    const overrideSwitch = await screen.findByRole('switch', { name: 'Override Teks Follow Up Default' })
+    expect(overrideSwitch.getAttribute('aria-checked')).toBe('false')
+
+    const welcomeArea = screen.getByLabelText('Welcome') as HTMLTextAreaElement
+    await waitFor(() => expect(welcomeArea.value).toBe('Teks Default Produk {{nama}}'))
+    expect(welcomeArea.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Simpan Template' })).toBeNull()
+
+    // Nyalakan Override -> textarea bisa diedit dan Simpan Template muncul
+    fireEvent.click(overrideSwitch)
+    expect(overrideSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(welcomeArea.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Simpan Template' })).toBeDefined()
   })
 })
