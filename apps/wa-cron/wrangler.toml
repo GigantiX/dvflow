@@ -1,10 +1,9 @@
 # Cron Worker Divination (`divination-wa-cron`).
 #
-# Masa transisi shared-DB & prioritas sync order/QR:
-#   - WA Admin Bot & Citta AI masih berjalan di `dvflow` lama (`RUN_WA_ADMIN_BOT = "false"`).
-#   - Priority Queue Follow-Up diaktifkan (`RUN_FU_QUEUE = "true"`, tetap aman karena
-#     Master Switch `follow_up_master_enabled` di DB default `false`/OFF sampai cutover).
-#   - Backup sync OrderOnline REST API tiap 12 jam (00:00 & 12:00 WIB) aktif (`RUN_ORDERONLINE_SYNC = "true"`).
+# Menjalankan 3 tugas terjadwal:
+#   - WA Admin Bot & Citta reminder harian (`RUN_WA_ADMIN_BOT = "true"`).
+#   - Priority Queue Follow-Up per produk (`RUN_FU_QUEUE = "true"`).
+#   - Backup sync OrderOnline REST API tiap 12 jam / 00:00 & 12:00 WIB (`RUN_ORDERONLINE_SYNC = "true"`).
 #
 # Deploy:
 #   npx wrangler deploy -c apps/wa-cron/wrangler.toml
@@ -18,6 +17,6 @@ crons = ["* * * * *"]
 
 [vars]
 APP_BASE_URL = "https://divination.my.id"
-RUN_WA_ADMIN_BOT = "false"
+RUN_WA_ADMIN_BOT = "true"
 RUN_FU_QUEUE = "true"
 RUN_ORDERONLINE_SYNC = "true"

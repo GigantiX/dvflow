@@ -250,7 +250,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
         produk: matrix?.product.name ?? 'Nama Produk',
         pengiklan: selectedAdvName,
         jenis: selectedEventType?.name ?? 'Jenis Acara',
-        link: `${window.location.origin}/access/${samplePrefix}-283818331`,
+        'e-ticket': `${window.location.origin}/access/${samplePrefix}-283818331`,
         ...(resolvedBankAccountsText ? { bank_accounts: resolvedBankAccountsText } : {}),
       }),
     [samplePrefix, matrix?.product.name, selectedAdvName, selectedEventType?.name, resolvedBankAccountsText],
@@ -604,7 +604,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                     <strong>{'{{sesi}}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
                     <strong>{'{{tanggal}}'}</strong>, <strong>{'{{jam}}'}</strong>, <strong>{'{{lokasi}}'}</strong>, dan{' '}
                     <strong>{'{{jadwal}}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).{' '}
-                    Pakai <strong>{'{{link}}'}</strong> untuk link tiket/Zoom siap klik, atau <strong>{'{{order_id_asli}}'}</strong> bila menempel ke URL toko (<code>/access/DV03/{'{{order_id_asli}}'}</code>).
+                    Pakai <strong>{'{{e-ticket}}'}</strong> untuk link tiket/Zoom siap klik, atau <strong>{'{{order_id_asli}}'}</strong> bila menempel ke URL toko (<code>/access/DV03/{'{{order_id_asli}}'}</code>).
                     Placeholder yang tidak ada pada order otomatis dikosongkan tanpa error.
                   </p>
                 </div>

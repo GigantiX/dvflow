@@ -75,14 +75,12 @@ export function useFollowUpActions(orderIds: readonly string[], enabled: boolean
   }
 
   async function openEmptyChat(order: FollowUpTarget, slot: number, phone: string): Promise<void> {
-    const opened = window.open(whatsAppSendUrl(phone, ''), '_blank', 'noopener,noreferrer')
-    if (opened === null) {
-      toast.show('Popup diblokir browser. Izinkan popup lalu coba lagi.', 'danger')
-      return
-    }
     setBusyOrderId(order.order_id)
     try {
-      await markFollowUpSlot(order.order_id, slot)
+      // `noopener,noreferrer` mengembalikan `null` menurut spesifikasi HTML walau berhasil.
+      const markPromise = markFollowUpSlot(order.order_id, slot)
+      window.open(whatsAppSendUrl(phone, ''), '_blank', 'noopener,noreferrer')
+      await markPromise
       markUsed(order.order_id, slot)
       toast.show(`F${slot} dibuka tanpa template. Pesan bisa ditulis langsung di WhatsApp.`, 'success')
     } catch (failure) {

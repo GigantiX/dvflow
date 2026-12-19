@@ -70,7 +70,7 @@ const CONTEXT = {
   },
   event_type: { code: 'WS', name: 'Workshop' },
   templates: [
-    { slot: 1, body: 'Halo {nama}, ini {jenis} {produk}. Link: {link}' },
+    { slot: 1, body: 'Halo {nama}, ini {jenis} {produk}. Link: {e-ticket}' },
     { slot: 2, body: 'Reminder batch {batch} sesi {sesi}.' },
   ],
   marks: [],
@@ -117,7 +117,7 @@ describe('Follow Up Manual (A76)', () => {
       ...CONTEXT,
       order: { ...CONTEXT.order, order_id: 'OTS-000009', is_ots: true, event_type: 'Seminar Offline' },
       event_type: { code: 'SO', name: 'Seminar Offline' },
-      templates: [{ slot: 1, body: 'Halo {nama}. Link: {link}' }],
+      templates: [{ slot: 1, body: 'Halo {nama}. Link: {e-ticket}' }],
     })
     render(<FollowUpModal order={{ ...ORDER, order_id: 'OTS-000009' }} onClose={() => {}} />)
 

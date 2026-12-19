@@ -148,6 +148,7 @@ export function markFollowUpSlot(orderId: string, slot: number): Promise<FollowU
   return authorizedRequest<FollowUpMark>(`/api/orders/${encodeURIComponent(orderId)}/follow-up`, {
     method: 'POST',
     body: { slot },
+    keepalive: true,
   })
 }
 
@@ -167,9 +168,22 @@ export function sendFollowUpViaFonnte(
   })
 }
 
-export function fetchFollowUpSummaries(orderIds: readonly string[]): Promise<{ orders: FollowUpSummary[] }> {
-  const ids = orderIds.map((id) => encodeURIComponent(id)).join(',')
-  return authorizedRequest<{ orders: FollowUpSummary[] }>(`/api/orders/follow-up-summary?ids=${ids}`)
+const SUMMARY_CHUNK_SIZE = 50
+
+export async function fetchFollowUpSummaries(orderIds: readonly string[]): Promise<{ orders: FollowUpSummary[] }> {
+  const uniqueIds = [...new Set(orderIds.filter(Boolean))]
+  if (uniqueIds.length === 0) return { orders: [] }
+  const chunks: string[][] = []
+  for (let i = 0; i < uniqueIds.length; i += SUMMARY_CHUNK_SIZE) {
+    chunks.push(uniqueIds.slice(i, i + SUMMARY_CHUNK_SIZE))
+  }
+  const responses = await Promise.all(
+    chunks.map((chunk) => {
+      const ids = chunk.map((id) => encodeURIComponent(id)).join(',')
+      return authorizedRequest<{ orders: FollowUpSummary[] }>(`/api/orders/follow-up-summary?ids=${ids}`)
+    }),
+  )
+  return { orders: responses.flatMap((res) => res.orders ?? []) }
 }
 
 export function fetchFollowUpTemplates(productCode: string, advertiserCode?: string): Promise<FollowUpTemplateMatrix> {

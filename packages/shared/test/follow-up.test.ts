@@ -83,17 +83,17 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
 
   it('hanya menerima placeholder yang dikenal (baik {{var}} maupun {var} lama)', () => {
     const ok = validateFollowUpTemplate(
-      'Halo {{nama}}, acara {{produk}} Batch {{batch}} ({{sesi}}) pada {{tanggal}} jam {{jam}} di {{lokasi}} ({{kota}}). Tagihan: {{nominal}}. {{link}}',
+      'Halo {{nama}}, acara {{produk}} Batch {{batch}} ({{sesi}}) pada {{tanggal}} jam {{jam}} di {{lokasi}} ({{kota}}). Tagihan: {{nominal}}. {{e-ticket}}',
     )
     expect(ok.ok).toBe(true)
     if (ok.ok) {
       expect(ok.placeholders).toEqual(
-        expect.arrayContaining(['nama', 'produk', 'batch', 'sesi', 'tanggal', 'jam', 'lokasi', 'kota', 'nominal', 'link']),
+        expect.arrayContaining(['nama', 'produk', 'batch', 'sesi', 'tanggal', 'jam', 'lokasi', 'kota', 'nominal', 'e-ticket']),
       )
     }
-    expect(validateFollowUpTemplate('Halo {nama}, klik {link}').ok).toBe(true)
+    expect(validateFollowUpTemplate('Halo {nama}, klik {e-ticket}').ok).toBe(true)
     expect(templateUsesSchedulePlaceholders('Jadwal: {{tanggal}} {{jam}}')).toBe(true)
-    expect(templateUsesSchedulePlaceholders('Halo {{nama}}, klik {{link}}')).toBe(false)
+    expect(templateUsesSchedulePlaceholders('Halo {{nama}}, klik {{e-ticket}}')).toBe(false)
 
     const unknown = validateFollowUpTemplate('Halo {{nama}} {{lead}}')
     expect(unknown.ok).toBe(false)
@@ -110,14 +110,14 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
 
   it('merender nilai {{var}} maupun {var} termasuk Sesi - 1 dan mengosongkan placeholder yang kosong', () => {
     const text = renderFollowUpTemplate(
-      'Halo {{nama}}, {{jenis}} {{sesi}} di {{kota}} ({{tanggal}}). Link: {{link}} | ID: {{order_id_asli}}',
+      'Halo {{nama}}, {{jenis}} {{sesi}} di {{kota}} ({{tanggal}}). Link: {{e-ticket}} | ID: {{order_id_asli}}',
       {
         nama: 'Budi',
         jenis: 'Workshop',
         sesi: 'S1',
         kota: 'Solo',
         tanggal: 'Sabtu, 20 Des 2026',
-        link: null,
+        'e-ticket': null,
         order_id_asli: '283818331',
       },
     )

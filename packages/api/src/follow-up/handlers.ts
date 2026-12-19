@@ -427,7 +427,7 @@ function buildFollowUpTemplateValues(
     jam: meta.schedule.time_label,
     lokasi: meta.schedule.location,
     jadwal: meta.schedule.schedule_summary,
-    link: meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
+    'e-ticket': meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
     // Grup 3: Pembayaran & Link
     nominal: meta.nominal,
     kode_unik: uniqueCodeStr,

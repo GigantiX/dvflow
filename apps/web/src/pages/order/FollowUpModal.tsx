@@ -100,7 +100,7 @@ export function FollowUpModal({
       lokasi: data?.template_values?.lokasi ?? info?.location ?? '',
       jadwal: data?.template_values?.jadwal ?? info?.schedule_summary ?? '',
       nominal: data?.template_values?.nominal ?? info?.nominal ?? '',
-      link: info?.is_ots === true ? '' : (data?.template_values?.link || participantAccessUrl(order.order_id)),
+      'e-ticket': info?.is_ots === true ? '' : (data?.template_values?.['e-ticket'] || participantAccessUrl(order.order_id)),
     }
   }, [order, data])
 
@@ -124,13 +124,13 @@ export function FollowUpModal({
     if (order === null || selected === null || phone === null || preview.trim() === '') return
     setSendingManual(true)
     try {
-      const opened = window.open(whatsAppSendUrl(phone, preview), '_blank', 'noopener,noreferrer')
-      if (opened === null) {
-        toast.show('Popup diblokir browser. Izinkan popup lalu klik Kirim lagi.', 'danger')
-        return
-      }
+      // Mulai penandaan (keepalive) sebelum membuka WhatsApp, dan jangan batalkan
+      // bila `window.open` mengembalikan `null` karena `noopener,noreferrer` memang
+      // selalu mengembalikan `null` di browser modern sesuai spesifikasi HTML.
+      const markPromise = markFollowUpSlot(order.order_id, selected)
+      window.open(whatsAppSendUrl(phone, preview), '_blank', 'noopener,noreferrer')
 
-      const mark = await markFollowUpSlot(order.order_id, selected)
+      const mark = await markPromise
       setData((current) =>
         current === null
           ? current

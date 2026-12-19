@@ -73,6 +73,7 @@ export type ApiRequestOptions = {
   /** Access token; dikirim sebagai `Authorization: Bearer`. */
   accessToken?: string | null
   signal?: AbortSignal
+  keepalive?: boolean
 }
 
 /**
@@ -93,6 +94,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const init: RequestInit = { method: options.method ?? 'GET', headers, credentials: 'same-origin' }
   if (options.body !== undefined) init.body = JSON.stringify(options.body)
   if (options.signal !== undefined) init.signal = options.signal
+  if (options.keepalive === true) init.keepalive = true
 
   let response: Response
   try {

@@ -39,7 +39,7 @@ export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   'jam',
   'lokasi',
   'jadwal',
-  'link',
+  'e-ticket',
   // Grup 3: Pembayaran & Link
   'nominal',
   'kode_unik',
@@ -91,7 +91,7 @@ export const FOLLOW_UP_PLACEHOLDER_GROUPS: readonly FollowUpPlaceholderGroup[] =
   {
     key: 'acara_jadwal',
     label: 'Acara & Jadwal',
-    placeholders: ['batch', 'sesi', 'kota', 'tanggal', 'jam', 'lokasi', 'jadwal', 'link'],
+    placeholders: ['batch', 'sesi', 'kota', 'tanggal', 'jam', 'lokasi', 'jadwal', 'e-ticket'],
   },
   {
     key: 'pembayaran_link',
@@ -560,7 +560,7 @@ export function buildFollowUpSampleValues(
     jam: '10:00 WIB',
     lokasi: 'Hotel Aston Tegal',
     jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal',
-    link: 'https://divination.my.id/access/MTIX/283818331',
+    'e-ticket': 'https://divination.my.id/access/MTIX/283818331',
     nominal: 'Rp 198.123',
     kode_unik: '123',
     kupon: 'PROMO50',
@@ -574,7 +574,7 @@ export function buildFollowUpSampleValues(
   }
 }
 
-const FOLLOW_UP_PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}|\{\s*([a-zA-Z0-9_]+)\s*\}/g
+const FOLLOW_UP_PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}|\{\s*([a-zA-Z0-9_-]+)\s*\}/g
 
 /** Placeholder yang muncul di teks (mendukung `{{var}}` maupun `{var}`), termasuk yang tidak dikenal. */
 export function listFollowUpPlaceholders(content: string): string[] {

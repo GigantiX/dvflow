@@ -157,4 +157,20 @@ describe('Order di HP (A77)', () => {
     await waitFor(() => expect(vi.mocked(markFollowUpSlot)).toHaveBeenCalledWith('MTIX-283818331', 2))
     expect(String(open.mock.calls[0]?.[0] ?? '')).toBe('https://api.whatsapp.com/send?phone=6281234567890')
   })
+
+  it('tetap menandai slot dan mengubah warna tombol HP meski window.open mengembalikan null (noopener)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    renderOrder()
+
+    const paidButton = await screen.findByRole('button', { name: 'Follow up Paid MTIX-283818331' })
+    fireEvent.click(paidButton)
+
+    await waitFor(() => expect(vi.mocked(markFollowUpSlot)).toHaveBeenCalledWith('MTIX-283818331', 2))
+    await waitFor(() => expect(paidButton.className).toContain('bg-emerald-500/15'))
+
+    // Buka modal dari bubble Welcome lalu klik Kirim.
+    fireEvent.click(screen.getByRole('button', { name: 'Follow up Welcome MTIX-283818331' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Kirim' }))
+    await waitFor(() => expect(vi.mocked(markFollowUpSlot)).toHaveBeenCalledWith('MTIX-283818331', 1))
+  })
 })

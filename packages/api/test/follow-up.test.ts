@@ -62,7 +62,7 @@ async function setup() {
   })
 
   state.followUpTemplates.push(
-    { product_id: PRODUCT_ID, event_type_id: WS_ID, slot: 1, body: 'Halo {nama}, ini workshop {produk}. {link}', updated_by: 'user-admin', updated_at: '2026-11-14T03:00:00.000Z' },
+    { product_id: PRODUCT_ID, event_type_id: WS_ID, slot: 1, body: 'Halo {nama}, ini workshop {produk}. {e-ticket}', updated_by: 'user-admin', updated_at: '2026-11-14T03:00:00.000Z' },
     { product_id: PRODUCT_ID, event_type_id: WS_ID, slot: 2, body: 'Info workshop: {batch} {sesi} {kota}', updated_by: 'user-admin', updated_at: '2026-11-14T03:00:00.000Z' },
     { product_id: PRODUCT_ID, event_type_id: SO_ID, slot: 1, body: 'Ini template seminar yang tidak boleh muncul.', updated_by: 'user-admin', updated_at: '2026-11-14T03:00:00.000Z' },
   )

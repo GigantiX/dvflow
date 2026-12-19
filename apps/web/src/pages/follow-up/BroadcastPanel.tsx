@@ -142,7 +142,7 @@ export function BroadcastPanel({
         kota: city.trim() || 'Jakarta',
         lokasi: `Hotel Aston ${city.trim() || 'Jakarta'}`,
         jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
-        link: `${window.location.origin}/access/${selectedProduct || 'DV03'}-283818331`,
+        'e-ticket': `${window.location.origin}/access/${selectedProduct || 'DV03'}-283818331`,
         ...(selectedProductBankAccounts ? { bank_accounts: selectedProductBankAccounts } : {}),
       }),
     [selectedProduct, selectedProductName, selectedProductBankAccounts, resolvedBatches, availableBatches, allSessions, selectedSessions, city],
