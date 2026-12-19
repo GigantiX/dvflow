@@ -68,7 +68,7 @@ export const PRODUCT_SPEC: ConfigSpec = {
   resource: 'products',
   title: 'Produk',
   tableName: 'products',
-  readColumns: 'id,name,code,active,status',
+  readColumns: 'id,name,code,active,status,logo_url',
   identityKey: 'code',
   statusManaged: true,
   fields: [
@@ -92,8 +92,24 @@ export const PRODUCT_SPEC: ConfigSpec = {
       help: 'Tepat 4 huruf kapital (mis. BOMM, KULI).',
     },
   ],
-  columns: [...CODE_COLUMNS.filter((column) => column.key !== 'active'), { key: 'status', header: 'Status', minWidth: 120 }],
-  render: { ...CODE_RENDER, status: ProductStatusBadge },
+  columns: [
+    ...CODE_COLUMNS.filter((column) => column.key !== 'active'),
+    { key: 'status', header: 'Status', minWidth: 120 },
+    { key: 'logo_url', header: 'Logo', minWidth: 96 },
+  ],
+  render: {
+    ...CODE_RENDER,
+    status: ProductStatusBadge,
+    logo_url: (row: ConfigRow) => {
+      const url = typeof row['logo_url'] === 'string' ? row['logo_url'].trim() : ''
+      if (url === '') return <span className="text-[11px] text-ink-muted">Belum ada</span>
+      return (
+        <div className="flex h-9 w-14 items-center justify-center overflow-hidden rounded-xs border border-line bg-soft/60 p-0.5">
+          <img src={url} alt="" loading="lazy" className="max-h-full max-w-full object-contain" />
+        </div>
+      )
+    },
+  },
 }
 
 export const ADVERTISER_SPEC: ConfigSpec = {

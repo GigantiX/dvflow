@@ -1,8 +1,10 @@
-import { NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import { useGuardedNavigate } from '../lib/unsaved-guard'
 import { cn } from '../ui/cn'
 import { useSession } from '../lib/useSession'
 import { canAccessPath } from '../lib/roles'
+import { NavIcon } from './NavIcon'
 import { NAV_SECTIONS, type NavSection } from './navigation'
 import { ProductSwitcher, useProductScope } from './ProductScope'
 
@@ -10,16 +12,36 @@ function sectionId(title: string): string {
   return `nav-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
 }
 
+function isPathMatch(pathname: string, itemPath: string): boolean {
+  if (itemPath === '/') return pathname === '/'
+  return pathname === itemPath || pathname.startsWith(`${itemPath}/`)
+}
+
+function findActiveSectionTitle(
+  sections: Array<{ section: NavSection; items: NavSection['items'] }>,
+  pathname: string,
+): string | null {
+  for (const { section, items } of sections) {
+    if (section.title === undefined) continue
+    if (items.some((item) => isPathMatch(pathname, item.path))) {
+      return section.title
+    }
+  }
+  return null
+}
+
 /**
- * Sidebar (guideline §7, CLAUDE.md §5, A103, A105).
+ * Sidebar (guideline §7, CLAUDE.md §5, A103).
  *
- * A105: seluruh kategori menu yang diizinkan role ditampilkan penuh tanpa dropdown/accordion,
- * dengan jarak dan pemisah antar kategori yang jelas agar mudah dipindai.
- * Kartu profil dipindahkan ke pojok kanan atas header (`HeaderAccountMenu`).
+ * - Scroll area menu terpisah dari scroll konten utama (`min-h-0 flex-1 overflow-y-auto`).
+ * - Kategori menu bersifat accordion single-open: membuka satu kategori otomatis menutup
+ *   kategori lain yang sedang terbuka.
+ * - Setiap item menu menampilkan simbol (`NavIcon`) dengan jarak nyaman (`gap-3`) dari label.
  */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const session = useSession()
   const productScope = useProductScope()
+  const location = useLocation()
 
   const visibleSections = NAV_SECTIONS.map((section) => ({
     section,
@@ -28,44 +50,85 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       : [],
   })).filter((entry) => entry.items.length > 0)
 
+  const [openSection, setOpenSection] = useState<string | null>(() =>
+    findActiveSectionTitle(visibleSections, location.pathname),
+  )
+
+  useEffect(() => {
+    const activeTitle = findActiveSectionTitle(visibleSections, location.pathname)
+    if (activeTitle !== null) {
+      setOpenSection(activeTitle)
+    }
+    // Hanya sinkronkan ketika rute berubah agar user bebas menutup/membuka kategori secara manual.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
+
   return (
-    <nav aria-label="Menu utama" className="flex h-full w-[230px] min-w-[230px] flex-col gap-4 bg-sidebar p-4">
-      <div className="px-1">
+    <nav aria-label="Menu utama" className="flex h-full min-h-0 w-[230px] min-w-[230px] flex-col gap-4 bg-sidebar p-4">
+      <div className="shrink-0 px-1">
         <p className="text-[15px] font-bold tracking-tight text-ink">DVFLOW</p>
         <p className="text-[11px] text-ink-muted">Operasional event</p>
       </div>
 
       {productScope === null ? null : (
-        <div className="px-1">
+        <div className="shrink-0 px-1">
           <ProductSwitcher onOpen={onNavigate} />
         </div>
       )}
 
-      <div className="flex flex-1 flex-col overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex flex-1 flex-col overflow-y-auto pr-0.5">
         {visibleSections.map(({ section, items }, index) => {
           const title = section.title
           if (title === undefined) {
             return (
-              <div key="pinned" className={index > 0 ? 'mt-4 border-t border-line pt-4' : undefined}>
+              <div key="pinned" className={index > 0 ? 'mt-3 border-t border-line pt-3' : undefined}>
                 <NavItemList items={items} onNavigate={onNavigate} />
               </div>
             )
           }
 
           const id = sectionId(title)
+          const panelId = `${id}-panel`
+          const isOpen = openSection === title
+          const hasActiveChild = items.some((item) => isPathMatch(location.pathname, item.path))
+
           return (
             <section
               key={title}
-              aria-labelledby={id}
-              className={index > 0 ? 'mt-4 border-t border-line pt-4' : undefined}
+              className={index > 0 ? 'mt-2.5 border-t border-line pt-2.5' : undefined}
             >
-              <p
+              <button
+                type="button"
                 id={id}
-                className="px-2.5 pb-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-ink-soft"
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                onClick={() => setOpenSection((current) => (current === title ? null : title))}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left text-[11px] font-bold uppercase tracking-[0.06em] transition-colors',
+                  isOpen || hasActiveChild
+                    ? 'bg-soft text-ink'
+                    : 'text-ink-soft hover:bg-soft/70 hover:text-ink',
+                )}
               >
-                {title}
-              </p>
-              <NavItemList items={items} onNavigate={onNavigate} />
+                <span className="truncate">{title}</span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150',
+                    isOpen && 'rotate-180 text-primary',
+                  )}
+                >
+                  <path d="M5 7.5l5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+
+              {isOpen ? (
+                <div id={panelId} role="region" aria-labelledby={id} className="mt-1.5">
+                  <NavItemList items={items} onNavigate={onNavigate} />
+                </div>
+              ) : null}
             </section>
           )
         })}
@@ -107,7 +170,7 @@ function NavItemLink({
       end={item.path === '/'}
       className={({ isActive }) =>
         cn(
-          'flex min-h-9 items-center rounded-[11px] px-2.5 py-1.5 text-[12px] font-medium leading-tight tracking-[-0.01em] transition-colors',
+          'group flex min-h-9 items-center gap-3 rounded-[11px] px-2.5 py-2 text-[12px] font-medium leading-tight tracking-[-0.01em] transition-colors',
           isActive
             ? // A99: menu aktif lembut; aksen biru bold ada di nama produk.
               'bg-primary-soft text-ink'
@@ -117,7 +180,22 @@ function NavItemLink({
         )
       }
     >
-      {item.label}
+      {({ isActive }) => (
+        <>
+          <NavIcon
+            name={item.icon}
+            className={cn(
+              'transition-colors',
+              isActive
+                ? 'text-primary'
+                : item.danger
+                  ? 'text-danger'
+                  : 'text-ink-soft group-hover:text-ink',
+            )}
+          />
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        </>
+      )}
     </NavLink>
   )
 }

@@ -2,7 +2,7 @@
 export type NavItem = {
   label: string
   path: string
-  /** Ikon Lucide; belum dipasang (P8) — teks dulu agar tidak ada aset menganggur. */
+  /** Nama simbol menu sidebar (dirender lewat NavIcon). */
   icon: string
   /** Kata kunci tambahan untuk pencarian menu global (mis. “tiket”, “laporan”). */
   keywords?: string[]

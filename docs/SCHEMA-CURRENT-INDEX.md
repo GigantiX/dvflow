@@ -3,8 +3,8 @@
 > **Auto-generated** oleh `npm run docs:index` (`scripts/generate-indexes.mjs`). Jangan edit manual.
 > **Cara pakai:** Saat butuh cek definisi tabel/RPC, lihat file migrasi **TERAKHIR** + nomor baris exact di tabel ini — **DILARANG** memindai seluruh 96+ file migrasi.
 
-- **Total file migrasi:** 119 (`0001_extensions.sql` .. `20261219010000_wa_fu_multi_provider.sql`)
-- **`public.schema_version()` tertinggi:** **123** (`20261219010000_wa_fu_multi_provider.sql`)
+- **Total file migrasi:** 120 (`0001_extensions.sql` .. `20261219020000_product_logo_url.sql`)
+- **`public.schema_version()` tertinggi:** **124** (`20261219020000_product_logo_url.sql`)
 - **Tabel aktif:** 55 | **Fungsi/RPC aktif:** 124
 
 ---
@@ -55,7 +55,7 @@
 | `performance_monthly` | `20261120100000_performance_kpi_dan_snapshot.sql`#L46 | `20261120100000_performance_kpi_dan_snapshot.sql`#L72 (1x) |
 | `product_advertisers` | `0059_status_pages.sql`#L55 | `0059_status_pages.sql`#L63 (1x) |
 | `product_aliases` | `0025_product_aliases_and_multi_connection.sql`#L94 | `0025_product_aliases_and_multi_connection.sql`#L107 (1x) |
-| `products` | `0004_products.sql`#L8 | `20261218020000_product_bank_accounts.sql`#L14 (7x) |
+| `products` | `0004_products.sql`#L8 | `20261219020000_product_logo_url.sql`#L14 (8x) |
 | `sessions_config` | `0007_sessions_config.sql`#L8 | `20261113120000_session_active_dev_toggle.sql`#L100 (3x) |
 | `user_product_access` | `0024_dynamic_roles_and_product_access.sql`#L39 | `0024_dynamic_roles_and_product_access.sql`#L167 (1x) |
 | `users` | `0002_users.sql`#L5 | `20261119140000_citta_ai_grup.sql`#L40 (4x) |
@@ -179,7 +179,7 @@
 | `save_role_permissions` | `0058_team_manage_delegation.sql` | L217-L264 | 5x | `(p_actor uuid, p_role text, p_permissions text[], p_create boolean default false, p_nam...)` |
 | `save_seminar_ticket` | `0027_permission_enforcement.sql` | L967-L994 | 2x | `(p_actor uuid, p_scope_key text, p_value_json text)` |
 | `save_webinar_destination` | `0027_permission_enforcement.sql` | L948-L966 | 2x | `(p_actor uuid, p_product_raw text, p_destination text)` |
-| `schema_version` | `20261219010000_wa_fu_multi_provider.sql` | L12-L13 | 91x | `()` |
+| `schema_version` | `20261219020000_product_logo_url.sql` | L11-L12 | 92x | `()` |
 | `send_chat_message` | `20261116120000_chat_dan_kalender_event.sql` | L309-L419 | 1x | `(p_actor uuid, p_role_id text, p_recipient_id uuid, p_all boolean, p_body text)` |
 | `set_advertiser_products` | `20261121150000_product_assignment_sync.sql` | L428-L468 | 2x | `(p_advertiser_id uuid, p_product_ids uuid[])` |
 | `set_advertiser_status` | `0059_status_pages.sql` | L208-L259 | 1x | `(p_advertiser_id uuid, p_status text)` |

@@ -84,6 +84,19 @@ export function isMasterAdminRole(role: string | null | undefined): boolean {
   return role === 'developer' || role === 'owner'
 }
 
+/** Role yang diizinkan mengunggah atau menghapus logo produk. */
+export const PRODUCT_LOGO_UPLOAD_ROLES: readonly string[] = [
+  'pimpro',
+  'admin',
+  'manajer',
+  'owner',
+  'developer',
+]
+
+export function canUploadProductLogoRole(role: string | null | undefined): boolean {
+  return !!role && PRODUCT_LOGO_UPLOAD_ROLES.includes(role)
+}
+
 export type AppPermissionKey =
   | 'operasional.scan_qr'
   | 'operasional.dashboard'

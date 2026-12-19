@@ -283,7 +283,7 @@ export function ProductPickerScreen({ overlay = false }: { overlay?: boolean }) 
   return (
     <div className={cn(overlay ? 'fixed inset-0 z-[80] overflow-y-auto bg-page' : 'bg-page')}>
       <div className="flex min-h-screen items-start justify-center p-4 sm:items-center sm:p-6">
-        <Card className="w-full max-w-4xl">
+        <Card className="w-full max-w-5xl">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[18px] font-bold tracking-tight text-ink">DVFLOW</p>

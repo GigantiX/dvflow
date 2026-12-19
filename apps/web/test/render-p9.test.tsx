@@ -29,6 +29,7 @@ vi.mock('../src/lib/useSession', () => ({ useSession: () => AUTHENTICATED }))
 vi.mock('../src/lib/session', () => ({
   getAccessToken: () => 'token',
   authorizedRequest: vi.fn(async () => ({})),
+  authorizedUpload: vi.fn(async () => ({})),
   updateProfile: vi.fn(async () => AUTHENTICATED.profile),
   changePassword: vi.fn(async () => ({ revokedSessions: 2 })),
 }))

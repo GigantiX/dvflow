@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { hasPermission } from '../../lib/roles'
 import { useSession } from '../../lib/useSession'
 import { PageHeader } from '../../layout/PageHeader'
@@ -20,9 +21,16 @@ import { EVENT_TYPE_SPEC, PRODUCT_SPEC, SESSION_SPEC } from './specs'
  */
 export function KonfigurasiProdukPage() {
   const { profile } = useSession()
+  const location = useLocation()
   // Pilihan kode di bagian alias ikut diperbarui setelah master berubah di bagian atas.
   const [configVersion, setConfigVersion] = useState(0)
   const bump = () => setConfigVersion((v) => v + 1)
+
+  useEffect(() => {
+    if (location.hash === '#daftar-alias') {
+      document.getElementById('daftar-alias')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [location.hash])
   return (
     <>
       <PageHeader

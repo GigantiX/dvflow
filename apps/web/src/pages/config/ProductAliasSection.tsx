@@ -131,7 +131,8 @@ export function ProductAliasSection({ configVersion = 0 }: { configVersion?: num
   }
 
   return (
-    <Card>
+    <div id="daftar-alias" className="scroll-mt-4">
+      <Card>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1">
@@ -332,6 +333,7 @@ export function ProductAliasSection({ configVersion = 0 }: { configVersion?: num
           dengan nama ini tidak akan lagi dipetakan otomatis ke <code>{deleting?.canonical_target}</code>.
         </p>
       </Modal>
-    </Card>
+      </Card>
+    </div>
   )
 }

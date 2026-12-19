@@ -17,6 +17,7 @@ const authorizedRequest = vi.fn(async (path: string) => (path === '/api/config/p
 vi.mock('../src/lib/session', () => ({
   getAccessToken: () => 'token',
   authorizedRequest: (path: string, ...rest: unknown[]) => authorizedRequest(path, ...(rest as [])),
+  authorizedUpload: vi.fn(async () => ({})),
 }))
 vi.mock('../src/lib/supabase-rest', () => ({ supabaseRpc: vi.fn(), supabaseSelect: vi.fn(async () => []) }))
 

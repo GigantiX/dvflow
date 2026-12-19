@@ -174,10 +174,15 @@ describe('requested team, Zoom, and Barcode Ticket screens', () => {
       expect(screen.queryByRole('link', { name })).toBeNull()
       expect(screen.queryByText(name)).toBeNull()
     }
-    // A105: seluruh kategori yang diizinkan role langsung terlihat tanpa klik dropdown.
+    fireEvent.click(screen.getByRole('button', { name: 'Pengaturan Bisnis' }))
     expect(screen.getByRole('link', { name: 'Zoom & Tiket' })).toBeDefined()
     expect(screen.queryByRole('link', { name: 'Konfigurasi Produk' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Iklan & Laporan' }))
     expect(screen.getByRole('link', { name: 'Product Name Generator' })).toBeDefined()
+    expect(screen.queryByRole('link', { name: 'Report Tax' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Order & Transaksi' }))
     expect(screen.getByRole('link', { name: 'Order' })).toBeDefined()
   })
 })

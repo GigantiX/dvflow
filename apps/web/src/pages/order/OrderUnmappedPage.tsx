@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   validateProductNameInput,
   type ProductAliasItem,
@@ -7,7 +8,7 @@ import {
 import { PageHeader } from '../../layout/PageHeader'
 import { authorizedRequest } from '../../lib/session'
 import { useSession } from '../../lib/useSession'
-import { hasPermission } from '../../lib/roles'
+import { canAccessPath, hasPermission } from '../../lib/roles'
 import { useAsyncData, useDebouncedValue } from '../../lib/useAsyncData'
 import { useConfigLists } from '../../lib/useConfigLists'
 import { Button } from '../../ui/Button'
@@ -30,8 +31,10 @@ const columns = [
 ]
 
 export function OrderUnmappedPage() {
+  const navigate = useNavigate()
   const { profile } = useSession()
   const canManageAliases = hasPermission(profile, 'config.alias_produk')
+  const canOpenAliasPage = canAccessPath(profile, '/konfigurasi-produk')
   // A40: hapus massal hanya untuk order yang masih unmapped.
   const canDelete = hasPermission(profile, 'action.delete_master')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -222,6 +225,11 @@ export function OrderUnmappedPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {canOpenAliasPage ? (
+                <Button variant="secondary" disabled={busy} onClick={() => navigate('/konfigurasi-produk#daftar-alias')}>
+                  Tambah Daftar Alias
+                </Button>
+              ) : null}
               <Button variant="secondary" loading={syncing} disabled={busy} onClick={() => void handleSyncUnmapped()}>
                 Sinkronisasikan Order
               </Button>

@@ -377,6 +377,8 @@ export type ConfigOption = {
    * Dipakai generator format berbasis nama produk; `label` tetap untuk tampilan.
    */
   name?: string
+  /** URL logo produk di CDN R2 (opsional). */
+  logo_url?: string | null
 }
 
 export type ConfigLists = {
@@ -394,7 +396,7 @@ export type ConfigLists = {
   paymentMethods: string[]
 }
 
-type CodeRow = { code: string; name: string }
+type CodeRow = { code: string; name: string; logo_url?: string | null }
 type EventTypeRow = { code: string; name: string; kind: EventKind }
 
 /**
@@ -465,8 +467,17 @@ export async function fetchProductOptions(options: { fresh?: boolean } = {}): Pr
 
   const version = productOptionsCache.nextVersion()
   const request = (async () => {
-    const rows = await supabaseSelect<CodeRow>('products', { active: 'is.true', order: 'code.asc' }, 'code,name')
-    return toOptions(rows)
+    const rows = await supabaseSelect<CodeRow>('products', { active: 'is.true', order: 'name.asc' }, 'code,name,logo_url')
+    return rows
+      .map((row) => ({
+        value: row.code,
+        label: `${row.code} — ${row.name}`,
+        name: row.name,
+        logo_url: row.logo_url ?? null,
+      }))
+      .sort((left, right) =>
+        (left.name ?? left.label).localeCompare(right.name ?? right.label, 'id', { sensitivity: 'base' }),
+      )
   })()
 
   productOptionsCache.writeInFlight(request)

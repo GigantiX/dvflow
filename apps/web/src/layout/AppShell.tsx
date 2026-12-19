@@ -35,12 +35,12 @@ export function AppShell() {
   const content = fieldEligible && !preferWeb ? (
     <FieldAppShell />
   ) : (
-    <div className="min-h-screen bg-page p-2 sm:p-4 md:p-8">
+    <div className="min-h-screen bg-page p-2 sm:p-4 md:h-dvh md:overflow-hidden md:p-8">
       <GlobalSearchDialog />
-      <div className="mx-auto flex w-full max-w-[1920px] items-stretch justify-center gap-3">
-        <div className="flex min-h-[calc(100vh-32px)] min-w-0 max-w-[1440px] flex-1 overflow-hidden rounded-xl bg-app shadow-app md:min-h-[calc(100vh-64px)]">
-          {/* Sidebar tetap untuk md ke atas. */}
-          <div className="hidden md:flex">
+      <div className="mx-auto flex w-full max-w-[1920px] items-stretch justify-center gap-3 md:h-full md:min-h-0">
+        <div className="flex min-h-[calc(100vh-32px)] min-w-0 max-w-[1440px] flex-1 overflow-hidden rounded-xl bg-app shadow-app md:h-full md:min-h-0">
+          {/* Sidebar tetap untuk md ke atas dengan scroll terpisah dari konten utama. */}
+          <div className="hidden md:flex md:h-full md:min-h-0">
             <Sidebar />
           </div>
 
@@ -53,8 +53,8 @@ export function AppShell() {
             </div>
           ) : null}
 
-          <div className="flex min-w-0 flex-1 flex-col">
-            <header className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-line bg-card/95 px-4 py-2.5 backdrop-blur md:px-6">
+          <div className="flex min-w-0 flex-1 flex-col md:min-h-0">
+            <header className="sticky top-0 z-20 flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-card/95 px-4 py-2.5 backdrop-blur md:static md:px-6">
               <button
                 type="button"
                 onClick={() => setMenuOpen(true)}
@@ -79,7 +79,7 @@ export function AppShell() {
               </div>
             </header>
 
-            <main className="min-w-0 flex-1 p-3 sm:p-4 md:p-6">
+            <main className="min-w-0 flex-1 p-3 sm:p-4 md:min-h-0 md:overflow-y-auto md:p-6">
               <ProductScopeOutlet scoped={isProductScopedPath(location.pathname)} />
             </main>
           </div>

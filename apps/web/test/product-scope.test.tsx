@@ -90,8 +90,14 @@ function stored(userId = USER_ID) {
   return raw === null ? null : JSON.parse(raw) as { code?: string; chosenAt?: number }
 }
 
+const PRODUCT_NAME_BY_CODE: Record<string, string> = {
+  KM: 'Kuliner Masteri',
+  SO: 'Seminar Online',
+}
+
 async function chooseProduct(code: string): Promise<void> {
-  const button = await screen.findByRole('button', { name: new RegExp(`\\b${code}\\b`) })
+  const name = PRODUCT_NAME_BY_CODE[code] ?? code
+  const button = await screen.findByRole('button', { name })
   act(() => button.click())
 }
 
@@ -181,16 +187,16 @@ describe('product scope: layar pilih full-screen', () => {
     expect(screen.queryByRole('navigation', { name: 'Menu utama' })).toBeNull()
     expect(screen.queryByTestId('search-icon')).toBeNull()
     expect(screen.queryByText('Halaman tanpa scope')).toBeNull()
-    expect(await screen.findByRole('button', { name: /KM/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /SO/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Kuliner Masteri' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Seminar Online' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Semua Produk/ })).toBeTruthy()
   })
 
-  it('menampilkan card grid maksimal 3 kolom dengan "Semua Produk" selalu di posisi pertama', async () => {
+  it('menampilkan card grid 4 kolom (logo + nama lengkap tanpa kode) dengan "Semua Produk" di pojok kiri atas & produk urut abjad', async () => {
     vi.mocked(fetchProductOptions).mockResolvedValue([
       ...PRODUCTS,
-      { value: 'WB', label: 'WB — Webinar Bisnis', name: 'Webinar Bisnis' },
-      { value: 'WS', label: 'WS — Workshop Intensif', name: 'Workshop Intensif' },
+      { value: 'WB', label: 'WB — Webinar Bisnis', name: 'Webinar Bisnis', logo_url: 'https://cdn.divination.my.id/product-logos/wb.png' },
+      { value: 'AA', label: 'AA — Akademi Bisnis', name: 'Akademi Bisnis', logo_url: null },
     ])
     renderShell('/')
     await screen.findByText('Pilih Produk Dulu')
@@ -199,16 +205,19 @@ describe('product scope: layar pilih full-screen', () => {
     expect(grid.className).toContain('grid')
     expect(grid.className).toContain('grid-cols-1')
     expect(grid.className).toContain('sm:grid-cols-2')
-    expect(grid.className).toContain('md:grid-cols-3')
+    expect(grid.className).toContain('md:grid-cols-4')
 
     const cards = within(grid).getAllByRole('button')
     expect(cards.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Semua Produk',
-      'KM Kuliner Masteri',
-      'SO Seminar Online',
-      'WB Webinar Bisnis',
-      'WS Workshop Intensif',
+      'Akademi Bisnis',
+      'Kuliner Masteri',
+      'Seminar Online',
+      'Webinar Bisnis',
     ])
+    expect(within(grid).queryByText('AA')).toBeNull()
+    expect(within(grid).queryByText('KM')).toBeNull()
+    expect(within(grid).queryByText('WB')).toBeNull()
   })
 
   it('memilih produk membuka shell, menampilkan nama produk, dan mengingat pilihan', async () => {
@@ -242,7 +251,7 @@ describe('product scope: layar pilih full-screen', () => {
     vi.mocked(fetchProductOptions).mockResolvedValue([PRODUCTS[0]!])
     renderShell('/')
     expect(await screen.findByText('Pilih Produk Dulu')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: /KM/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Kuliner Masteri' })).toBeTruthy()
     expect(screen.queryByText('Halaman KM')).toBeNull()
   })
 
@@ -255,8 +264,8 @@ describe('product scope: layar pilih full-screen', () => {
     }
     renderShell('/')
     expect(await screen.findByText('Pilih Produk Dulu')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: /KM/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /SO/ })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Kuliner Masteri' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Seminar Online' })).toBeNull()
     expect(screen.getByRole('button', { name: /Semua Produk/ })).toBeTruthy()
   })
 
@@ -375,7 +384,7 @@ describe('product scope: ganti produk', () => {
     expect(await screen.findByText('Ganti Produk')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Batal' })).toBeTruthy()
     expect(screen.queryByRole('navigation', { name: 'Menu utama' })).toBeNull()
-    const kmCard = screen.getByRole('button', { name: /KM/ })
+    const kmCard = screen.getByRole('button', { name: 'Kuliner Masteri' })
     const allCard = screen.getByRole('button', { name: 'Semua Produk' })
     expect(kmCard.getAttribute('aria-pressed')).toBe('true')
     expect(within(kmCard).getByText('Aktif')).toBeTruthy()

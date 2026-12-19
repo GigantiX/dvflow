@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
-/** A105: sidebar full-expanded dengan pemisah kategori jelas + menu akun di kanan atas header. */
+/** Sidebar accordion single-open, simbol tiap menu, scroll terpisah, & menu akun di header. */
 const sessionState = {
   profile: {
     user_id: '1',
@@ -41,58 +41,71 @@ afterEach(() => {
   }
 })
 
-describe('Sidebar full-expanded (A103/A105)', () => {
-  it('menampilkan seluruh kategori dan menu langsung terbuka tanpa tombol dropdown', () => {
+describe('Sidebar accordion single-open & simbol menu', () => {
+  it('menampilkan Dashboard di atas dan kategori bersifat collapsible (hanya 1 terbuka pada satu waktu)', () => {
     render(<MemoryRouter initialEntries={['/']}><Sidebar /></MemoryRouter>)
 
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toBeTruthy()
-    expect(screen.getByText('Order & Transaksi')).toBeTruthy()
-    expect(screen.getByText('Operasional Acara')).toBeTruthy()
-    expect(screen.getByText('Iklan & Laporan')).toBeTruthy()
-    expect(screen.getByText('Pengaturan Bisnis')).toBeTruthy()
-    expect(screen.getByText('Tim & Integrasi')).toBeTruthy()
+    // Dashboard selalu tampil di paling atas tanpa dropdown.
+    const dashboardLink = screen.getByRole('link', { name: 'Dashboard' })
+    expect(dashboardLink).toBeTruthy()
+    expect(dashboardLink.querySelector('svg')).not.toBeNull()
+    expect(dashboardLink.className.split(/\s+/)).toContain('gap-3')
 
-    // Anak menu lintas kategori langsung terlihat tanpa klik toggle.
-    expect(screen.getByRole('link', { name: 'Order' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'OTS' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Scan QR' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Performa / Analitik' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Zoom & Tiket' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'WA Gateway' })).toBeTruthy()
-
-    // Tidak ada lagi tombol accordion ataupun tombol profil di dalam Sidebar.
-    expect(screen.queryByRole('button', { name: 'Operasional Acara' })).toBeNull()
+    // Seluruh kategori tampil sebagai tombol accordion dalam keadaan tertutup di '/'.
+    const orderBtn = screen.getByRole('button', { name: 'Order & Transaksi' })
+    const opsBtn = screen.getByRole('button', { name: 'Operasional Acara' })
+    expect(orderBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(opsBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: 'Order' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Scan QR' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Menu akun' })).toBeNull()
+
+    // Buka kategori pertama -> item muncul beserta simbol.
+    fireEvent.click(orderBtn)
+    expect(orderBtn.getAttribute('aria-expanded')).toBe('true')
+    const orderLink = screen.getByRole('link', { name: 'Order' })
+    expect(orderLink).toBeTruthy()
+    expect(orderLink.querySelector('svg')).not.toBeNull()
+    expect(orderLink.className.split(/\s+/)).toContain('gap-3')
+
+    // Buka kategori lain -> kategori sebelumnya otomatis tertutup.
+    fireEvent.click(opsBtn)
+    expect(opsBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(orderBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: 'Order' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Scan QR' })).toBeTruthy()
+
+    // Klik kategori yang sedang terbuka -> menutupnya kembali.
+    fireEvent.click(opsBtn)
+    expect(opsBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: 'Scan QR' })).toBeNull()
   })
 
-  it('memisahkan kategori secara visual dengan garis & jarak yang jelas serta item rata kiri', () => {
+  it('otomatis membuka kategori yang memuat rute aktif saat dimuat', () => {
+    render(<MemoryRouter initialEntries={['/scan-qr']}><Sidebar /></MemoryRouter>)
+
+    const opsBtn = screen.getByRole('button', { name: 'Operasional Acara' })
+    const orderBtn = screen.getByRole('button', { name: 'Order & Transaksi' })
+    expect(opsBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(orderBtn.getAttribute('aria-expanded')).toBe('false')
+
+    const active = screen.getByRole('link', { name: 'Scan QR' })
+    expect(active.className.split(/\s+/)).toContain('bg-primary-soft')
+    expect(active.className.split(/\s+/)).toContain('text-ink')
+  })
+
+  it('memiliki area scroll terpisah dan pemisah kategori jelas', () => {
     render(<MemoryRouter initialEntries={['/']}><Sidebar /></MemoryRouter>)
 
-    const kategori = screen.getByText('Operasional Acara')
-    const section = kategori.closest('section')
+    const nav = screen.getByRole('navigation', { name: 'Menu utama' })
+    expect(nav.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-full', 'min-h-0', 'flex-col']))
+    const scrollArea = nav.querySelector('.overflow-y-auto')
+    expect(scrollArea).not.toBeNull()
+    expect(scrollArea!.className.split(/\s+/)).toContain('min-h-0')
+
+    const section = screen.getByRole('button', { name: 'Operasional Acara' }).closest('section')
     expect(section).not.toBeNull()
-    expect(section!.className.split(/\s+/)).toEqual(expect.arrayContaining(['mt-4', 'pt-4', 'border-t', 'border-line']))
-    expect(kategori.className.split(/\s+/)).toEqual(expect.arrayContaining(['uppercase', 'font-bold', 'text-ink-soft']))
-
-    const childList = screen.getByRole('link', { name: 'Scan QR' }).closest('li')!.parentElement!
-    expect(childList.className.split(/\s+/)).not.toContain('ml-2')
-  })
-
-  it('A49/A99: menu aktif memakai lavender soft, item nonaktif gelap dengan hover ringan', () => {
-    render(<MemoryRouter initialEntries={['/']}><Sidebar /></MemoryRouter>)
-
-    const active = screen.getByRole('link', { name: 'Dashboard' })
-    const activeClasses = active.className.split(/\s+/)
-    expect(activeClasses).toContain('text-[12px]')
-    expect(activeClasses).not.toContain('uppercase')
-    expect(activeClasses).toContain('bg-primary-soft')
-    expect(activeClasses).toContain('text-ink')
-
-    const inactive = screen.getByRole('link', { name: 'Scan QR' })
-    const inactiveClasses = inactive.className.split(/\s+/)
-    expect(inactiveClasses).toContain('text-[12px]')
-    expect(inactiveClasses).toContain('text-ink')
-    expect(inactiveClasses).toContain('hover:bg-primary/10')
+    expect(section!.className.split(/\s+/)).toEqual(expect.arrayContaining(['border-t', 'border-line']))
   })
 })
 

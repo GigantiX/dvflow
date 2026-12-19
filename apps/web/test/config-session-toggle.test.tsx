@@ -12,7 +12,7 @@ import { supabaseSelect } from '../src/lib/supabase-rest'
  */
 vi.mock('../src/lib/useSession', () => ({ useSession: vi.fn() }))
 vi.mock('../src/lib/supabase-rest', () => ({ supabaseSelect: vi.fn() }))
-vi.mock('../src/lib/session', () => ({ authorizedRequest: vi.fn() }))
+vi.mock('../src/lib/session', () => ({ authorizedRequest: vi.fn(), authorizedUpload: vi.fn() }))
 vi.mock('../src/ui/Toast', () => ({ useToast: () => ({ show: vi.fn() }) }))
 
 const { ConfigSection } = await import('../src/pages/config/ConfigSection')

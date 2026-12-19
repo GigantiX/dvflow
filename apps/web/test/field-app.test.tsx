@@ -89,7 +89,7 @@ describe('AppShell memilih kerangka', () => {
     expect(await screen.findByText('Pilih Produk Dulu')).toBeTruthy()
     expect(screen.queryByTestId('field-app-shell')).toBeNull()
 
-    fireEvent.click(await screen.findByRole('button', { name: /KULI/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Kuliner Masteri' }))
     expect(await screen.findByTestId('field-app-shell')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Ganti produk \(Kuliner Masteri\)/ })).toBeTruthy()
   })

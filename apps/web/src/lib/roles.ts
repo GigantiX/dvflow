@@ -1,4 +1,4 @@
-import { isMasterAdminRole, type AppRole } from '@dvflow/shared'
+import { canUploadProductLogoRole, isMasterAdminRole, type AppRole } from '@dvflow/shared'
 
 /**
  * Cadangan label role. Sumber utama adalah nama di Konfigurasi Role (`app_roles.name`):
@@ -83,4 +83,11 @@ export function hasPermission(user: ProfileOrRole, permission: string): boolean 
   if (isMasterAdminRole(role)) return true
   if (permission === 'config.roles') return false
   return typeof user === 'object' && !!user.permissions?.includes(permission)
+}
+
+/** Upload/hapus logo produk hanya untuk Pimpro, Admin, Manajer, Owner, dan Developer berizin `config.produk`. */
+export function canUploadProductLogo(user: ProfileOrRole): boolean {
+  if (!user) return false
+  const role = typeof user === 'string' ? user : user.role
+  return canUploadProductLogoRole(role) && hasPermission(user, 'config.produk')
 }

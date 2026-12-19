@@ -2,6 +2,7 @@ vi.mock('../src/lib/useSession', () => ({ useSession: () => ({ status: 'authenti
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { OrderUnmappedPage } from '../src/pages/order/OrderUnmappedPage'
 import { authorizedRequest } from '../src/lib/session'
 
@@ -52,7 +53,7 @@ it('menampilkan halaman Order Unmapped, checklist order, dan modal batch remappi
     return { rows: [] }
   })
 
-  render(<OrderUnmappedPage />)
+  render(<MemoryRouter><OrderUnmappedPage /></MemoryRouter>)
 
   expect(await screen.findByText('Order Unmapped')).toBeDefined()
   expect(await screen.findByText('Workshop Kuliner Solo VIP')).toBeDefined()
@@ -81,7 +82,7 @@ it('A40: hapus order terpilih lewat modal konfirmasi', async () => {
     return { rows: [] }
   })
 
-  render(<OrderUnmappedPage />)
+  render(<MemoryRouter><OrderUnmappedPage /></MemoryRouter>)
   fireEvent.click(await screen.findByLabelText('Pilih order SOLO-9'))
   fireEvent.click(await screen.findByRole('button', { name: 'Hapus (1)' }))
   expect(screen.getByText('Hapus 1 Order Unmapped')).toBeDefined()
@@ -114,7 +115,7 @@ it('A104: tombol Sinkronisasikan Order memanggil POST /api/orders/unmapped/sync 
     return { rows: [] }
   })
 
-  render(<OrderUnmappedPage />)
+  render(<MemoryRouter><OrderUnmappedPage /></MemoryRouter>)
   const syncBtn = await screen.findByRole('button', { name: 'Sinkronisasikan Order' })
   fireEvent.click(syncBtn)
 
@@ -122,4 +123,25 @@ it('A104: tombol Sinkronisasikan Order memanggil POST /api/orders/unmapped/sync 
     expect(authorizedRequest).toHaveBeenCalledWith('/api/orders/unmapped/sync', { method: 'POST' }),
   )
   await vi.waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2))
+})
+
+it('tombol Tambah Daftar Alias mengarahkan ke halaman daftar alias (/konfigurasi-produk#daftar-alias)', async () => {
+  vi.mocked(authorizedRequest).mockResolvedValue({ rows: [] })
+
+  function LocationProbe() {
+    const location = useLocation()
+    return <span data-testid="current-location">{`${location.pathname}${location.hash}`}</span>
+  }
+
+  render(
+    <MemoryRouter initialEntries={['/order-unmapped']}>
+      <OrderUnmappedPage />
+      <LocationProbe />
+    </MemoryRouter>,
+  )
+
+  const btn = await screen.findByRole('button', { name: 'Tambah Daftar Alias' })
+  fireEvent.click(btn)
+
+  expect(screen.getByTestId('current-location').textContent).toBe('/konfigurasi-produk#daftar-alias')
 })

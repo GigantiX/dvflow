@@ -34,7 +34,7 @@ export const CONFIG_RESOURCES: Record<ConfigResourceName, ConfigResource> = {
   products: {
     urlName: 'products',
     table: 'products',
-    columns: ['id', 'name', 'code', 'active', 'created_at', 'updated_at'],
+    columns: ['id', 'name', 'code', 'active', 'logo_url', 'created_at', 'updated_at'],
     identityColumn: 'code',
     participatesInCodeCombinations: true,
     writableColumns: ['name', 'code', 'active'],

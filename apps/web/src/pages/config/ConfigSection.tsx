@@ -1,10 +1,10 @@
 import { normalizeMasterCode, MASTER_CODE_RULES } from '@dvflow/shared'
-import { hasPermission, hasAllProductAccess } from '../../lib/roles'
+import { canUploadProductLogo, hasAllProductAccess, hasPermission } from '../../lib/roles'
 import { useSession } from '../../lib/useSession'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError } from '../../lib/api'
 import { invalidateConfigCaches } from '../../lib/queries'
-import { authorizedRequest } from '../../lib/session'
+import { authorizedRequest, authorizedUpload } from '../../lib/session'
 import { supabaseSelect } from '../../lib/supabase-rest'
 import { useAsyncData } from '../../lib/useAsyncData'
 import { Button } from '../../ui/Button'
@@ -14,6 +14,7 @@ import { SearchInput, Select, TextInput, type SelectOption } from '../../ui/Fiel
 import { Modal } from '../../ui/Overlay'
 import { DataTable, TableCell, TableRow, type TableColumn } from '../../ui/Table'
 import { useToast } from '../../ui/Toast'
+import { ProductLogoField } from './ProductLogoField'
 
 /**
  * Satu bagian CRUD konfigurasi (PRD §62–§63).
@@ -78,6 +79,7 @@ export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged
   // A74: status sesi hanya Developer. Role lain tetap bisa menambah sesi, dan
   // sesi baru selalu aktif.
   const isDeveloper = profile?.role === 'developer'
+  const canManageProductLogo = spec.resource === 'products' && canUploadProductLogo(profile)
   const canToggleActive = spec.resource !== 'sessions' || isDeveloper
   const canDeletePermanent = hasPermission(profile, 'action.delete_master') && (spec.resource !== 'sessions' || isDeveloper)
   const [search, setSearch] = useState('')
@@ -124,7 +126,11 @@ export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged
     })
   }, [data, search, spec.identityKey, spec.order])
 
-  async function submit(formValues: Record<string, string>, target: ConfigRow | null): Promise<void> {
+  async function submit(
+    formValues: Record<string, string>,
+    target: ConfigRow | null,
+    logoAction: { file: File | null; remove: boolean },
+  ): Promise<void> {
     // Strict only for new/changed codes, so a legacy row can still be renamed or deactivated.
     const strictCode = spec.resource === 'payment-fee-rules' ? undefined : normalizeMasterCode(spec.resource, formValues['code'] ?? '')
     const codeChanged = target === null || String(target['code'] ?? '') !== (formValues['code'] ?? '').trim()
@@ -145,15 +151,36 @@ export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged
     const payload = spec.toBody ? spec.toBody(body) : body
 
     try {
+      let targetId = target === null ? '' : String(target['id'] ?? '')
       if (target === null) {
-        await authorizedRequest(`/api/config/${spec.resource}`, { method: 'POST', body: payload })
+        const created = await authorizedRequest<{ item?: ConfigRow }>(`/api/config/${spec.resource}`, { method: 'POST', body: payload })
+        targetId = String(created?.item?.['id'] ?? '')
         toast.show(`${spec.title} ditambahkan.`, 'success')
       } else {
-        await authorizedRequest(`/api/config/${spec.resource}/${String(target['id'])}`, {
+        await authorizedRequest(`/api/config/${spec.resource}/${targetId}`, {
           method: 'PATCH',
           body: payload,
         })
         toast.show(`${spec.title} diperbarui.`, 'success')
+      }
+
+      if (spec.resource === 'products' && canManageProductLogo && targetId !== '') {
+        try {
+          if (logoAction.file !== null) {
+            const formData = new FormData()
+            formData.set('file', logoAction.file)
+            await authorizedUpload(`/api/config/products/${targetId}/logo`, formData)
+            toast.show('Logo produk disimpan.', 'success')
+          } else if (logoAction.remove && target !== null && typeof target['logo_url'] === 'string' && target['logo_url'].trim() !== '') {
+            await authorizedRequest(`/api/config/products/${targetId}/logo`, { method: 'DELETE' })
+            toast.show('Logo produk dihapus.', 'success')
+          }
+        } catch (logoError) {
+          toast.show(
+            logoError instanceof ApiError ? logoError.message : 'Logo produk gagal diproses.',
+            'danger',
+          )
+        }
       }
 
       setAdding(false)
@@ -304,11 +331,12 @@ export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged
         spec={spec}
         target={editing}
         busy={busy}
+        canManageProductLogo={canManageProductLogo}
         onClose={() => {
           setAdding(false)
           setEditing(null)
         }}
-        onSubmit={(values) => void submit(values, editing)}
+        onSubmit={(values, logoAction) => void submit(values, editing, logoAction)}
       />
 
       <Modal
@@ -373,6 +401,7 @@ function ConfigForm({
   spec,
   target,
   busy,
+  canManageProductLogo,
   onClose,
   onSubmit,
 }: {
@@ -380,15 +409,24 @@ function ConfigForm({
   spec: ConfigSpec
   target: ConfigRow | null
   busy: boolean
+  canManageProductLogo: boolean
   onClose: () => void
-  onSubmit: (values: Record<string, string>) => void
+  onSubmit: (values: Record<string, string>, logoAction: { file: File | null; remove: boolean }) => void
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => initialValues(spec, target))
+  const [logoFile, setLogoFile] = useState<File | null>(null)
+  const [removeLogo, setRemoveLogo] = useState(false)
 
   // Form diisi ulang setiap kali modal dibuka atau baris yang diedit berganti.
   useEffect(() => {
     setValues(initialValues(spec, target))
+    setLogoFile(null)
+    setRemoveLogo(false)
   }, [open, target, spec])
+
+  const currentLogoUrl = typeof target?.['logo_url'] === 'string' && target['logo_url'].trim() !== ''
+    ? target['logo_url']
+    : null
 
   return (
     <Modal
@@ -409,7 +447,7 @@ function ConfigForm({
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault()
-          onSubmit(values)
+          onSubmit(values, { file: logoFile, remove: removeLogo })
         }}
       >
         {spec.fields.map((field) => {
@@ -472,6 +510,22 @@ function ConfigForm({
           )
         })}
         {spec.preview ? spec.preview(values) : null}
+        {spec.resource === 'products' && canManageProductLogo ? (
+          <ProductLogoField
+            currentLogoUrl={currentLogoUrl}
+            pendingFile={logoFile}
+            removeRequested={removeLogo}
+            disabled={busy}
+            onSelectFile={(file) => {
+              setLogoFile(file)
+              setRemoveLogo(false)
+            }}
+            onRequestRemove={() => {
+              setLogoFile(null)
+              setRemoveLogo(true)
+            }}
+          />
+        ) : null}
       </form>
     </Modal>
   )
