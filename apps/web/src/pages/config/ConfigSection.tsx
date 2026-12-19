@@ -71,7 +71,15 @@ export type ConfigSpec = {
   toBody?: (body: Record<string, unknown>) => Record<string, unknown>
 }
 
-export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged?: () => void }) {
+export function ConfigSection({
+  spec,
+  onChanged,
+  maxRows,
+}: {
+  spec: ConfigSpec
+  onChanged?: () => void
+  maxRows?: number | null
+}) {
   const toast = useToast()
   const { profile } = useSession()
   const canCreate = hasAllProductAccess(profile)
@@ -272,7 +280,12 @@ export function ConfigSection({ spec, onChanged }: { spec: ConfigSpec; onChanged
         </div>
       ) : (
         <>
-          <DataTable rowNumbers columns={[...spec.columns, { key: 'actions', header: 'Aksi' }]} exportConfig={{ filename: spec.resource, loadRows: () => rows, disabled: loading || error !== null }}>
+          <DataTable
+            rowNumbers
+            maxRows={maxRows}
+            columns={[...spec.columns, { key: 'actions', header: 'Aksi' }]}
+            exportConfig={{ filename: spec.resource, loadRows: () => rows, disabled: loading || error !== null }}
+          >
             {rows.map((row) => (
               <TableRow key={String(row['id'])}>
                 {spec.columns.map((column) => (

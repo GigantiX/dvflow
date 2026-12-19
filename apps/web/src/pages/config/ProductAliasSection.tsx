@@ -21,7 +21,13 @@ const columns = [
   { key: 'actions', header: 'Aksi' },
 ]
 
-export function ProductAliasSection({ configVersion = 0 }: { configVersion?: number }) {
+export function ProductAliasSection({
+  configVersion = 0,
+  maxRows,
+}: {
+  configVersion?: number
+  maxRows?: number | null
+}) {
   const { profile } = useSession()
   const [search, setSearch] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -168,6 +174,7 @@ export function ProductAliasSection({ configVersion = 0 }: { configVersion?: num
         ) : (
           <DataTable
             rowNumbers
+            maxRows={maxRows}
             columns={columns}
             exportConfig={{
               filename: 'alias-produk-dvflow',

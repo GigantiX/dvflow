@@ -226,7 +226,7 @@ export function OrderUnmappedPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               {canOpenAliasPage ? (
-                <Button variant="secondary" disabled={busy} onClick={() => navigate('/konfigurasi-produk#daftar-alias')}>
+                <Button variant="secondary" disabled={busy} onClick={() => navigate('/konfigurasi-produk?tab=alias')}>
                   Tambah Daftar Alias
                 </Button>
               ) : null}

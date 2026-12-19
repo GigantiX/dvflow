@@ -20,7 +20,7 @@ const AUTHENTICATED = {
     display_name: 'Admin Satu',
     role: 'admin' as const,
     has_all_product_access: true,
-    permissions: ['config.produk','config.tax','action.manual_checkin','action.delete_master'],
+    permissions: ['config.produk','config.alias_produk','config.tax','action.manual_checkin','action.delete_master'],
     avatar_emoji: '🚀',
   },
 }
@@ -364,23 +364,39 @@ describe('Scan QR (PRD §95–§99, 01 §14)', () => {
 })
 
 describe('Konfigurasi Produk (PRD §57–§63, §162, A104)', () => {
-  it('memisahkan tiga sumber daya produk/acara (Pengiklan dipindah ke menu Tim), masing-masing dengan aksi Tambah sendiri', async () => {
+  it('menampilkan tab Produk, Jenis, Sesi, dan Daftar Alias tanpa section bertumpuk', async () => {
     renderPage(<KonfigurasiProdukPage />)
 
-    for (const title of ['Produk', 'Type', 'Sesi']) {
-      expect(await screen.findByText(title)).toBeDefined()
+    for (const label of ['Produk', 'Jenis', 'Sesi', 'Daftar Alias']) {
+      expect(screen.getByRole('tab', { name: label })).toBeDefined()
     }
     expect(screen.queryByRole('heading', { name: 'Pengiklan' })).toBeNull()
 
-    // Satu "+ Tambah" per bagian — bukan satu form panjang untuk semuanya.
-    expect(await screen.findAllByRole('button', { name: '+ Tambah' })).toHaveLength(3)
+    // Tab aktif default adalah Produk (1 tabel dan 1 tombol "+ Tambah").
+    expect(screen.getByRole('tab', { name: 'Produk' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findAllByRole('button', { name: '+ Tambah' })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Jenis' }))
+    expect(screen.getByRole('tab', { name: 'Jenis' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('heading', { name: 'Type' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Sesi' }))
+    expect(screen.getByRole('tab', { name: 'Sesi' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('heading', { name: 'Sesi' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Daftar Alias' }))
+    expect(screen.getByRole('tab', { name: 'Daftar Alias' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('heading', { name: 'Daftar Alias Produk' })).toBeDefined()
   })
 
-  it('setiap tabel punya kolom Status, dan aksinya Edit + Nonaktifkan', async () => {
+  it('tabel di tab Konfigurasi Produk dibatasi 15 baris (internal scroll) dengan kolom lengkap', async () => {
     renderPage(<KonfigurasiProdukPage />)
 
     const tables = await screen.findAllByRole('table')
-    expect(tables.length).toBe(3)
+    expect(tables.length).toBe(1)
+
+    const scrollWrap = tables[0]!.parentElement as HTMLElement
+    expect(scrollWrap.style.maxHeight).toContain('34.5rem')
 
     const headers = within(tables[0] as HTMLElement)
       .getAllByRole('columnheader')

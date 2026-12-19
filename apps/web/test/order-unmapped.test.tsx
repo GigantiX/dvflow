@@ -125,12 +125,12 @@ it('A104: tombol Sinkronisasikan Order memanggil POST /api/orders/unmapped/sync 
   await vi.waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2))
 })
 
-it('tombol Tambah Daftar Alias mengarahkan ke halaman daftar alias (/konfigurasi-produk#daftar-alias)', async () => {
+it('tombol Tambah Daftar Alias mengarahkan ke tab Daftar Alias (/konfigurasi-produk?tab=alias)', async () => {
   vi.mocked(authorizedRequest).mockResolvedValue({ rows: [] })
 
   function LocationProbe() {
     const location = useLocation()
-    return <span data-testid="current-location">{`${location.pathname}${location.hash}`}</span>
+    return <span data-testid="current-location">{`${location.pathname}${location.search}`}</span>
   }
 
   render(
@@ -143,5 +143,5 @@ it('tombol Tambah Daftar Alias mengarahkan ke halaman daftar alias (/konfigurasi
   const btn = await screen.findByRole('button', { name: 'Tambah Daftar Alias' })
   fireEvent.click(btn)
 
-  expect(screen.getByTestId('current-location').textContent).toBe('/konfigurasi-produk#daftar-alias')
+  expect(screen.getByTestId('current-location').textContent).toBe('/konfigurasi-produk?tab=alias')
 })

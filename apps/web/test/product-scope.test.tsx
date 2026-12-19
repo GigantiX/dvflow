@@ -218,6 +218,12 @@ describe('product scope: layar pilih full-screen', () => {
     expect(within(grid).queryByText('AA')).toBeNull()
     expect(within(grid).queryByText('KM')).toBeNull()
     expect(within(grid).queryByText('WB')).toBeNull()
+
+    // Card tersusun 1 baris horizontal dengan box logo square 1:1 bersudut membulat.
+    const wbCard = within(grid).getByRole('button', { name: 'Webinar Bisnis' })
+    expect(wbCard.className.split(/\s+/)).toEqual(expect.arrayContaining(['items-center', 'gap-3', 'text-left']))
+    const logoBox = wbCard.querySelector('img')?.parentElement
+    expect(logoBox?.className.split(/\s+/)).toEqual(expect.arrayContaining(['aspect-square', 'rounded-[12px]']))
   })
 
   it('memilih produk membuka shell, menampilkan nama produk, dan mengingat pilihan', async () => {

@@ -104,8 +104,8 @@ export const PRODUCT_SPEC: ConfigSpec = {
       const url = typeof row['logo_url'] === 'string' ? row['logo_url'].trim() : ''
       if (url === '') return <span className="text-[11px] text-ink-muted">Belum ada</span>
       return (
-        <div className="flex h-9 w-14 items-center justify-center overflow-hidden rounded-xs border border-line bg-soft/60 p-0.5">
-          <img src={url} alt="" loading="lazy" className="max-h-full max-w-full object-contain" />
+        <div className="flex aspect-square h-9 w-9 items-center justify-center overflow-hidden rounded-[10px] border border-line bg-soft/60">
+          <img src={url} alt="" loading="lazy" className="h-full w-full object-contain" />
         </div>
       )
     },

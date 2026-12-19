@@ -76,11 +76,11 @@ export function ProductLogoField({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-line bg-card p-1.5">
+        <div className="flex aspect-square h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[14px] border border-line bg-card">
           {previewUrl ? (
-            <img src={previewUrl} alt="Preview logo produk" className="max-h-full max-w-full object-contain" />
+            <img src={previewUrl} alt="Preview logo produk" className="h-full w-full object-contain" />
           ) : (
-            <span className="text-[11px] text-ink-muted">Belum ada</span>
+            <span className="text-[11px] text-ink-muted">Kosong</span>
           )}
         </div>
 
