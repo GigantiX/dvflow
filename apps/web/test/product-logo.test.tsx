@@ -101,6 +101,7 @@ describe('Upload logo produk di Konfigurasi Produk', () => {
     const fileInput = document.getElementById('config-products-logo-input') as HTMLInputElement
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'logo.png', { type: 'image/png' })
     fireEvent.change(fileInput, { target: { files: [file] } })
+    await screen.findByText(/logo\.png/)
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }))
 
     await waitFor(() =>

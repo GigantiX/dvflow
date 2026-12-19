@@ -4,14 +4,27 @@ export type ImageOptimizationOptions = {
   enabled: boolean
   /** Lebar maksimal dalam pixel; `null` berarti pertahankan resolusi asli. */
   maxWidth: number | null
+  /** Tinggi maksimal dalam pixel (opsional); `null` berarti hanya batasi lebar. */
+  maxHeight?: number | null
   /** Target batas atas ukuran file dalam byte; `null` berarti kualitas standar 82% tanpa batas KB. */
   targetMaxBytes: number | null
+  /** Batas bawah kualitas WebP (default 0.55). */
+  minQuality?: number
 }
 
 export const DEFAULT_IMAGE_OPTIMIZATION: ImageOptimizationOptions = {
   enabled: true,
   maxWidth: 700,
   targetMaxBytes: 80 * 1024,
+}
+
+/** Aturan khusus logo produk: resize proporsional maks. 200px & kompres lebih agresif ke WebP <= 25 KB. */
+export const PRODUCT_LOGO_OPTIMIZATION: ImageOptimizationOptions = {
+  enabled: true,
+  maxWidth: 200,
+  maxHeight: 200,
+  targetMaxBytes: 25 * 1024,
+  minQuality: 0.45,
 }
 
 export const IMAGE_MAX_WIDTH_PRESETS: Array<{ value: string; label: string; maxWidth: number | null }> = [
@@ -60,14 +73,21 @@ export function computeTargetDimensions(
   srcWidth: number,
   srcHeight: number,
   maxWidth: number | null,
+  maxHeight: number | null = null,
 ): { width: number; height: number; resized: boolean } {
   const safeW = Math.max(1, Math.round(srcWidth))
   const safeH = Math.max(1, Math.round(srcHeight))
-  if (maxWidth === null || maxWidth <= 0 || safeW <= maxWidth) {
+  const widthRatio = maxWidth !== null && maxWidth > 0 && safeW > maxWidth ? maxWidth / safeW : 1
+  const heightRatio = maxHeight !== null && maxHeight > 0 && safeH > maxHeight ? maxHeight / safeH : 1
+  const scale = Math.min(widthRatio, heightRatio)
+  if (scale >= 1) {
     return { width: safeW, height: safeH, resized: false }
   }
-  const nextHeight = Math.max(1, Math.round((safeH * maxWidth) / safeW))
-  return { width: Math.round(maxWidth), height: nextHeight, resized: true }
+  return {
+    width: Math.max(1, Math.round(safeW * scale)),
+    height: Math.max(1, Math.round(safeH * scale)),
+    resized: true,
+  }
 }
 
 export function toWebpFilename(filename: string): string {
@@ -112,7 +132,13 @@ async function defaultDecodeImage(file: File): Promise<DecodedImageSource | null
   }
 
   return new Promise((resolve) => {
-    const objectUrl = URL.createObjectURL(file)
+    let objectUrl: string
+    try {
+      objectUrl = URL.createObjectURL(file)
+    } catch {
+      resolve(null)
+      return
+    }
     const img = new Image()
     img.onload = () => {
       resolve({
@@ -222,7 +248,8 @@ export async function optimizeImageFile(
   }
 
   try {
-    const target = computeTargetDimensions(decoded.width, decoded.height, options.maxWidth)
+    const target = computeTargetDimensions(decoded.width, decoded.height, options.maxWidth, options.maxHeight ?? null)
+    const minQuality = options.minQuality ?? MIN_SAFE_QUALITY
     const startQuality = options.targetMaxBytes === null ? DEFAULT_FREE_QUALITY : INITIAL_TARGET_QUALITY
     const firstBlob = await deps.encodeWebp(decoded, target.width, target.height, startQuality)
 
@@ -241,13 +268,13 @@ export async function optimizeImageFile(
     let bestBlob = firstBlob
 
     if (options.targetMaxBytes !== null && firstBlob.size > options.targetMaxBytes) {
-      const floorBlob = await deps.encodeWebp(decoded, target.width, target.height, MIN_SAFE_QUALITY)
+      const floorBlob = await deps.encodeWebp(decoded, target.width, target.height, minQuality)
       if (floorBlob && floorBlob.type === 'image/webp') {
         if (floorBlob.size > options.targetMaxBytes) {
-          // Gambar sangat tinggi/ramai: tetap berhenti di kualitas aman 55% agar teks tidak pecah.
+          // Berhenti di batas kualitas minimum agar detail logo tidak pecah.
           bestBlob = floorBlob
         } else {
-          let lo = MIN_SAFE_QUALITY
+          let lo = minQuality
           let hi = startQuality
           bestBlob = floorBlob
           for (let step = 0; step < MAX_BINARY_SEARCH_STEPS; step += 1) {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_IMAGE_OPTIMIZATION,
+  PRODUCT_LOGO_OPTIMIZATION,
   computeTargetDimensions,
   optimizeImageFile,
   toWebpFilename,
@@ -128,5 +129,37 @@ describe('image-optimizer (WebP adaptif 700px & <= 80 KB)', () => {
     expect(res.optimized).toBe(false)
     expect(res.skippedReason).toBe('not_smaller')
     expect(res.file).toBe(tinyWebp)
+  })
+
+  it('PRODUCT_LOGO_OPTIMIZATION me-resize proporsional maks 200px (lebar & tinggi) dan mengompres ke WebP <= 25 KB', async () => {
+    expect(computeTargetDimensions(1200, 1200, 200, 200)).toEqual({ width: 200, height: 200, resized: true })
+    expect(computeTargetDimensions(400, 800, 200, 200)).toEqual({ width: 100, height: 200, resized: true })
+    expect(computeTargetDimensions(160, 160, 200, 200)).toEqual({ width: 160, height: 160, resized: false })
+
+    const rawLogo = new File([new Uint8Array(600_000)], 'Logo Besar.png', { type: 'image/png' })
+    const { source, released } = makeFakeSource(1000, 500)
+    const qualitiesTried: number[] = []
+
+    const deps: ImageOptimizerDeps = {
+      decode: vi.fn(async () => source),
+      encodeWebp: vi.fn(async (_src, w, h, q) => {
+        expect(w).toBe(200)
+        expect(h).toBe(100)
+        qualitiesTried.push(q)
+        const bytes = Math.round(12_000 + ((q - 0.45) / (0.84 - 0.45)) * 28_000)
+        return makeWebpBlob(bytes)
+      }),
+      isGenuineWebp: vi.fn(async () => false),
+    }
+
+    const res = await optimizeImageFile(rawLogo, PRODUCT_LOGO_OPTIMIZATION, deps)
+    expect(released()).toBe(true)
+    expect(res.optimized).toBe(true)
+    expect(res.file.name).toBe('Logo Besar.webp')
+    expect(res.file.type).toBe('image/webp')
+    expect(res.width).toBe(200)
+    expect(res.height).toBe(100)
+    expect(res.finalBytes).toBeLessThanOrEqual(25 * 1024)
+    expect(qualitiesTried.length).toBeGreaterThan(2)
   })
 })
