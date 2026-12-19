@@ -20,7 +20,7 @@ const AUTHENTICATED = {
     display_name: 'Admin Satu',
     role: 'admin' as const,
     has_all_product_access: true,
-    permissions: ['config.produk','config.alias_produk','config.tax','action.manual_checkin','action.delete_master'],
+    permissions: ['config.produk','config.alias_produk','config.tax','action.manual_checkin','action.delete_master','action.export_data'],
     avatar_emoji: '🚀',
   },
 }
@@ -402,5 +402,15 @@ describe('Konfigurasi Produk (PRD §57–§63, §162, A104)', () => {
       .getAllByRole('columnheader')
       .map((cell) => (cell.textContent ?? '').trim())
     expect(headers.slice(0, 4)).toEqual(['No', 'Nama', 'Kode', 'Status'])
+
+    // Tombol Export CSV berada tepat di samping tombol "+ Tambah", bukan di area atas tabel.
+    const addBtn = screen.getByRole('button', { name: '+ Tambah' })
+    const exportBtn = screen.getByRole('button', { name: 'Export CSV' })
+    expect(exportBtn.parentElement).toBe(addBtn.parentElement)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Daftar Alias' }))
+    const addAliasBtn = await screen.findByRole('button', { name: '+ Tambah Alias Baru' })
+    const exportAliasBtn = screen.getByRole('button', { name: 'Export CSV' })
+    expect(exportAliasBtn.parentElement).toBe(addAliasBtn.parentElement)
   })
 })

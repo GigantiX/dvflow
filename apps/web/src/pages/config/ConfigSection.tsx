@@ -10,6 +10,7 @@ import { useAsyncData } from '../../lib/useAsyncData'
 import { Button } from '../../ui/Button'
 import { Card, CardHeader } from '../../ui/Card'
 import { ErrorState, SkeletonRows } from '../../ui/Feedback'
+import { ExportButton } from '../../ui/ExportButton'
 import { SearchInput, Select, TextInput, type SelectOption } from '../../ui/Field'
 import { Modal } from '../../ui/Overlay'
 import { DataTable, TableCell, TableRow, type TableColumn } from '../../ui/Table'
@@ -265,6 +266,10 @@ export function ConfigSection({
           {canCreate ? <Button variant="primary" onClick={() => setAdding(true)}>
             + Tambah
           </Button> : null}
+          <ExportButton
+            columns={spec.columns}
+            config={{ filename: spec.resource, loadRows: () => rows, disabled: loading || error !== null }}
+          />
         </div>
       </div>
 
@@ -284,7 +289,6 @@ export function ConfigSection({
             rowNumbers
             maxRows={maxRows}
             columns={[...spec.columns, { key: 'actions', header: 'Aksi' }]}
-            exportConfig={{ filename: spec.resource, loadRows: () => rows, disabled: loading || error !== null }}
           >
             {rows.map((row) => (
               <TableRow key={String(row['id'])}>

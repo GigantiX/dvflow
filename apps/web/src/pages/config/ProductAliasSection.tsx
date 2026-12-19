@@ -10,6 +10,7 @@ import { Button } from '../../ui/Button'
 import { Card } from '../../ui/Card'
 import { TextInput, SearchInput, Select } from '../../ui/Field'
 import { ErrorState, SkeletonRows } from '../../ui/Feedback'
+import { ExportButton } from '../../ui/ExportButton'
 import { Modal } from '../../ui/Overlay'
 import { DataTable, TableRow, TableCell } from '../../ui/Table'
 import { useToast } from '../../ui/Toast'
@@ -147,7 +148,7 @@ export function ProductAliasSection({
               Peta nama produk checkout OrderOnline ke format resmi DVFLOW. Order baru otomatis tervalidasi; klik Sinkronisasikan Order untuk memetakan order unmapped lama.
             </p>
           </div>
-          <div className="flex shrink-0 flex-nowrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {canSyncUnmapped ? (
               <Button variant="primary" className="whitespace-nowrap" loading={syncing} disabled={busy} onClick={() => void handleSyncUnmapped()}>
                 Sinkronisasikan Order
@@ -156,6 +157,19 @@ export function ProductAliasSection({
             <Button variant="primary" className="whitespace-nowrap" disabled={syncing} onClick={() => setModalOpen(true)}>
               + Tambah Alias Baru
             </Button>
+            <ExportButton
+              columns={columns.filter((c) => c.key !== 'actions')}
+              config={{
+                filename: 'alias-produk-dvflow',
+                disabled: loading || error !== null,
+                loadRows: () =>
+                  rows.map((r) => ({
+                    alias: r.alias_name,
+                    target: r.canonical_target,
+                    created: new Date(r.created_at).toLocaleString('id-ID'),
+                  })),
+              }}
+            />
           </div>
         </div>
 
@@ -176,17 +190,6 @@ export function ProductAliasSection({
             rowNumbers
             maxRows={maxRows}
             columns={columns}
-            exportConfig={{
-              filename: 'alias-produk-dvflow',
-              disabled: loading || error !== null,
-              columns: columns.filter((c) => c.key !== 'actions'),
-              loadRows: () =>
-                rows.map((r) => ({
-                  alias: r.alias_name,
-                  target: r.canonical_target,
-                  created: new Date(r.created_at).toLocaleString('id-ID'),
-                })),
-            }}
           >
             {rows.map((row) => (
               <TableRow key={row.id}>
