@@ -261,6 +261,7 @@ type ResolvedSchedule = {
   date_label: string
   time_label: string
   location: string
+  city: string
   schedule_summary: string
 }
 
@@ -311,7 +312,7 @@ async function resolveOrderSchedule(
   cache?: FollowUpRuntimeCache,
 ): Promise<ResolvedSchedule> {
   if (!target.productCode) {
-    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', city: '', schedule_summary: '' }
   }
   const sameProd = cache
     ? (cache.eventsByProduct.get(normalizeCode(target.productCode)) ?? [])
@@ -323,7 +324,7 @@ async function resolveOrderSchedule(
         )
       ).filter((r) => normalizeCode(r.product_code) === normalizeCode(target.productCode!))
   if (sameProd.length === 0) {
-    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', city: '', schedule_summary: '' }
   }
 
   let best: EventCalendarLookupRow | null = null
@@ -360,19 +361,21 @@ async function resolveOrderSchedule(
   }
 
   if (!best) {
-    return { found: false, event_date: null, date_label: '', time_label: '', location: '', schedule_summary: '' }
+    return { found: false, event_date: null, date_label: '', time_label: '', location: '', city: '', schedule_summary: '' }
   }
 
   const dateLabel = formatIndonesianDate(best.event_date)
   const tz = best.time_zone === 'WITA' || best.time_zone === 'WIT' ? best.time_zone : 'WIB'
   const timeLabel = best.start_time ? `${best.start_time.slice(0, 5)} ${tz}` : ''
   const location = (best.location ?? '').trim()
+  const city = (best.city ?? '').trim()
   return {
     found: true,
     event_date: best.event_date,
     date_label: dateLabel,
     time_label: timeLabel,
     location,
+    city,
     schedule_summary: formatFollowUpScheduleSummary({ dateLabel, timeLabel, location }),
   }
 }
@@ -574,10 +577,10 @@ function buildFollowUpTemplateValues(
     // Grup 2: Acara & Jadwal
     batch: meta.effBatch ?? '',
     sesi: meta.effSessionLabel,
-    kota: meta.effCity ?? '',
+    kota: meta.effCity || meta.schedule.city || '',
     tanggal: meta.schedule.date_label,
     jam: meta.schedule.time_label,
-    lokasi: meta.schedule.location,
+    venue: meta.schedule.location,
     jadwal: meta.schedule.schedule_summary,
     'e-ticket': meta.isOts ? '' : `${appBase}/access/${encodeURIComponent(order.order_id)}`,
     // Grup 3: Pembayaran & Link

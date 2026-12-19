@@ -1130,4 +1130,37 @@ describe('Template Follow Up (A76 & 6 Slot Per Advertiser)', () => {
     expect(welcomeArea.disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Simpan Template' })).toBeDefined()
   })
+
+  it('menampilkan {{venue}} dengan tooltip hover, modal Lihat Penjelasan, & menghapus paragraf keterangan panjang', async () => {
+    vi.mocked(supabaseSelect).mockResolvedValue([{ code: 'MTIX', name: 'Master Tiktok Indonesia', active: true }])
+    vi.mocked(authorizedRequest).mockImplementation(async (path) => {
+      if (typeof path === 'string' && path.startsWith('/api/follow-up-templates')) {
+        return {
+          product: { code: 'MTIX', name: 'Master Tiktok Indonesia' },
+          event_types: [{ id: 'et-ws', code: 'WS', name: 'Workshop', kind: 'hybrid', active: true }],
+          advertisers: [],
+          templates: [],
+          default_templates: [],
+        }
+      }
+      if (typeof path === 'string' && path.startsWith('/api/follow-up/queue')) {
+        return { products: [], sessions: [], batches: [], summary_by_product: [], auto_rules: [], items: [] }
+      }
+      return {}
+    })
+
+    render(<FollowUpTemplatePage />)
+    const venueBtn = await screen.findByRole('button', { name: '{{venue}}' })
+    expect(venueBtn.getAttribute('title')).toContain('Hotel untuk seminar / Zoom untuk webinar')
+    expect(screen.queryByRole('button', { name: '{{lokasi}}' })).toBeNull()
+    expect(screen.queryByText(/terisi otomatis dari Kalender Event sesuai batch/)).toBeNull()
+
+    fireEvent.mouseEnter(venueBtn)
+    expect(screen.getByRole('tooltip').textContent).toContain('Hotel untuk seminar / Zoom untuk webinar')
+    fireEvent.mouseLeave(venueBtn)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lihat Penjelasan' }))
+    expect(await screen.findByText('Penjelasan Variabel Dinamis')).toBeDefined()
+    expect(screen.getByText(/Jam mulai acara \+ zona waktu/)).toBeDefined()
+  })
 })

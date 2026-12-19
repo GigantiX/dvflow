@@ -267,7 +267,7 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
     () =>
       buildFollowUpSampleValues({
         order_id: `${samplePrefix}-283818331`,
-        produk: matrix?.product.name ?? 'Nama Produk',
+        produk: matrix?.product.name ?? 'Master Tiktok Indonesia',
         pengiklan: selectedAdvName,
         jenis: selectedEventType?.name ?? 'Jenis Acara',
         'e-ticket': `${window.location.origin}/access/${samplePrefix}-283818331`,
@@ -743,17 +743,11 @@ export function FollowUpTemplatePage({ embedded = false }: { embedded?: boolean 
                   {renderFollowUpTemplate(slots[String(previewSlot)] ?? '', sampleValues) || `${formatFollowUpSlotLabel(previewSlot)} masih kosong.`}
                 </pre>
                 <div className="mt-3">
-                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
-                    Klik Placeholder untuk Sisipkan ke {formatFollowUpSlotLabel(previewSlot)}
-                  </p>
-                  <FollowUpPlaceholderPicker onPick={insertPlaceholder} disabled={saving || isTemplateReadOnly} />
-                  <p className="mt-2.5 text-[11px] leading-relaxed text-ink-soft">
-                    <strong>{'{{sesi}}'}</strong> otomatis tampil sebagai <code>Sesi - 1</code>, <code>Sesi - 2</code>, dst.{' '}
-                    <strong>{'{{tanggal}}'}</strong>, <strong>{'{{jam}}'}</strong>, <strong>{'{{lokasi}}'}</strong>, dan{' '}
-                    <strong>{'{{jadwal}}'}</strong> terisi otomatis dari Kalender Event sesuai batch, sesi, &amp; kota order (termasuk Reschedule).{' '}
-                    Pakai <strong>{'{{e-ticket}}'}</strong> untuk link tiket/Zoom siap klik, atau <strong>{'{{order_id_asli}}'}</strong> bila menempel ke URL toko (<code>/access/DV03/{'{{order_id_asli}}'}</code>).
-                    Placeholder yang tidak ada pada order otomatis dikosongkan tanpa error.
-                  </p>
+                  <FollowUpPlaceholderPicker
+                    title={`Sisipkan Variabel ke ${formatFollowUpSlotLabel(previewSlot)}`}
+                    onPick={insertPlaceholder}
+                    disabled={saving || isTemplateReadOnly}
+                  />
                 </div>
               </Card>
             </div>

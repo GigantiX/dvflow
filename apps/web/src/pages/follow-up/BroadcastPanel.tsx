@@ -143,7 +143,7 @@ export function BroadcastPanel({
         batch: resolvedBatches[0] || availableBatches[0] || '60',
         sesi: !allSessions && selectedSessions[0] ? selectedSessions[0] : 'Sesi - 1',
         kota: city.trim() || 'Jakarta',
-        lokasi: `Hotel Aston ${city.trim() || 'Jakarta'}`,
+        venue: `Hotel Aston ${city.trim() || 'Jakarta'}`,
         jadwal: `Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston ${city.trim() || 'Jakarta'}`,
         'e-ticket': `${window.location.origin}/access/${selectedProduct || 'DV03'}-283818331`,
         ...(selectedProductBankAccounts ? { bank_accounts: selectedProductBankAccounts } : {}),
@@ -591,8 +591,7 @@ export function BroadcastPanel({
                 setMessage(val)
               }}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-soft">
-              <span>Variabel opsional (klik untuk sisipkan):</span>
+            <div className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-ink-soft">
               <span className="tabular-nums">
                 {message.length} / {FOLLOW_UP_TEMPLATE_MAX_LENGTH}
               </span>

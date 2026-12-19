@@ -98,7 +98,7 @@ export function FollowUpModal({
       kota: data?.template_values?.kota ?? info?.city ?? order.city ?? '',
       tanggal: data?.template_values?.tanggal ?? info?.date_label ?? '',
       jam: data?.template_values?.jam ?? info?.time_label ?? '',
-      lokasi: data?.template_values?.lokasi ?? info?.location ?? '',
+      venue: data?.template_values?.venue ?? info?.location ?? '',
       jadwal: data?.template_values?.jadwal ?? info?.schedule_summary ?? '',
       nominal: data?.template_values?.nominal ?? info?.nominal ?? '',
       'e-ticket': info?.is_ots === true ? '' : (data?.template_values?.['e-ticket'] || participantAccessUrl(order.order_id)),

@@ -37,7 +37,7 @@ export const FOLLOW_UP_TEMPLATE_PLACEHOLDERS = [
   'kota',
   'tanggal',
   'jam',
-  'lokasi',
+  'venue',
   'jadwal',
   'e-ticket',
   // Grup 3: Pembayaran & Link
@@ -91,7 +91,7 @@ export const FOLLOW_UP_PLACEHOLDER_GROUPS: readonly FollowUpPlaceholderGroup[] =
   {
     key: 'acara_jadwal',
     label: 'Acara & Jadwal',
-    placeholders: ['batch', 'sesi', 'kota', 'tanggal', 'jam', 'lokasi', 'jadwal', 'e-ticket'],
+    placeholders: ['batch', 'sesi', 'kota', 'tanggal', 'jam', 'venue', 'jadwal', 'e-ticket'],
   },
   {
     key: 'pembayaran_link',
@@ -110,7 +110,7 @@ export const FOLLOW_UP_PLACEHOLDER_GROUPS: readonly FollowUpPlaceholderGroup[] =
   },
 ] as const
 
-export const FOLLOW_UP_SCHEDULE_PLACEHOLDERS = ['tanggal', 'jam', 'lokasi', 'jadwal'] as const
+export const FOLLOW_UP_SCHEDULE_PLACEHOLDERS = ['tanggal', 'jam', 'venue', 'jadwal'] as const
 
 export const FOLLOW_UP_SLOTS = [1, 2, 3, 4, 5, 6] as const
 export const FOLLOW_UP_AUTO_SLOTS = [1, 2] as const
@@ -538,7 +538,7 @@ export function buildFollowUpSampleValues(
     order_id_asli: '283818331',
     tanggal_order: '18 Des 2026, 14:30 WIB',
     qty: '1',
-    produk: 'Nama Produk',
+    produk: 'Master Tiktok Indonesia',
     harga_produk: 'Rp 149.000',
     pengiklan: 'Tim CS',
     jenis: 'Seminar Offline',
@@ -558,7 +558,7 @@ export function buildFollowUpSampleValues(
     kota: 'Tegal',
     tanggal: 'Sabtu, 20 Des 2026',
     jam: '10:00 WIB',
-    lokasi: 'Hotel Aston Tegal',
+    venue: 'Hotel Aston Tegal',
     jadwal: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal',
     'e-ticket': 'https://divination.my.id/access/MTIX/283818331',
     nominal: 'Rp 198.123',
@@ -574,19 +574,73 @@ export function buildFollowUpSampleValues(
   }
 }
 
+export type FollowUpPlaceholderInfo = {
+  description: string
+  example: string
+}
+
+/** Glosarium penjelasan seluruh 38 placeholder untuk hover tooltip & modal "Lihat Penjelasan". */
+export const FOLLOW_UP_PLACEHOLDER_GLOSSARY: Readonly<Record<FollowUpPlaceholder, FollowUpPlaceholderInfo>> = {
+  nama: { description: 'Nama lengkap peserta dari form order.', example: 'Budi Santoso' },
+  email: { description: 'Alamat email peserta.', example: 'budi@example.com' },
+  order_id: { description: 'Kode Order ID sistem (termasuk prefix toko).', example: 'DV02-283818331' },
+  order_id_asli: { description: 'ID order asli dari OrderOnline tanpa prefix toko.', example: '283818331' },
+  tanggal_order: { description: 'Tanggal & jam order dibuat (WIB).', example: '18 Des 2026, 14:30 WIB' },
+  qty: { description: 'Jumlah tiket/peserta pada order.', example: '2' },
+  produk: { description: 'Nama lengkap produk (tanpa kode singkatan).', example: 'Master Tiktok Indonesia' },
+  harga_produk: { description: 'Harga produk utama sebelum bump/diskon.', example: 'Rp 149.000' },
+  pengiklan: { description: 'Nama pengiklan / CS pemilik order.', example: 'Tim CS' },
+  jenis: { description: 'Jenis acara order (Seminar Offline / Webinar Online).', example: 'Seminar Offline' },
+  bump: { description: 'Nama & harga order bump sekaligus.', example: 'Modul Eksklusif — Rp 49.000' },
+  bump_nama: { description: 'Nama produk order bump saja.', example: 'Modul Eksklusif' },
+  bump_harga: { description: 'Harga order bump saja.', example: 'Rp 49.000' },
+  variasi: { description: 'Pilihan variasi produk saat checkout.', example: 'Reguler' },
+  catatan: { description: 'Catatan pembeli dari form checkout.', example: 'Hadir bersama istri' },
+  alamat: { description: 'Alamat jalan peserta dari form checkout.', example: 'Jl. Merdeka No. 12' },
+  provinsi: { description: 'Provinsi alamat peserta.', example: 'Jawa Tengah' },
+  kota_peserta: { description: 'Kota/kabupaten alamat domisili peserta.', example: 'Kota Tegal' },
+  kecamatan: { description: 'Kecamatan alamat peserta.', example: 'Tegal Barat' },
+  kode_pos: { description: 'Kode pos alamat peserta.', example: '52111' },
+  custom_field: { description: 'Semua pertanyaan tambahan dari form checkout.', example: 'Profesi: Pengusaha' },
+  batch: { description: 'Nomor batch acara efektif (mengikuti Reschedule bila ada).', example: '60' },
+  sesi: { description: 'Nomor sesi acara efektif dalam format jelas.', example: 'Sesi - 1' },
+  kota: { description: 'Kota lokasi seminar (kosong untuk Webinar Online).', example: 'Tegal' },
+  tanggal: { description: 'Hari & tanggal acara otomatis dari Kalender Event.', example: 'Sabtu, 20 Des 2026' },
+  jam: { description: 'Jam mulai acara + zona waktu (WIB/WITA/WIT) dari Kalender Event.', example: '10:00 WIB' },
+  venue: { description: 'Tempat acara dari Kalender Event (nama Hotel untuk seminar / Zoom untuk webinar).', example: 'Hotel Aston Tegal' },
+  jadwal: { description: 'Gabungan otomatis tanggal, jam, dan venue acara.', example: 'Sabtu, 20 Des 2026, 10:00 WIB — Hotel Aston Tegal' },
+  'e-ticket': { description: 'Link otomatis E-Ticket QR (Seminar) atau akses Zoom (Webinar); kosong untuk OTS.', example: 'https://divination.my.id/access/DV02-283818331' },
+  nominal: { description: 'Total tagihan order dalam format Rupiah.', example: 'Rp 198.123' },
+  kode_unik: { description: 'Angka kode unik transfer bank.', example: '123' },
+  kupon: { description: 'Kode kupon diskon yang dipakai peserta.', example: 'PROMO50' },
+  diskon_kupon: { description: 'Nominal potongan dari kupon.', example: 'Rp 50.000' },
+  metode_bayar: { description: 'Metode pembayaran (Transfer Bank / E-Payment / COD).', example: 'E-Payment' },
+  channel_bayar: { description: 'Channel spesifik pembayaran (BCA VA / QRIS / GoPay).', example: 'BCA VA' },
+  e_payment_link: { description: 'Link pembayaran instan (VA/QRIS/e-wallet) dari OrderOnline.', example: 'https://payments.orderonline.id/...' },
+  payment_link: { description: 'Link halaman konfirmasi transfer bank toko OrderOnline.', example: 'https://toko.orderonline.id/payment-confirmation?...' },
+  bank_accounts: { description: 'Daftar rekening bank transfer produk (fallback profil toko OrderOnline).', example: 'BCA — 1234567890 a.n. PT ...' },
+}
+
 const FOLLOW_UP_PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}|\{\s*([a-zA-Z0-9_-]+)\s*\}/g
+const FOLLOW_UP_LEGACY_ALIASES: Readonly<Record<string, FollowUpPlaceholder>> = {
+  lokasi: 'venue',
+}
+
+function canonicalPlaceholderName(raw: string): string {
+  return FOLLOW_UP_LEGACY_ALIASES[raw] ?? raw
+}
 
 /** Placeholder yang muncul di teks (mendukung `{{var}}` maupun `{var}`), termasuk yang tidak dikenal. */
 export function listFollowUpPlaceholders(content: string): string[] {
   const found = new Set<string>()
   for (const match of content.matchAll(FOLLOW_UP_PLACEHOLDER_PATTERN)) {
-    const name = match[1] ?? match[2]
-    if (name !== undefined) found.add(name)
+    const raw = match[1] ?? match[2]
+    if (raw !== undefined) found.add(canonicalPlaceholderName(raw))
   }
   return [...found]
 }
 
-/** Apakah template membutuhkan data jadwal dari `event_calendar` (`{{tanggal}}`, `{{jam}}`, `{{lokasi}}`, `{{jadwal}}`). */
+/** Apakah template membutuhkan data jadwal dari `event_calendar` (`{{tanggal}}`, `{{jam}}`, `{{venue}}`, `{{jadwal}}`). */
 export function templateUsesSchedulePlaceholders(content: string): boolean {
   const scheduleSet = new Set<string>(FOLLOW_UP_SCHEDULE_PLACEHOLDERS)
   return listFollowUpPlaceholders(content).some((name) => scheduleSet.has(name))
@@ -629,8 +683,10 @@ export function validateFollowUpTemplate(content: string): FollowUpTemplateValid
 export function renderFollowUpTemplate(content: string, values: FollowUpTemplateValues): string {
   const known = new Set<string>(FOLLOW_UP_TEMPLATE_PLACEHOLDERS)
   return content.replace(FOLLOW_UP_PLACEHOLDER_PATTERN, (whole, doubleName?: string, singleName?: string) => {
-    const name = doubleName ?? singleName
-    if (!name || !known.has(name)) return whole
+    const rawName = doubleName ?? singleName
+    if (!rawName) return whole
+    const name = canonicalPlaceholderName(rawName)
+    if (!known.has(name)) return whole
     const value = values[name as FollowUpPlaceholder]
     if (value === undefined || value === null) return ''
     if (name === 'sesi') return formatFollowUpSessionLabel(String(value))

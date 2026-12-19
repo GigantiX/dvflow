@@ -83,16 +83,18 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
 
   it('hanya menerima placeholder yang dikenal (baik {{var}} maupun {var} lama)', () => {
     const ok = validateFollowUpTemplate(
-      'Halo {{nama}}, acara {{produk}} Batch {{batch}} ({{sesi}}) pada {{tanggal}} jam {{jam}} di {{lokasi}} ({{kota}}). Tagihan: {{nominal}}. {{e-ticket}}',
+      'Halo {{nama}}, acara {{produk}} Batch {{batch}} ({{sesi}}) pada {{tanggal}} jam {{jam}} di {{venue}} ({{kota}}). Tagihan: {{nominal}}. {{e-ticket}}',
     )
     expect(ok.ok).toBe(true)
     if (ok.ok) {
       expect(ok.placeholders).toEqual(
-        expect.arrayContaining(['nama', 'produk', 'batch', 'sesi', 'tanggal', 'jam', 'lokasi', 'kota', 'nominal', 'e-ticket']),
+        expect.arrayContaining(['nama', 'produk', 'batch', 'sesi', 'tanggal', 'jam', 'venue', 'kota', 'nominal', 'e-ticket']),
       )
     }
     expect(validateFollowUpTemplate('Halo {nama}, klik {e-ticket}').ok).toBe(true)
+    expect(validateFollowUpTemplate('Halo {{nama}} di {{lokasi}}').ok).toBe(true)
     expect(templateUsesSchedulePlaceholders('Jadwal: {{tanggal}} {{jam}}')).toBe(true)
+    expect(templateUsesSchedulePlaceholders('Venue: {{lokasi}}')).toBe(true)
     expect(templateUsesSchedulePlaceholders('Halo {{nama}}, klik {{e-ticket}}')).toBe(false)
 
     const unknown = validateFollowUpTemplate('Halo {{nama}} {{lead}}')
@@ -110,11 +112,12 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
 
   it('merender nilai {{var}} maupun {var} termasuk Sesi - 1 dan mengosongkan placeholder yang kosong', () => {
     const text = renderFollowUpTemplate(
-      'Halo {{nama}}, {{jenis}} {{sesi}} di {{kota}} ({{tanggal}}). Link: {{e-ticket}} | ID: {{order_id_asli}}',
+      'Halo {{nama}}, {{jenis}} {{sesi}} di {{venue}} ({{kota}}, {{tanggal}}). Link: {{e-ticket}} | ID: {{order_id_asli}}',
       {
         nama: 'Budi',
         jenis: 'Workshop',
         sesi: 'S1',
+        venue: 'Hotel Aston',
         kota: 'Solo',
         tanggal: 'Sabtu, 20 Des 2026',
         'e-ticket': null,
@@ -122,7 +125,8 @@ describe('Follow Up: format Sesi - N, jadwal, & template', () => {
       },
     )
 
-    expect(text).toBe('Halo Budi, Workshop Sesi - 1 di Solo (Sabtu, 20 Des 2026). Link:  | ID: 283818331')
+    expect(text).toBe('Halo Budi, Workshop Sesi - 1 di Hotel Aston (Solo, Sabtu, 20 Des 2026). Link:  | ID: 283818331')
+    expect(renderFollowUpTemplate('Tempat: {{lokasi}}', { venue: 'Zoom' })).toBe('Tempat: Zoom')
   })
 
   it('URL memakai api.whatsapp.com, bukan wa.me', () => {
